@@ -29,22 +29,31 @@ import {
 import {
   adaptBatchToModel,
   buildAllComparisonGroups,
+  buildStage1ComparisonRows,
 } from "./detailAdapter";
 import type {
   BatchComparisonModel,
   BatchDocumentModel,
   ComparisonFieldModel,
   DocumentComparisonGroup,
+  Stage1AlignedRowModel,
 } from "./detailTypes";
 import { buildBatchChangeLogs } from "~/utils/changeLogBuilder";
 import type { DbEquivalencyGroup } from "~/utils/valueEquivalency";
 import {
   isDetailPendingOcr,
+  isPibDetailType,
   deriveDocumentWorkflowStatus,
   canApproveBatchEvaluation,
   getRollbackEligibility,
   type BatchRollbackTarget,
 } from "~/utils/workflowStatus";
+import {
+  STAGE1_DOC_LABELS,
+  STAGE1_DOC_ORDER,
+  normalizeStage1DocCode,
+  type Stage1DocCode,
+} from "~/utils/stage1Config";
 import type { WorkflowStep } from "~/types/workflow";
 
 const DocumentViewer = dynamic(() => import("./DocumentViewer"), {
@@ -121,10 +130,11 @@ export interface MatchingDetailViewProps {
 
 export default function MatchingDetailView({
   batchId,
-  initialDocCode = "PIB",
+  initialDocCode = "Invoice",
   onClose,
   onStatusUpdate,
 }: MatchingDetailViewProps) {
+  const normalizedInitialCode = normalizeStage1DocCode(initialDocCode) || initialDocCode;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [rawBatch, setRawBatch] = useState<any>(null);
   const rawBatchRef = useRef<any>(null);
@@ -137,7 +147,7 @@ export default function MatchingDetailView({
   const initialLoadDoneRef = useRef<string | null>(null);
 
   // Active view states
-  const [currentDocCode, setCurrentDocCode] = useState<string>(initialDocCode); // "PIB" or supporting code
+  const [currentDocCode, setCurrentDocCode] = useState<string>(normalizedInitialCode); // "Invoice" | "PL" | "BL" | "PIB"
   const [selectedSupportingCode, setSelectedSupportingCode] = useState<string>("ALL");
   const [activeTabCode, setActiveTabCode] = useState<string>("ALL");
   const [activeFieldId, setActiveFieldId] = useState<string | null>(null);
@@ -416,42 +426,115 @@ export default function MatchingDetailView({
     }
   }, [batchModel, selectedSupportingCode]);
 
+  const isStage1Mode = useMemo(() => {
+    if (!rawBatch || !batchModel) return false;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const details: any[] = Array.isArray(rawBatch.details) ? rawBatch.details : [];
+    const hasRawPib = details.some((d) => isPibDetailType(d?.fileType));
+    const hasPl = batchModel.supporting.some((s) => s.code === "PL");
+    return !hasRawPib || hasPl;
+  }, [rawBatch, batchModel]);
+
+  // Ensure initial viewer doc points to an uploaded Stage 1 document when PIB is absent or Stage 1 active
+  useEffect(() => {
+    if (!batchModel || batchModel.supporting.length === 0) return;
+    if (
+      (isStage1Mode || batchModel.pib.id <= 0) &&
+      currentDocCode.toUpperCase() === "PIB"
+    ) {
+      setCurrentDocCode(batchModel.supporting[0]!.code);
+    }
+    const curMissing =
+      currentDocCode.toUpperCase() !== "PIB" &&
+      !batchModel.supporting.some(
+        (d) => d.code.toUpperCase() === currentDocCode.toUpperCase()
+      );
+    if (curMissing) {
+      setCurrentDocCode(batchModel.supporting[0]!.code);
+    }
+  }, [batchModel, isStage1Mode, currentDocCode]);
+
   // Identify document currently loaded in viewer
   const currentLoadedDoc: BatchDocumentModel = useMemo(() => {
     if (!batchModel) {
-      return { id: 0, code: "PIB", name: "PIB (acuan)", fileName: "PIB.pdf", fileUrl: "", fields: {}, lineItems: [] };
+      return { id: 0, code: "Invoice", name: "Invoice", fileName: "Invoice.pdf", fileUrl: "", fields: {}, lineItems: [] };
     }
-    if (currentDocCode.toUpperCase() === "PIB") {
+    if (currentDocCode.toUpperCase() === "PIB" && batchModel.pib.id > 0) {
       return batchModel.pib;
     }
     return (
       batchModel.supporting.find(
         (d) => d.code.toUpperCase() === currentDocCode.toUpperCase()
-      ) || batchModel.pib
+      ) ||
+      batchModel.supporting[0] ||
+      batchModel.pib
     );
   }, [batchModel, currentDocCode]);
 
-  // Build all comparison groups: PIB (acuan) vs each supporting document (Invoice, PL, BL, AK, WL, MS)
+  // Stage 1 3-doc side-by-side aligned comparison rows (Invoice | Packing List | B/L)
+  const stage1Rows: Stage1AlignedRowModel[] = useMemo(() => {
+    if (!batchModel || !isStage1Mode) return [];
+    return buildStage1ComparisonRows(batchModel, equivalencyGroups, dataActionSteps);
+  }, [batchModel, isStage1Mode, equivalencyGroups, dataActionSteps]);
+
+  // Legacy comparison groups (when PIB exists without Packing List)
   const comparisonGroups: DocumentComparisonGroup[] = useMemo(() => {
-    if (!batchModel) return [];
+    if (!batchModel || isStage1Mode) return [];
     return buildAllComparisonGroups(
       batchModel.pib,
       batchModel.supporting,
       equivalencyGroups,
       dataActionSteps
     );
-  }, [batchModel, equivalencyGroups, dataActionSteps]);
+  }, [batchModel, isStage1Mode, equivalencyGroups, dataActionSteps]);
 
-  // Flattened all fields for DocumentViewer highlights
+  // Flattened fields for DocumentViewer bounding boxes & highlights
   const allFields: ComparisonFieldModel[] = useMemo(() => {
+    if (isStage1Mode) {
+      return stage1Rows.flatMap((row) =>
+        STAGE1_DOC_ORDER.map((docCode) => row.cells[docCode])
+          .filter((cell) => cell.applicable && cell.docPresent)
+          .map(
+            (cell): ComparisonFieldModel => ({
+              id: row.id,
+              number: row.number,
+              label: row.label,
+              fieldName: row.fieldName,
+              docCode: cell.docCode,
+              status: row.status,
+              isManualConfirmed: row.isManualConfirmed,
+              pibValue: "",
+              supportingValue: cell.value,
+              supportingPage: cell.page,
+              supportingBbox: cell.bbox,
+              supportingDetailId: cell.detailId,
+              matchReason: row.matchReason,
+              kamusReason: row.kamusReason,
+            })
+          )
+      );
+    }
     return comparisonGroups.flatMap((g) => g.fields);
-  }, [comparisonGroups]);
+  }, [isStage1Mode, stage1Rows, comparisonGroups]);
 
   // Complete chronological batch change logs (Data Action, Kamus, Edit, Setujui Satuan/All/Berkas)
   const batchChangeLogs = useMemo(() => {
     if (!rawBatch || !dataActionsLoaded) return [];
-    return buildBatchChangeLogs(rawBatch, allFields, dataActionSteps);
-  }, [rawBatch, allFields, dataActionsLoaded, dataActionSteps]);
+    const baseLogs = buildBatchChangeLogs(
+      rawBatch,
+      isStage1Mode ? [] : allFields,
+      dataActionSteps
+    );
+    if (!isStage1Mode) return baseLogs;
+
+    const stage1KamusEvents = stage1Rows
+      .filter((r) => Boolean(r.kamusReason && r.status === "MATCH"))
+      .flatMap((r) =>
+        (r.changeHistory || []).filter((ev) => ev.category === "KAMUS")
+      );
+    if (stage1KamusEvents.length === 0) return baseLogs;
+    return [...stage1KamusEvents, ...baseLogs];
+  }, [rawBatch, isStage1Mode, allFields, stage1Rows, dataActionsLoaded, dataActionSteps]);
 
   // Active document group & title for footer actions
   const isAllSelected =
@@ -468,14 +551,34 @@ export default function MatchingDetailView({
     );
   }, [isAllSelected, activeTabCode, comparisonGroups]);
 
+  const activeStage1DocCode = normalizeStage1DocCode(activeTabCode);
+
   const activeDocTitle = isAllSelected
     ? "Semua"
+    : isStage1Mode && activeStage1DocCode
+    ? STAGE1_DOC_LABELS[activeStage1DocCode]
     : activeGroup
     ? activeGroup.docName
     : "Semua";
 
   // Strictly only mismatch fields that are not yet manually confirmed
   const fieldsToApprove = useMemo(() => {
+    if (isStage1Mode) {
+      const pool =
+        isAllSelected || !activeStage1DocCode
+          ? stage1Rows
+          : stage1Rows.filter((r) => r.cells[activeStage1DocCode].applicable);
+      return pool
+        .filter((r) => r.isComparable && r.status === "MISMATCH" && !r.isManualConfirmed)
+        .map((r) => ({
+          id: r.id,
+          fieldName: r.fieldName,
+          label: r.label,
+          docCode: r.primaryDocCode as string | undefined,
+          supportingDetailId: r.primaryDetailId,
+          pibDetailId: r.primaryDetailId,
+        }));
+    }
     const pool =
       isAllSelected || !activeGroup
         ? comparisonGroups.flatMap((g) => g.fields)
@@ -483,7 +586,14 @@ export default function MatchingDetailView({
     return pool.filter(
       (f) => f.status === "MISMATCH" && !f.isManualConfirmed
     );
-  }, [isAllSelected, activeGroup, comparisonGroups]);
+  }, [
+    isStage1Mode,
+    isAllSelected,
+    activeStage1DocCode,
+    stage1Rows,
+    activeGroup,
+    comparisonGroups,
+  ]);
 
   const pendingCount = fieldsToApprove.length;
   const isAllDocMatched = pendingCount === 0;
@@ -499,13 +609,27 @@ export default function MatchingDetailView({
 
   const isDetailReadOnly = isBatchApproved || isBatchExported || isBatchPendingLocked;
 
-  const totalBatchFields = allFields.length;
-  const totalBatchMismatchRemaining = useMemo(
-    () =>
-      allFields.filter((f) => f.status === "MISMATCH" && !f.isManualConfirmed)
-        .length,
-    [allFields]
-  );
+  const totalBatchFields = useMemo(() => {
+    if (isStage1Mode) {
+      const matchedCount = stage1Rows.filter((r) => r.status === "MATCH").length;
+      const mismatchedCount = stage1Rows.filter((r) => r.status === "MISMATCH").length;
+      if (matchedCount + mismatchedCount > 0) return matchedCount + mismatchedCount;
+      return stage1Rows.filter(
+        (r) => r.cells.Invoice.docPresent || r.cells.PL.docPresent || r.cells.BL.docPresent
+      ).length;
+    }
+    return allFields.length;
+  }, [isStage1Mode, stage1Rows, allFields.length]);
+
+  const totalBatchMismatchRemaining = useMemo(() => {
+    if (isStage1Mode) {
+      return stage1Rows.filter(
+        (r) => r.isComparable && r.status === "MISMATCH" && !r.isManualConfirmed
+      ).length;
+    }
+    return allFields.filter((f) => f.status === "MISMATCH" && !f.isManualConfirmed)
+      .length;
+  }, [isStage1Mode, stage1Rows, allFields]);
   const canApproveBatch = canApproveBatchEvaluation({
     totalFields: totalBatchFields,
     mismatchedFields: totalBatchMismatchRemaining,
@@ -514,6 +638,20 @@ export default function MatchingDetailView({
 
   // Default active field selection
   useEffect(() => {
+    if (isStage1Mode) {
+      if (stage1Rows.length > 0) {
+        const exists = stage1Rows.some((r) => r.id === activeFieldId);
+        if (!exists && !activeFieldId?.startsWith("item-")) {
+          const firstMismatch = stage1Rows.find((r) => r.status === "MISMATCH");
+          if (firstMismatch) {
+            setActiveFieldId(firstMismatch.id);
+          } else if (stage1Rows[0]) {
+            setActiveFieldId(stage1Rows[0].id);
+          }
+        }
+      }
+      return;
+    }
     if (allFields.length > 0) {
       const currentExists = allFields.some((f) => f.id === activeFieldId);
       if (!currentExists && !activeFieldId?.startsWith("item-")) {
@@ -526,13 +664,22 @@ export default function MatchingDetailView({
         }
       }
     }
-  }, [allFields, activeFieldId]);
+  }, [isStage1Mode, stage1Rows, allFields, activeFieldId]);
 
   const [viewerTargetPage, setViewerTargetPage] = useState<{ page: number; timestamp: number } | null>(null);
 
-  // Document comparison tab switcher (filters right panel only; keeps left PDF viewer steady)
+  // Document comparison tab switcher (updates right panel tab AND loads matching uploaded doc on left PDF viewer)
   const handleSelectDocCode = (code: string) => {
     setActiveTabCode(code);
+    if (code && code.toUpperCase() !== "ALL" && code.toUpperCase() !== "SEMUA") {
+      const targetDoc = batchModel?.supporting.find(
+        (d) => d.code.toUpperCase() === code.toUpperCase()
+      );
+      if (targetDoc) {
+        setCurrentDocCode(targetDoc.code);
+        setSelectedSupportingCode(targetDoc.code);
+      }
+    }
   };
 
   // Direct document & page navigator for line items and field clicks
@@ -675,7 +822,13 @@ export default function MatchingDetailView({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           bulk: true,
-          docCode: isAllSelected ? "ALL" : activeGroup ? activeGroup.docCode : "ALL",
+          docCode: isAllSelected
+            ? "ALL"
+            : isStage1Mode && activeStage1DocCode
+            ? (activeStage1DocCode as Stage1DocCode)
+            : activeGroup
+            ? activeGroup.docCode
+            : "ALL",
           fields: fieldsToApprove.map((f) => ({
             fieldId: f.id,
             fieldName: f.fieldName,
@@ -786,12 +939,12 @@ export default function MatchingDetailView({
         <main className="flex-1 overflow-hidden p-2 sm:p-3 bg-slate-100/70">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 h-full overflow-y-auto lg:overflow-hidden">
             {/* LEFT AREA: DOCUMENT VIEWER SKELETON */}
-            <div className="lg:col-span-7 xl:col-span-7 h-[500px] lg:h-full flex flex-col min-h-0">
+            <div className="lg:col-span-5 xl:col-span-5 h-[500px] lg:h-full flex flex-col min-h-0">
               <DocumentViewerSkeleton onBack={onClose} />
             </div>
 
             {/* RIGHT AREA: COMPARISON PANEL SKELETON */}
-            <div className="lg:col-span-5 xl:col-span-5 h-[600px] lg:h-full flex flex-col min-h-0">
+            <div className="lg:col-span-7 xl:col-span-7 h-[600px] lg:h-full flex flex-col min-h-0">
               <ComparisonPanelSkeleton />
             </div>
           </div>
@@ -931,7 +1084,7 @@ export default function MatchingDetailView({
       <main className="flex-1 overflow-hidden p-2 sm:p-3 bg-slate-100/70">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 h-full overflow-y-auto lg:overflow-hidden">
           {/* LEFT AREA: DOCUMENT VIEWER */}
-          <div className="lg:col-span-7 xl:col-span-7 h-[500px] lg:h-full flex flex-col min-h-0">
+          <div className="lg:col-span-5 xl:col-span-5 h-[500px] lg:h-full flex flex-col min-h-0">
             <ViewerErrorBoundary resetKey={`${batchId}-${currentDocCode}`}>
               <DocumentViewer
                 pibDoc={batchModel.pib}
@@ -949,11 +1102,13 @@ export default function MatchingDetailView({
           </div>
 
           {/* RIGHT AREA: COMPARISON PANEL */}
-          <div className="lg:col-span-5 xl:col-span-5 h-[600px] lg:h-full flex flex-col min-h-0">
+          <div className="lg:col-span-7 xl:col-span-7 h-[600px] lg:h-full flex flex-col min-h-0">
             <ComparisonPanel
               batchId={batchId}
               pibDoc={batchModel.pib}
               groups={comparisonGroups}
+              stage1Rows={stage1Rows}
+              isStage1Mode={isStage1Mode}
               currentLoadedDoc={currentLoadedDoc}
               activeDocCode={activeTabCode}
               onSelectDocCode={handleSelectDocCode}

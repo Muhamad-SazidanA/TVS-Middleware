@@ -59,13 +59,37 @@ test("hasIncompleteBatchDetails rejects partial uploads, missing PIB, and unrece
     true
   );
 
-  // Total count matches, but primary PIB document is absent
+  // Stage 1 batch without PIB (Invoice + Bill of Lading or Invoice + PL + BL) IS valid once OCR finishes
   assert.equal(
     hasIncompleteBatchDetails({
       totalFile: 2,
       details: [
         { fileType: "Invoice", isi: JSON.stringify({ ocrPending: false, fields: { No_Invoice: "INV-1" } }) },
         { fileType: "Bill of Lading", isi: JSON.stringify({ ocrPending: false, fields: { No_BL: "BL-1" } }) },
+      ],
+    }),
+    false
+  );
+
+  // Stage 1 3-doc batch without PIB (Invoice + Packing List + B/L) IS complete once all 3 finish OCR
+  assert.equal(
+    hasIncompleteBatchDetails({
+      totalFile: 3,
+      details: [
+        { fileType: "Invoice", isi: JSON.stringify({ ocrPending: false, fields: { No_Invoice: "INV-1" } }) },
+        { fileType: "Packing List", isi: JSON.stringify({ ocrPending: false, fields: { No_Invoice: "INV-1" } }) },
+        { fileType: "Bill of Lading", isi: JSON.stringify({ ocrPending: false, fields: { No_BL: "BL-1" } }) },
+      ],
+    }),
+    false
+  );
+
+  // Single typed doc without PIB (only 1 Stage 1 doc) remains incomplete
+  assert.equal(
+    hasIncompleteBatchDetails({
+      totalFile: 1,
+      details: [
+        { fileType: "Invoice", isi: JSON.stringify({ ocrPending: false, fields: { No_Invoice: "INV-1" } }) },
       ],
     }),
     true

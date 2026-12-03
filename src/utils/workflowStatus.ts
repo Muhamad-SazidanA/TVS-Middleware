@@ -1,3 +1,5 @@
+import { normalizeStage1DocCode } from "./stage1Config";
+
 export type DocumentWorkflowStatus =
   | "Pending"
   | "Pending Validation"
@@ -81,14 +83,28 @@ export function hasIncompleteBatchDetails(batch: any): boolean {
     return true;
   }
 
-  // When details carry fileType metadata, require the primary PIB document to be present and OCR-complete
+  // When details carry fileType metadata:
+  // - If a primary PIB document is present, ensure it is OCR-complete (already verified above).
+  // - If no PIB document is present (Stage 1: Invoice / Packing List / B/L), require >= 2 distinct Stage 1 doc types.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const hasTypedDetails = details.some((d: any) => typeof d?.fileType === "string" && d.fileType.trim().length > 0);
   if (hasTypedDetails) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const pibDetail = details.find((d: any) => isPibDetailType(d?.fileType));
-    if (!pibDetail || isDetailPendingOcr(pibDetail)) {
-      return true;
+    if (pibDetail) {
+      if (isDetailPendingOcr(pibDetail)) {
+        return true;
+      }
+    } else {
+      const stage1Docs = new Set(
+        details
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          .map((d: any) => normalizeStage1DocCode(d?.fileType))
+          .filter((code: ReturnType<typeof normalizeStage1DocCode>): code is NonNullable<typeof code> => code !== null)
+      );
+      if (stage1Docs.size < 2) {
+        return true;
+      }
     }
   }
 

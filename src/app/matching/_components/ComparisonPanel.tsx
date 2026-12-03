@@ -25,7 +25,11 @@ import type {
   ComparisonFieldModel,
   DocumentComparisonGroup,
   FieldChangeEvent,
+  ManualNote,
+  Stage1AlignedRowModel,
+  Stage1CellData,
 } from "./detailTypes";
+import { STAGE1_DOC_LABELS, STAGE1_DOC_ORDER, normalizeStage1DocCode } from "~/utils/stage1Config";
 import { getNextMismatchTarget } from "~/utils/mismatchCycle";
 
 const CHANGE_CATEGORY_STYLES: Record<
@@ -85,6 +89,8 @@ export interface ComparisonPanelProps {
   batchId: string;
   pibDoc: BatchDocumentModel;
   groups: DocumentComparisonGroup[];
+  stage1Rows?: Stage1AlignedRowModel[];
+  isStage1Mode?: boolean;
   currentLoadedDoc: BatchDocumentModel;
   activeDocCode?: string;
   onSelectDocCode?: (docCode: string) => void;
@@ -119,6 +125,8 @@ export default function ComparisonPanel({
   batchId,
   pibDoc,
   groups,
+  stage1Rows = [],
+  isStage1Mode = false,
   currentLoadedDoc,
   activeDocCode,
   onSelectDocCode,
@@ -157,26 +165,30 @@ export default function ComparisonPanel({
     ? activeDocCode!
     : internalDocFilter;
 
-  // Manual Match confirmation state
+  // Manual Match confirmation state (shared for legacy fields & Stage 1 rows)
   const [togglingManualMatchId, setTogglingManualMatchId] = useState<string | null>(null);
 
-  const handleToggleManualMatch = async (
-    field: ComparisonFieldModel,
-    docCode: string
-  ) => {
+  const submitManualMatchToggle = async (params: {
+    fieldId: string;
+    detailId?: number;
+    fieldName: string;
+    fieldLabel: string;
+    docCode?: string;
+    currentlyConfirmed: boolean;
+  }) => {
     if (isReadOnly || togglingManualMatchId) return;
-    setTogglingManualMatchId(field.id);
+    setTogglingManualMatchId(params.fieldId);
     try {
-      const newConfirmed = !field.isManualConfirmed;
+      const newConfirmed = !params.currentlyConfirmed;
       const res = await fetch(`/api/batches/${batchId}/manual-match`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          detailId: field.supportingDetailId || field.pibDetailId,
-          fieldId: field.id,
-          fieldName: field.fieldName,
-          fieldLabel: field.label,
-          docCode: field.docCode || docCode,
+          detailId: params.detailId,
+          fieldId: params.fieldId,
+          fieldName: params.fieldName,
+          fieldLabel: params.fieldLabel,
+          docCode: params.docCode,
           confirmed: newConfirmed,
         }),
       });
@@ -187,13 +199,9 @@ export default function ComparisonPanel({
       }
 
       if (onManualMatchToggled) {
-        onManualMatchToggled(field.label, newConfirmed);
+        onManualMatchToggled(params.fieldLabel, newConfirmed);
       } else {
-        onFieldUpdated(
-          field.supportingDetailId || field.pibDetailId || 0,
-          field.label,
-          ""
-        );
+        onFieldUpdated(params.detailId || 0, params.fieldLabel, "");
       }
     } catch (err) {
       console.error("Toggle manual match error:", err);
@@ -209,7 +217,7 @@ export default function ComparisonPanel({
   // Inline edit state
   const [editingField, setEditingField] = useState<{
     fieldId: string;
-    target: "left" | "right";
+    target: string;
     detailId: number;
     fieldName: string;
     fieldLabel: string;
@@ -306,19 +314,46 @@ export default function ComparisonPanel({
     (selectedDocFilter || "").toUpperCase() === "ALL" ||
     (selectedDocFilter || "").toUpperCase() === "SEMUA";
 
+  const activeStage1DocCode = isStage1Mode
+    ? normalizeStage1DocCode(selectedDocFilter)
+    : null;
+
   // Active document group (strictly one document at a time when filtered, or null if "ALL")
   const currentGroup = useMemo(() => {
-    if (isAllSelected) return null;
+    if (isStage1Mode || isAllSelected) return null;
     const targetDoc = (selectedDocFilter || "").toUpperCase();
     return (
       groups.find((g) => g.docCode.toUpperCase() === targetDoc) ||
       groups[0] ||
       null
     );
-  }, [groups, selectedDocFilter, isAllSelected]);
+  }, [isStage1Mode, groups, selectedDocFilter, isAllSelected]);
 
-  // Filter fields and line items of groups based on search query
+  // Filter Stage 1 rows by active doc tab and search query
+  const filteredStage1Rows = useMemo(() => {
+    if (!isStage1Mode) return [];
+    const tabFiltered =
+      isAllSelected || !activeStage1DocCode
+        ? stage1Rows
+        : stage1Rows.filter((row) => row.cells[activeStage1DocCode].applicable);
+
+    const q = searchQuery.toLowerCase().trim();
+    if (!q) return tabFiltered;
+
+    return tabFiltered.filter(
+      (row) =>
+        row.label.toLowerCase().includes(q) ||
+        row.fieldName.toLowerCase().includes(q) ||
+        row.number.toLowerCase().includes(q) ||
+        row.cells.Invoice.value.toLowerCase().includes(q) ||
+        row.cells.PL.value.toLowerCase().includes(q) ||
+        row.cells.BL.value.toLowerCase().includes(q)
+    );
+  }, [isStage1Mode, isAllSelected, activeStage1DocCode, stage1Rows, searchQuery]);
+
+  // Filter fields and line items of groups based on search query (legacy)
   const filteredGroups = useMemo(() => {
+    if (isStage1Mode) return [];
     const q = searchQuery.toLowerCase().trim();
     const source = isAllSelected ? groups : currentGroup ? [currentGroup] : [];
     if (!q) return source;
@@ -339,19 +374,35 @@ export default function ComparisonPanel({
         };
       })
       .filter((g) => g.fields.length > 0);
-  }, [isAllSelected, groups, currentGroup, searchQuery]);
+  }, [isStage1Mode, isAllSelected, groups, currentGroup, searchQuery]);
+
+  const stage1SummaryCounts = useMemo(() => {
+    const matched = stage1Rows.filter((r) => r.status === "MATCH").length;
+    const mismatched = stage1Rows.filter((r) => r.status === "MISMATCH").length;
+    const info = stage1Rows.filter((r) => r.status === "NEUTRAL").length;
+    return {
+      matched,
+      mismatched,
+      info,
+      comparableTotal: matched + mismatched,
+      total: stage1Rows.length,
+    };
+  }, [stage1Rows]);
 
   const totalAllFieldsCount = useMemo(() => {
+    if (isStage1Mode) return stage1SummaryCounts.comparableTotal;
     return groups.reduce((acc, g) => acc + g.fields.length, 0);
-  }, [groups]);
+  }, [isStage1Mode, stage1SummaryCounts.comparableTotal, groups]);
 
   const totalAllMatchedCount = useMemo(() => {
+    if (isStage1Mode) return stage1SummaryCounts.matched;
     return groups.reduce((acc, g) => acc + g.matchedCount, 0);
-  }, [groups]);
+  }, [isStage1Mode, stage1SummaryCounts.matched, groups]);
 
   const totalAllMismatchedCount = useMemo(() => {
+    if (isStage1Mode) return stage1SummaryCounts.mismatched;
     return groups.reduce((acc, g) => acc + g.mismatchedCount, 0);
-  }, [groups]);
+  }, [isStage1Mode, stage1SummaryCounts.mismatched, groups]);
 
   const handleTabClick = (docCode: string) => {
     if (docCode.toUpperCase() === selectedDocFilter.toUpperCase()) return;
@@ -365,6 +416,36 @@ export default function ComparisonPanel({
   };
 
   const tabItems = useMemo(() => {
+    if (isStage1Mode) {
+      const anyMismatch = stage1SummaryCounts.mismatched > 0;
+      return [
+        {
+          code: "ALL",
+          label: "Semua",
+          count: stage1Rows.length,
+          isMatch: !anyMismatch,
+          isActive: isAllSelected,
+          title: `Semua: ${stage1Rows.length} field sejajar Stage 1`,
+        },
+        ...STAGE1_DOC_ORDER.map((docCode) => {
+          const docRows = stage1Rows.filter((r) => r.cells[docCode].applicable);
+          const docMismatches = docRows.filter((r) => r.status === "MISMATCH").length;
+          const isDocMatch = docMismatches === 0;
+          const label = STAGE1_DOC_LABELS[docCode];
+          return {
+            code: docCode,
+            label,
+            count: docRows.length,
+            isMatch: isDocMatch,
+            isActive: !isAllSelected && activeStage1DocCode === docCode,
+            title: `${label}: ${docRows.length} field (${
+              isDocMatch ? "Semua Match" : `${docMismatches} Mismatch`
+            })`,
+          };
+        }),
+      ];
+    }
+
     const anyMismatch = groups.some((g) => g.mismatchedCount > 0);
     return [
       {
@@ -391,7 +472,16 @@ export default function ComparisonPanel({
         };
       }),
     ];
-  }, [groups, totalAllFieldsCount, isAllSelected, currentGroup]);
+  }, [
+    isStage1Mode,
+    stage1Rows,
+    stage1SummaryCounts.mismatched,
+    activeStage1DocCode,
+    groups,
+    totalAllFieldsCount,
+    isAllSelected,
+    currentGroup,
+  ]);
 
   // Auto-scroll to active field card
   useEffect(() => {
@@ -408,21 +498,52 @@ export default function ComparisonPanel({
     }
   }, [activeFieldId]);
 
-  const allVisibleMismatchTargets = useMemo(() => {
+  interface MismatchNavTarget {
+    fieldId: string;
+    docCode: string;
+    page: number;
+  }
+
+  const allVisibleMismatchTargets = useMemo<MismatchNavTarget[]>(() => {
+    if (isStage1Mode) {
+      return filteredStage1Rows
+        .filter((r) => r.status === "MISMATCH")
+        .map((row) => {
+          const preferredCell =
+            (activeStage1DocCode && row.cells[activeStage1DocCode].docPresent
+              ? row.cells[activeStage1DocCode]
+              : null) ||
+            STAGE1_DOC_ORDER.map((c) => row.cells[c]).find(
+              (c) => c.applicable && c.docPresent && (c.bbox || c.page)
+            ) ||
+            STAGE1_DOC_ORDER.map((c) => row.cells[c]).find(
+              (c) => c.applicable && c.docPresent
+            );
+          return {
+            fieldId: row.id,
+            docCode: preferredCell?.docCode || "Invoice",
+            page: preferredCell?.bbox?.page || preferredCell?.page || 1,
+          };
+        });
+    }
+
     return filteredGroups.flatMap((group) =>
       group.fields
         .filter((f) => f.status === "MISMATCH")
-        .map((field) => ({
-          fieldId: field.id,
-          docCode: group.docCode,
-          field,
-        }))
+        .map((field) => {
+          const hasSupportingLoc =
+            field.supportingValue !== "Tidak ada di dokumen ini" &&
+            Boolean(field.supportingBbox || field.supportingPage);
+          const docCode = hasSupportingLoc ? group.docCode : "PIB";
+          const page = hasSupportingLoc
+            ? field.supportingBbox?.page || field.supportingPage || 1
+            : field.pibBbox?.page || field.pibPage || 1;
+          return { fieldId: field.id, docCode, page };
+        })
     );
-  }, [filteredGroups]);
+  }, [isStage1Mode, filteredStage1Rows, activeStage1DocCode, filteredGroups]);
 
-  const handleCycleMismatchTargets = (
-    targets: Array<{ fieldId: string; docCode: string; field: ComparisonFieldModel }>
-  ) => {
+  const handleCycleMismatchTargets = (targets: MismatchNavTarget[]) => {
     const next = getNextMismatchTarget(
       targets,
       activeFieldId,
@@ -430,22 +551,12 @@ export default function ComparisonPanel({
     );
     if (!next) return;
 
-    const { field, docCode } = next;
-    const hasSupportingLoc =
-      field.supportingValue !== "Tidak ada di dokumen ini" &&
-      Boolean(field.supportingBbox || field.supportingPage);
-    const targetDoc = hasSupportingLoc ? docCode : "PIB";
-    const targetPage = hasSupportingLoc
-      ? field.supportingBbox?.page || field.supportingPage || 1
-      : field.pibBbox?.page || field.pibPage || 1;
-
-    lastCycledFieldIdRef.current = field.id;
+    lastCycledFieldIdRef.current = next.fieldId;
     pendingScrollBlockRef.current = "center";
-    onSelectField(field.id, targetDoc);
-    onNavigateToDoc?.(targetDoc, targetPage);
+    onSelectField(next.fieldId, next.docCode);
+    onNavigateToDoc?.(next.docCode, next.page);
 
-    // Explicitly center card even when re-selecting the only mismatch
-    const el = cardRefs.current[field.id];
+    const el = cardRefs.current[next.fieldId];
     if (el) {
       el.scrollIntoView({
         behavior: "smooth",
@@ -454,36 +565,60 @@ export default function ComparisonPanel({
     }
   };
 
-  // Quick jump to group section
+  // Shared dialog opener for editing either Stage 1 cells or legacy left/right cards
+  const openCellEditDialog = (
+    e: React.MouseEvent,
+    params: {
+      fieldId: string;
+      target: string;
+      detailId: number;
+      fieldName: string;
+      fieldLabel: string;
+      docLabel: string;
+      currentValue: string;
+    }
+  ) => {
+    e.stopPropagation();
+    if (isReadOnly || !params.detailId) return;
+    const cleanVal =
+      params.currentValue === "Tidak ada di dokumen ini" ||
+      params.currentValue === "Dokumen belum diunggah" ||
+      params.currentValue === "Memproses OCR..."
+        ? ""
+        : params.currentValue;
+    setEditingField({
+      fieldId: params.fieldId,
+      target: params.target,
+      detailId: params.detailId,
+      fieldName: params.fieldName,
+      fieldLabel: params.fieldLabel,
+      docLabel: params.docLabel,
+      currentValue: cleanVal,
+    });
+    setEditValue(cleanVal);
+    setEditError(null);
+  };
 
-
-  // Handle open edit
+  // Handle open edit (legacy helper)
   const handleOpenEdit = (
     e: React.MouseEvent,
     field: ComparisonFieldModel,
     group: DocumentComparisonGroup,
     target: "left" | "right"
   ) => {
-    e.stopPropagation();
-    if (isReadOnly) return;
     const isLeft = target === "left";
     const detailId = isLeft ? field.pibDetailId : field.supportingDetailId;
     if (!detailId) return;
 
-    const val = isLeft ? field.pibValue : field.supportingValue;
-    const docLabel = isLeft ? "PIB (acuan)" : group.docCode;
-
-    setEditingField({
+    openCellEditDialog(e, {
       fieldId: field.id,
       target,
       detailId,
       fieldName: field.fieldName,
       fieldLabel: `${field.number}. ${field.label}`,
-      docLabel,
-      currentValue: val === "Tidak ada di dokumen ini" ? "" : val,
+      docLabel: isLeft ? "PIB (acuan)" : group.docCode,
+      currentValue: isLeft ? field.pibValue : field.supportingValue,
     });
-    setEditValue(val === "Tidak ada di dokumen ini" ? "" : val);
-    setEditError(null);
   };
 
   // Submit field edit
@@ -520,6 +655,397 @@ export default function ComparisonPanel({
     }
   };
 
+  // Shared JSX helpers used by both Stage 1 side-by-side rows and legacy cards
+  const renderFieldStatusBadge = (
+    status: string,
+    isManualConfirmed?: boolean,
+    neutralLabel: string = "-"
+  ) => {
+    if (isManualConfirmed) {
+      return (
+        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/80">
+          <Check className="w-3 h-3 text-emerald-600 stroke-[2.5]" />
+          Match
+        </span>
+      );
+    }
+    if (status === "MATCH") {
+      return (
+        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/80">
+          Match
+        </span>
+      );
+    }
+    if (status === "MISMATCH") {
+      return (
+        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-800 border border-rose-200/80">
+          Mismatch
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+        {neutralLabel}
+      </span>
+    );
+  };
+
+  const renderManualConfirmControl = (params: {
+    fieldId: string;
+    detailId?: number;
+    fieldName: string;
+    fieldLabel: string;
+    docCode?: string;
+    isMatch: boolean;
+    isManualConfirmed?: boolean;
+  }) => {
+    if (isReadOnly) return null;
+    if (params.isMatch && !params.isManualConfirmed) {
+      return (
+        <div
+          className="w-7 h-7 rounded-full border border-slate-200/70 bg-slate-50/70 text-slate-300 flex items-center justify-center shrink-0 cursor-not-allowed opacity-40 shadow-2xs"
+          title="Field ini sudah cocok (Match) secara otomatis"
+        >
+          <Check className="w-3.5 h-3.5 stroke-2" />
+        </div>
+      );
+    }
+    return (
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          submitManualMatchToggle({
+            fieldId: params.fieldId,
+            detailId: params.detailId,
+            fieldName: params.fieldName,
+            fieldLabel: params.fieldLabel,
+            docCode: params.docCode,
+            currentlyConfirmed: Boolean(params.isManualConfirmed),
+          });
+        }}
+        disabled={togglingManualMatchId === params.fieldId}
+        className={`w-7 h-7 rounded-full border transition-all cursor-pointer flex items-center justify-center shrink-0 shadow-2xs ${
+          params.isManualConfirmed
+            ? "bg-emerald-50 text-emerald-600 border-emerald-300 hover:bg-emerald-100 hover:border-emerald-400 ring-2 ring-emerald-400/20"
+            : "bg-white text-slate-400 border-slate-200 hover:text-emerald-600 hover:border-emerald-300 hover:bg-emerald-50/60"
+        }`}
+        title={
+          params.isManualConfirmed
+            ? "Dikonfirmasi manual Match. Klik untuk membatalkan konfirmasi"
+            : "Konfirmasi manual sebagai Match (hanya untuk batch ini)"
+        }
+      >
+        {togglingManualMatchId === params.fieldId ? (
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-400" />
+        ) : (
+          <Check className={`w-3.5 h-3.5 ${params.isManualConfirmed ? "stroke-[2.5]" : "stroke-2"}`} />
+        )}
+      </button>
+    );
+  };
+
+  const renderChangeHistoryAccordion = (fieldId: string, history?: FieldChangeEvent[]) => {
+    if (!history || history.length === 0) return null;
+    const isHistoryOpen = Boolean(expandedHistoryMap[fieldId]);
+    return (
+      <div
+        className="mt-2.5 pt-2 border-t border-slate-100 space-y-1.5"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setExpandedHistoryMap((prev) => ({
+              ...prev,
+              [fieldId]: !prev[fieldId],
+            }));
+          }}
+          aria-expanded={isHistoryOpen}
+          className="w-full flex items-center justify-between gap-2 px-2 py-1 -mx-0.5 rounded-md text-[10.5px] font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors cursor-pointer"
+        >
+          <span className="flex items-center gap-1.5">
+            <History className="w-3 h-3 text-slate-400" />
+            <span>Riwayat Perubahan ({history.length})</span>
+          </span>
+          <span className="flex items-center gap-1 text-[10px] font-medium text-slate-400">
+            <span>{isHistoryOpen ? "Tutup" : "Lihat"}</span>
+            <ChevronDown
+              className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                isHistoryOpen ? "rotate-180 text-slate-600" : ""
+              }`}
+            />
+          </span>
+        </button>
+        {isHistoryOpen && (
+          <div className="space-y-1">
+            {history.map((ev) => {
+              const style = CHANGE_CATEGORY_STYLES[ev.category] || CHANGE_CATEGORY_STYLES.EDIT;
+              return (
+                <div
+                  key={ev.id}
+                  className="px-2 py-1.5 rounded-md bg-slate-50/90 border border-slate-200/70 text-[10.5px] text-slate-700 leading-snug space-y-0.5"
+                >
+                  <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className={`inline-flex items-center px-1.5 py-0.2 rounded text-[9.5px] font-semibold border ${style.badge}`}
+                      >
+                        {ev.categoryLabel}
+                      </span>
+                      <span className="text-[9.5px] font-medium text-slate-500">
+                        [{ev.docType}]
+                      </span>
+                    </div>
+                    <span className="text-[9.5px] text-slate-400 shrink-0">
+                      {ev.actor}
+                      {ev.timestamp ? ` • ${formatNoteDate(ev.timestamp)}` : ""}
+                    </span>
+                  </div>
+
+                  {ev.category === "KAMUS" ? (
+                    <div className="text-[10.5px] text-slate-700">
+                      <span className="font-mono text-slate-600">{ev.oldValue}</span>{" "}
+                      <span className="text-slate-400">{"->"}</span>{" "}
+                      <span className={`font-medium ${style.text}`}>{ev.newValue}</span>
+                      {ev.notes && (
+                        <div className="text-[9.5px] text-slate-500 mt-0.5">{ev.notes}</div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="text-[10.5px] break-words">
+                      <span className="text-slate-500 line-through font-mono">{ev.oldValue}</span>{" "}
+                      <span className="text-slate-400">{"->"}</span>{" "}
+                      <span className={`font-medium font-mono ${style.text}`}>{ev.newValue}</span>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderManualNotesBlock = (params: {
+    notes?: ManualNote[];
+    fieldName: string;
+    fieldDisplayTitle: string;
+    docCode?: string;
+    detailId?: number;
+  }) => {
+    const notesList = params.notes || [];
+    if (isReadOnly && notesList.length === 0) return null;
+    return (
+      <div
+        className="mt-2.5 pt-2 border-t border-slate-100 space-y-1.5"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {notesList.length > 0 && (
+          <div className="space-y-1">
+            {notesList.map((note) => (
+              <div
+                key={note.id}
+                className="flex items-start justify-between gap-2 px-2 py-1.5 bg-slate-50 border border-slate-200/80 rounded-md text-[11px] text-slate-700"
+              >
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-1.5 text-[9.5px] text-slate-400 mb-0.5">
+                    <span className="font-medium text-slate-600">{note.author || "Operator"}</span>
+                    {note.docCode && <span className="text-slate-500">[{note.docCode}]</span>}
+                    <span>•</span>
+                    <span>{formatNoteDate(note.createdAt)}</span>
+                  </div>
+                  <p className="text-slate-800 font-normal leading-relaxed break-words">{note.text}</p>
+                </div>
+                {!isReadOnly && (
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleOpenNoteModal(
+                          "edit",
+                          note.targetType,
+                          note.targetKey,
+                          note.docCode,
+                          note.detailId,
+                          note.text,
+                          note.id,
+                          params.fieldDisplayTitle
+                        );
+                      }}
+                      className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors cursor-pointer"
+                      title="Edit catatan"
+                    >
+                      <Pencil className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteNote(note.id);
+                      }}
+                      className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                      title="Hapus catatan"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {!isReadOnly && (
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleOpenNoteModal(
+                  "add",
+                  "field",
+                  params.fieldName,
+                  params.docCode,
+                  params.detailId,
+                  "",
+                  undefined,
+                  params.fieldDisplayTitle
+                );
+              }}
+              className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 border border-slate-200/80 px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5 text-slate-500" />
+              <span>Catatan</span>
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderStage1CellBox = (row: Stage1AlignedRowModel, cell: Stage1CellData) => {
+    if (!cell.applicable) {
+      return (
+        <div
+          key={cell.docCode}
+          className="border border-dashed border-slate-200/80 bg-slate-50/50 rounded-lg p-2.5 flex flex-col justify-between text-slate-400 min-h-[76px]"
+        >
+          <div className="flex items-center justify-between gap-1 mb-1">
+            <span className="text-[10px] font-semibold text-slate-400 tracking-wide">
+              {cell.docLabel}
+            </span>
+          </div>
+          <div className="text-xs font-mono text-slate-400">-</div>
+          <div />
+        </div>
+      );
+    }
+
+    const isCellActive =
+      activeFieldId === row.id &&
+      (currentLoadedDoc?.code || "").toUpperCase() === cell.docCode.toUpperCase();
+    const isMutedVal =
+      cell.value === "Tidak ada di dokumen ini" ||
+      cell.value === "Dokumen belum diunggah" ||
+      cell.value === "Memproses OCR...";
+
+    return (
+      <div
+        key={cell.docCode}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelectField(row.id, cell.docCode);
+          if (cell.docPresent) {
+            onNavigateToDoc?.(cell.docCode, cell.page || 1);
+            onLoadSupportingInViewer(row.id, cell.docCode);
+          }
+        }}
+        className={`border rounded-lg p-2.5 flex flex-col justify-between transition-all min-h-[76px] ${
+          cell.docPresent ? "cursor-pointer" : "cursor-default opacity-80"
+        } ${
+          isCellActive
+            ? "border-blue-500 bg-blue-50/25 ring-1 ring-blue-400 shadow-2xs"
+            : "border-slate-300 bg-white hover:border-blue-400 hover:ring-1 hover:ring-blue-300 hover:shadow-2xs"
+        }`}
+        title={
+          cell.docPresent
+            ? `Klik untuk melihat ${cell.docLabel} pada viewer`
+            : `${cell.docLabel} belum diunggah atau masih memproses OCR`
+        }
+      >
+        <div>
+          <div className="flex items-center justify-between gap-1 mb-1">
+            <span className="text-[10px] font-semibold text-slate-500 tracking-wide">
+              {cell.docLabel}
+            </span>
+            {cell.docPresent && cell.page && !isMutedVal ? (
+              <span className="text-[9px] font-semibold text-blue-700 bg-blue-50 border border-blue-100 px-1.5 py-0.2 rounded">
+                Hal. {cell.page}
+              </span>
+            ) : null}
+          </div>
+
+          <div
+            className={`text-xs break-words leading-snug ${
+              isMutedVal
+                ? "text-slate-400 italic font-normal"
+                : "font-semibold text-slate-800"
+            }`}
+          >
+            {cell.value}
+            {cell.isManual && (
+              <span className="ml-1 text-[9px] text-amber-600 bg-amber-50 px-1 rounded border border-amber-200">
+                diedit
+              </span>
+            )}
+          </div>
+
+          {cell.isDataAction && cell.originalValue && (
+            <div className="mt-1.5 px-2 py-1 bg-slate-50 border border-slate-200/90 rounded-md text-[10px] text-slate-700 leading-snug">
+              <span className="font-semibold text-slate-800">Data Action:</span>{" "}
+              <span className="text-slate-500 line-through font-mono">{cell.originalValue}</span>{" "}
+              <span className="text-slate-400">{"->"}</span>{" "}
+              <span className="text-slate-900 font-medium font-mono">{cell.value}</span>
+            </div>
+          )}
+
+          {cell.docPresent && !cell.bbox && !isMutedVal && (
+            <p className="text-[10px] text-slate-400 italic mt-0.5">
+              Lokasi tidak tersedia
+            </p>
+          )}
+        </div>
+
+        {!isReadOnly && cell.docPresent && cell.detailId > 0 && (
+          <div className="flex items-center justify-end mt-1.5 pt-1 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={(e) =>
+                openCellEditDialog(e, {
+                  fieldId: row.id,
+                  target: cell.docCode,
+                  detailId: cell.detailId,
+                  fieldName: row.fieldName,
+                  fieldLabel: `${row.number}. ${row.label}`,
+                  docLabel: cell.docLabel,
+                  currentValue: cell.value,
+                })
+              }
+              className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+              title={`Edit nilai ${cell.docLabel}`}
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div
       className={`flex flex-col h-full bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden ${className}`}
@@ -529,8 +1055,20 @@ export default function ComparisonPanel({
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2 flex-wrap">
             <h3 className="font-bold text-sm text-slate-900">
-              Data perbandingan {isAllSelected ? "(Semua)" : currentGroup ? `(${currentGroup.docCode})` : ""}
+              Data perbandingan{" "}
+              {isAllSelected
+                ? "(Semua)"
+                : isStage1Mode && activeStage1DocCode
+                ? `(${STAGE1_DOC_LABELS[activeStage1DocCode]})`
+                : currentGroup
+                ? `(${currentGroup.docCode})`
+                : ""}
             </h3>
+            {isStage1Mode && (
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                Stage 1
+              </span>
+            )}
             {workflowStatus === "Exported" ? (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-sky-50 text-sky-800 border border-sky-200">
                 <Archive className="w-3 h-3 text-sky-600" />
@@ -552,7 +1090,11 @@ export default function ComparisonPanel({
               </span>
             )}
             {(() => {
-              const hasMismatch = isAllSelected
+              const hasMismatch = isStage1Mode
+                ? isAllSelected
+                  ? stage1SummaryCounts.mismatched > 0
+                  : filteredStage1Rows.some((r) => r.status === "MISMATCH")
+                : isAllSelected
                 ? groups.some((g) => g.mismatchedCount > 0)
                 : (currentGroup?.mismatchedCount ?? 0) > 0;
               if (!hasMismatch) {
@@ -629,20 +1171,30 @@ export default function ComparisonPanel({
 
         {/* Matched vs Mismatched Component Summary */}
         <div className="flex items-center justify-between gap-2 flex-wrap px-2.5 py-1.5 rounded-xl bg-slate-50/90 border border-slate-200/80 text-[11px]">
-          <span className="text-slate-600 font-medium truncate">
-            Komponen:{" "}
-            <strong className="text-slate-900 font-semibold">
-              PIB (acuan)
-            </strong>{" "}
-            vs{" "}
-            <span className="text-slate-700 font-medium">
-              {isAllSelected
-                ? groups.length > 0
-                  ? groups.map((g) => g.docCode).join(", ")
-                  : "Dokumen Pendukung"
-                : currentGroup?.docName || currentGroup?.docCode || "Dokumen"}
+          {isStage1Mode ? (
+            <span className="text-slate-600 font-medium truncate">
+              Perbandingan 3 Dokumen:{" "}
+              <strong className="text-slate-900 font-semibold">
+                Invoice | Packing List | B/L
+              </strong>
+              {activeStage1DocCode ? ` (Filter: ${STAGE1_DOC_LABELS[activeStage1DocCode]})` : ""}
             </span>
-          </span>
+          ) : (
+            <span className="text-slate-600 font-medium truncate">
+              Komponen:{" "}
+              <strong className="text-slate-900 font-semibold">
+                PIB (acuan)
+              </strong>{" "}
+              vs{" "}
+              <span className="text-slate-700 font-medium">
+                {isAllSelected
+                  ? groups.length > 0
+                    ? groups.map((g) => g.docCode).join(", ")
+                    : "Dokumen Pendukung"
+                  : currentGroup?.docName || currentGroup?.docCode || "Dokumen"}
+              </span>
+            </span>
+          )}
           <div className="flex items-center gap-1.5 shrink-0">
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-mono text-[10.5px]">
               {totalAllMatchedCount}/{totalAllFieldsCount} cocok
@@ -657,6 +1209,11 @@ export default function ComparisonPanel({
                 Semua tervalidasi
               </span>
             ) : null}
+            {isStage1Mode && stage1SummaryCounts.info > 0 && (
+              <span className="inline-flex items-center px-2 py-0.5 rounded-md font-semibold bg-slate-100 text-slate-600 border border-slate-200 font-mono text-[10.5px]">
+                {stage1SummaryCounts.info} info
+              </span>
+            )}
           </div>
         </div>
 
@@ -669,8 +1226,8 @@ export default function ComparisonPanel({
           </div>
         )}
 
-        {/* PIB document replacement note if replaced */}
-        {pibDoc?.updateHistory && pibDoc.updateHistory.length > 0 && (() => {
+        {/* PIB document replacement note if replaced (legacy mode only) */}
+        {!isStage1Mode && pibDoc?.updateHistory && pibDoc.updateHistory.length > 0 && (() => {
           const latestPibUpdate = pibDoc.updateHistory[pibDoc.updateHistory.length - 1];
           if (!latestPibUpdate) return null;
           return (
@@ -692,7 +1249,11 @@ export default function ComparisonPanel({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={
               isAllSelected
-                ? "Cari field atau tabel di semua dokumen..."
+                ? isStage1Mode
+                  ? "Cari nama field atau nilai di Invoice, Packing List, B/L..."
+                  : "Cari field atau tabel di semua dokumen..."
+                : isStage1Mode && activeStage1DocCode
+                ? `Cari field di dokumen ${STAGE1_DOC_LABELS[activeStage1DocCode]}...`
                 : `Cari field atau tabel di dokumen ${currentGroup?.docCode || ""}...`
             }
             className="w-full pl-9 pr-8 py-2 text-xs bg-slate-50/70 hover:bg-slate-50 focus:bg-white border border-slate-200 rounded-xl text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-900 transition-all"
@@ -737,9 +1298,176 @@ export default function ComparisonPanel({
         </div>
       </div>
 
-      {/* 2. Scrollable Body: Grouped Fields & Grouped Line Items */}
+      {/* 2. Scrollable Body */}
       <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-3.5 pb-4 pt-0 space-y-6 bg-slate-50/40">
-        {filteredGroups.length === 0 ? (
+        {isStage1Mode ? (
+          filteredStage1Rows.length === 0 ? (
+            <div className="p-8 text-center text-slate-400 italic text-xs bg-white rounded-xl border border-dashed border-slate-200 mt-3.5">
+              Tidak ada field Stage 1 yang sesuai dengan kata kunci pencarian.
+            </div>
+          ) : (() => {
+            const visibleMatchCount = filteredStage1Rows.filter((r) => r.status === "MATCH").length;
+            const visibleMismatchCount = filteredStage1Rows.filter((r) => r.status === "MISMATCH").length;
+            const visibleInfoCount = filteredStage1Rows.filter((r) => r.status === "NEUTRAL").length;
+            return (
+              <div className="space-y-3">
+                {/* Sticky Stage 1 Sub-header & Column Strip */}
+                <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-xs py-2.5 -mx-3.5 px-3.5 border-b border-slate-200/80 shadow-2xs space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-[10px] uppercase tracking-wider text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
+                        Stage 1
+                      </span>
+                      <span className="text-xs font-semibold text-slate-700">
+                        Header ({filteredStage1Rows.length} field sejajar)
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-xs font-semibold">
+                      <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full">
+                        {visibleMatchCount} Match
+                      </span>
+                      {visibleMismatchCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleCycleMismatchTargets(allVisibleMismatchTargets)}
+                          disabled={allVisibleMismatchTargets.length === 0}
+                          className={`text-[10px] font-semibold text-rose-800 bg-rose-50 border border-rose-200/80 px-2 py-0.5 rounded-full transition-all ${
+                            allVisibleMismatchTargets.length > 0
+                              ? "cursor-pointer hover:bg-rose-100 hover:border-rose-300 active:scale-95"
+                              : "opacity-60 cursor-default"
+                          }`}
+                          title="Klik untuk mengarahkan ke field mismatch secara berurutan"
+                        >
+                          {visibleMismatchCount} Mismatch
+                        </button>
+                      )}
+                      {visibleInfoCount > 0 && (
+                        <span className="text-[10px] font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full">
+                          {visibleInfoCount} Info
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="hidden md:grid md:grid-cols-3 gap-2 text-[10.5px] font-semibold text-slate-500 pt-1 border-t border-slate-100">
+                    {STAGE1_DOC_ORDER.map((docCode) => (
+                      <div key={docCode} className="px-2 py-0.5 rounded bg-slate-50 border border-slate-200/70 text-center text-slate-700">
+                        {STAGE1_DOC_LABELS[docCode]}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Aligned Side-by-Side Row Cards */}
+                <div className="space-y-2.5 pt-1">
+                  {filteredStage1Rows.map((row) => {
+                    const isActive = activeFieldId === row.id;
+                    const isMatch = row.status === "MATCH";
+                    const isMismatch = row.status === "MISMATCH";
+
+                    let cardBgBorder =
+                      "border-slate-200/90 bg-white hover:border-slate-300 shadow-2xs";
+                    if (isActive) {
+                      cardBgBorder =
+                        "border-blue-500 bg-blue-50/20 ring-1 ring-blue-400 shadow-2xs";
+                    } else if (isMatch) {
+                      cardBgBorder =
+                        "border-slate-200/90 border-l-3 border-l-emerald-500 bg-white hover:border-slate-300 shadow-2xs";
+                    } else if (isMismatch) {
+                      cardBgBorder =
+                        "border-slate-200/90 border-l-3 border-l-rose-500 bg-white hover:border-slate-300 shadow-2xs";
+                    }
+
+                    const jumpTargetCell =
+                      (activeStage1DocCode && row.cells[activeStage1DocCode].docPresent
+                        ? row.cells[activeStage1DocCode]
+                        : null) ||
+                      STAGE1_DOC_ORDER.map((c) => row.cells[c]).find(
+                        (c) => c.applicable && c.docPresent
+                      );
+
+                    return (
+                      <div
+                        key={row.id}
+                        ref={(el) => {
+                          cardRefs.current[row.id] = el;
+                        }}
+                        onClick={() => {
+                          if (jumpTargetCell) {
+                            onSelectField(row.id, jumpTargetCell.docCode);
+                            onNavigateToDoc?.(jumpTargetCell.docCode, jumpTargetCell.page || 1);
+                          } else {
+                            onSelectField(row.id);
+                          }
+                        }}
+                        className={`scroll-mt-24 rounded-xl border p-3 transition-all cursor-pointer ${cardBgBorder}`}
+                      >
+                        {/* Row Title + Exact Field Key + Status Badge + Manual Confirm */}
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                            <span className="font-bold text-xs text-slate-900 tracking-tight">
+                              {row.number}. {row.label}
+                            </span>
+                            <span className="text-[10px] font-mono text-slate-500 bg-slate-100 border border-slate-200/80 px-1.5 py-0.2 rounded">
+                              {row.fieldName}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {renderFieldStatusBadge(row.status, row.isManualConfirmed, "Info")}
+                            {row.isComparable &&
+                              renderManualConfirmControl({
+                                fieldId: row.id,
+                                detailId: row.primaryDetailId,
+                                fieldName: row.fieldName,
+                                fieldLabel: row.label,
+                                docCode: row.primaryDocCode,
+                                isMatch,
+                                isManualConfirmed: row.isManualConfirmed,
+                              })}
+                          </div>
+                        </div>
+
+                        {row.matchReason && (
+                          <p
+                            className={`text-[10px] font-medium mt-0.5 italic flex items-center gap-1 ${
+                              isMatch
+                                ? "text-emerald-700"
+                                : isMismatch
+                                ? "text-rose-700"
+                                : "text-slate-500"
+                            }`}
+                          >
+                            <span>{row.matchReason}</span>
+                            {row.manualConfirmedBy && (
+                              <span className="not-italic text-emerald-600 text-[9.5px]">
+                                (oleh {row.manualConfirmedBy})
+                              </span>
+                            )}
+                          </p>
+                        )}
+
+                        {/* 3-Column Side-by-Side Inner Cells: Invoice | Packing List | B/L */}
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-2 mt-2.5">
+                          {STAGE1_DOC_ORDER.map((docCode) =>
+                            renderStage1CellBox(row, row.cells[docCode])
+                          )}
+                        </div>
+
+                        {renderChangeHistoryAccordion(row.id, row.changeHistory)}
+                        {renderManualNotesBlock({
+                          notes: row.manualNotes,
+                          fieldName: row.fieldName,
+                          fieldDisplayTitle: `${row.number}. ${row.label}`,
+                          docCode: row.primaryDocCode,
+                          detailId: row.primaryDetailId,
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()
+        ) : filteredGroups.length === 0 ? (
           <div className="p-8 text-center text-slate-400 italic text-xs bg-white rounded-xl border border-dashed border-slate-200 mt-3.5">
             Tidak ada perbandingan field yang sesuai dengan kata kunci pencarian.
           </div>
@@ -770,11 +1498,18 @@ export default function ComparisonPanel({
                     {group.mismatchedCount > 0 && (() => {
                       const groupMismatchTargets = group.fields
                         .filter((f) => f.status === "MISMATCH")
-                        .map((field) => ({
-                          fieldId: field.id,
-                          docCode: group.docCode,
-                          field,
-                        }));
+                        .map((field) => {
+                          const hasSupportingLoc =
+                            field.supportingValue !== "Tidak ada di dokumen ini" &&
+                            Boolean(field.supportingBbox || field.supportingPage);
+                          return {
+                            fieldId: field.id,
+                            docCode: hasSupportingLoc ? group.docCode : "PIB",
+                            page: hasSupportingLoc
+                              ? field.supportingBbox?.page || field.supportingPage || 1
+                              : field.pibBbox?.page || field.pibPage || 1,
+                          };
+                        });
                       const canCycleGroup = groupMismatchTargets.length > 0;
                       return (
                         <button
@@ -824,33 +1559,6 @@ export default function ComparisonPanel({
                     const isActive = activeFieldId === field.id;
                     const isMatch = field.status === "MATCH";
                     const isMismatch = field.status === "MISMATCH";
-
-                    let statusBadge = (
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
-                        -
-                      </span>
-                    );
-
-                    if (field.isManualConfirmed) {
-                      statusBadge = (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/80">
-                          <Check className="w-3 h-3 text-emerald-600 stroke-[2.5]" />
-                          Match
-                        </span>
-                      );
-                    } else if (isMatch) {
-                      statusBadge = (
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/80">
-                          Match
-                        </span>
-                      );
-                    } else if (isMismatch) {
-                      statusBadge = (
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-800 border border-rose-200/80">
-                          Mismatch
-                        </span>
-                      );
-                    }
 
                     let cardBgBorder =
                       "border-slate-200/90 bg-white hover:border-slate-300 shadow-2xs";
@@ -908,48 +1616,16 @@ export default function ComparisonPanel({
                             {field.number}. {field.label}
                           </span>
                           <div className="flex items-center gap-1.5 shrink-0">
-                            {statusBadge}
-                            {!isReadOnly && (
-                              isMatch && !field.isManualConfirmed ? (
-                                <div
-                                  className="w-7 h-7 rounded-full border border-slate-200/70 bg-slate-50/70 text-slate-300 flex items-center justify-center shrink-0 cursor-not-allowed opacity-40 shadow-2xs"
-                                  title="Field ini sudah cocok (Match) secara otomatis"
-                                >
-                                  <Check className="w-3.5 h-3.5 stroke-2" />
-                                </div>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleToggleManualMatch(field, group.docCode);
-                                  }}
-                                  disabled={togglingManualMatchId === field.id}
-                                  className={`w-7 h-7 rounded-full border transition-all cursor-pointer flex items-center justify-center shrink-0 shadow-2xs ${
-                                    field.isManualConfirmed
-                                      ? "bg-emerald-50 text-emerald-600 border-emerald-300 hover:bg-emerald-100 hover:border-emerald-400 ring-2 ring-emerald-400/20"
-                                      : "bg-white text-slate-400 border-slate-200 hover:text-emerald-600 hover:border-emerald-300 hover:bg-emerald-50/60"
-                                  }`}
-                                  title={
-                                    field.isManualConfirmed
-                                      ? "Dikonfirmasi manual Match. Klik untuk membatalkan konfirmasi"
-                                      : "Konfirmasi manual sebagai Match (hanya untuk batch ini)"
-                                  }
-                                >
-                                  {togglingManualMatchId === field.id ? (
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-400" />
-                                  ) : (
-                                    <Check
-                                      className={`w-3.5 h-3.5 ${
-                                        field.isManualConfirmed
-                                          ? "stroke-[2.5]"
-                                          : "stroke-2"
-                                      }`}
-                                    />
-                                  )}
-                                </button>
-                              )
-                            )}
+                            {renderFieldStatusBadge(field.status, field.isManualConfirmed)}
+                            {renderManualConfirmControl({
+                              fieldId: field.id,
+                              detailId: field.supportingDetailId || field.pibDetailId,
+                              fieldName: field.fieldName,
+                              fieldLabel: field.label,
+                              docCode: field.docCode || group.docCode,
+                              isMatch,
+                              isManualConfirmed: field.isManualConfirmed,
+                            })}
                           </div>
                         </div>
 
@@ -1110,155 +1786,14 @@ export default function ComparisonPanel({
                           </div>
                         </div>
 
-                        {/* Chronological Change History (Collapsible, collapsed by default) */}
-                        {field.changeHistory && field.changeHistory.length > 0 && (() => {
-                          const isHistoryOpen = Boolean(expandedHistoryMap[field.id]);
-                          return (
-                            <div
-                              className="mt-2.5 pt-2 border-t border-slate-100 space-y-1.5"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setExpandedHistoryMap((prev) => ({
-                                    ...prev,
-                                    [field.id]: !prev[field.id],
-                                  }));
-                                }}
-                                aria-expanded={isHistoryOpen}
-                                className="w-full flex items-center justify-between gap-2 px-2 py-1 -mx-0.5 rounded-md text-[10.5px] font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors cursor-pointer"
-                              >
-                                <span className="flex items-center gap-1.5">
-                                  <History className="w-3 h-3 text-slate-400" />
-                                  <span>Riwayat Perubahan ({field.changeHistory.length})</span>
-                                </span>
-                                <span className="flex items-center gap-1 text-[10px] font-medium text-slate-400">
-                                  <span>{isHistoryOpen ? "Tutup" : "Lihat"}</span>
-                                  <ChevronDown
-                                    className={`w-3.5 h-3.5 transition-transform duration-150 ${
-                                      isHistoryOpen ? "rotate-180 text-slate-600" : ""
-                                    }`}
-                                  />
-                                </span>
-                              </button>
-                              {isHistoryOpen && (
-                                <div className="space-y-1">
-                                  {field.changeHistory.map((ev) => {
-                                    const style = CHANGE_CATEGORY_STYLES[ev.category] || CHANGE_CATEGORY_STYLES.EDIT;
-                                    return (
-                                      <div
-                                        key={ev.id}
-                                        className="px-2 py-1.5 rounded-md bg-slate-50/90 border border-slate-200/70 text-[10.5px] text-slate-700 leading-snug space-y-0.5"
-                                      >
-                                        <div className="flex items-center justify-between gap-1.5 flex-wrap">
-                                          <div className="flex items-center gap-1.5 min-w-0">
-                                            <span
-                                              className={`inline-flex items-center px-1.5 py-0.2 rounded text-[9.5px] font-semibold border ${style.badge}`}
-                                            >
-                                              {ev.categoryLabel}
-                                            </span>
-                                            <span className="text-[9.5px] font-medium text-slate-500">
-                                              [{ev.docType}]
-                                            </span>
-                                          </div>
-                                          <span className="text-[9.5px] text-slate-400 shrink-0">
-                                            {ev.actor}
-                                            {ev.timestamp ? ` • ${formatNoteDate(ev.timestamp)}` : ""}
-                                          </span>
-                                        </div>
-
-                                        {ev.category === "KAMUS" ? (
-                                          <div className="text-[10.5px] text-slate-700">
-                                            <span className="font-mono text-slate-600">{ev.oldValue}</span>{" "}
-                                            <span className="text-slate-400">{"->"}</span>{" "}
-                                            <span className={`font-medium ${style.text}`}>{ev.newValue}</span>
-                                            {ev.notes && (
-                                              <div className="text-[9.5px] text-slate-500 mt-0.5">{ev.notes}</div>
-                                            )}
-                                          </div>
-                                        ) : (
-                                          <div className="text-[10.5px] break-words">
-                                            <span className="text-slate-500 line-through font-mono">{ev.oldValue}</span>{" "}
-                                            <span className="text-slate-400">{"->"}</span>{" "}
-                                            <span className={`font-medium font-mono ${style.text}`}>{ev.newValue}</span>
-                                          </div>
-                                        )}
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })()}
-
-                        {/* Manual Notes on Header Field */}
-                        {(!isReadOnly ||
-                          Boolean(field.manualNotes && field.manualNotes.length > 0)) && (
-                          <div className="mt-2.5 pt-2 border-t border-slate-100 space-y-1.5" onClick={(e) => e.stopPropagation()}>
-                            {field.manualNotes && field.manualNotes.length > 0 && (
-                              <div className="space-y-1">
-                                {field.manualNotes.map((note) => (
-                                  <div key={note.id} className="flex items-start justify-between gap-2 px-2 py-1.5 bg-slate-50 border border-slate-200/80 rounded-md text-[11px] text-slate-700">
-                                    <div className="flex-1 min-w-0">
-                                      <div className="flex items-center gap-1.5 text-[9.5px] text-slate-400 mb-0.5">
-                                        <span className="font-medium text-slate-600">{note.author || "Operator"}</span>
-                                        {note.docCode && <span className="text-slate-500">[{note.docCode}]</span>}
-                                        <span>•</span>
-                                        <span>{formatNoteDate(note.createdAt)}</span>
-                                      </div>
-                                      <p className="text-slate-800 font-normal leading-relaxed break-words">{note.text}</p>
-                                    </div>
-                                    {!isReadOnly && (
-                                      <div className="flex items-center gap-0.5 shrink-0">
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleOpenNoteModal("edit", note.targetType, note.targetKey, note.docCode, note.detailId, note.text, note.id, `${field.number}. ${field.label}`);
-                                          }}
-                                          className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors cursor-pointer"
-                                          title="Edit catatan"
-                                        >
-                                          <Pencil className="w-3 h-3" />
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleDeleteNote(note.id);
-                                          }}
-                                          className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                                          title="Hapus catatan"
-                                        >
-                                          <Trash2 className="w-3 h-3" />
-                                        </button>
-                                      </div>
-                                    )}
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-
-                            {!isReadOnly && (
-                              <div className="flex items-center justify-between">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleOpenNoteModal("add", "field", field.fieldName, group.docCode, field.supportingDetailId || field.pibDetailId, "", undefined, `${field.number}. ${field.label}`);
-                                  }}
-                                  className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 border border-slate-200/80 px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
-                                >
-                                  <Plus className="w-3.5 h-3.5 text-slate-500" />
-                                  <span>Catatan</span>
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        )}
+                        {renderChangeHistoryAccordion(field.id, field.changeHistory)}
+                        {renderManualNotesBlock({
+                          notes: field.manualNotes,
+                          fieldName: field.fieldName,
+                          fieldDisplayTitle: `${field.number}. ${field.label}`,
+                          docCode: group.docCode,
+                          detailId: field.supportingDetailId || field.pibDetailId,
+                        })}
                       </div>
                     );
                   })}

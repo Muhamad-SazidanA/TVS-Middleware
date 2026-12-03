@@ -527,14 +527,29 @@ async function handleExcelExport(opts: ExportQueryOptions) {
         views: [{ state: "normal", activeCell: "A1", showGridLines: true }],
       });
 
-      const baseDetailColumns = [
-        { key: "no", width: 8 },
-        { key: "doc", width: 22 },
-        { key: "param", width: 32 },
-        { key: "pibVal", width: 34 },
-        { key: "compVal", width: 34 },
-        { key: "status", width: 14 },
-      ];
+      const isStage1Sheet = Boolean(
+        item.evalResult.isStage1Mode &&
+          item.evalResult.stage1Rows &&
+          item.evalResult.stage1Rows.length > 0
+      );
+
+      const baseDetailColumns = isStage1Sheet
+        ? [
+            { key: "no", width: 8 },
+            { key: "param", width: 34 },
+            { key: "invVal", width: 32 },
+            { key: "plVal", width: 32 },
+            { key: "blVal", width: 32 },
+            { key: "status", width: 14 },
+          ]
+        : [
+            { key: "no", width: 8 },
+            { key: "doc", width: 22 },
+            { key: "param", width: 32 },
+            { key: "pibVal", width: 34 },
+            { key: "compVal", width: 34 },
+            { key: "status", width: 14 },
+          ];
       detailSheet.columns = isCleanMode
         ? baseDetailColumns
         : [...baseDetailColumns, { key: "notes", width: 52 }];
@@ -573,14 +588,23 @@ async function handleExcelExport(opts: ExportQueryOptions) {
       titleCell.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
 
       // Row 3: Table Column Headers
-      const detailHeaderLabels = [
-        "No",
-        "Dokumen",
-        "Field Parameter",
-        "Nilai PIB (Acuan Utama)",
-        "Nilai Dokumen Pembanding",
-        "Status",
-      ];
+      const detailHeaderLabels = isStage1Sheet
+        ? [
+            "No",
+            "Field Parameter",
+            "Nilai Invoice",
+            "Nilai Packing List",
+            "Nilai B/L",
+            "Status",
+          ]
+        : [
+            "No",
+            "Dokumen",
+            "Field Parameter",
+            "Nilai PIB (Acuan Utama)",
+            "Nilai Dokumen Pembanding",
+            "Status",
+          ];
       if (!isCleanMode) {
         detailHeaderLabels.push("Keterangan / Verifikasi");
       }
@@ -597,8 +621,100 @@ async function handleExcelExport(opts: ExportQueryOptions) {
         c.border = thinBorder;
       });
 
-      // Row 4+: Populate All Fields (raw webhook values + final Match/Mismatch status)
-      if (item.evalResult.allFields.length === 0) {
+      // Row 4+: Populate Fields (raw webhook values + final Match/Mismatch/Info status)
+      if (isStage1Sheet && item.evalResult.stage1Rows) {
+        const formatRawStage1Cell = (cell: NonNullable<typeof item.evalResult.stage1Rows>[number]["cells"]["Invoice"]) => {
+          if (!cell.applicable) return "-";
+          if (!cell.docPresent) return "Dokumen belum diunggah";
+          return cell.rawValue || "-";
+        };
+
+        item.evalResult.stage1Rows.forEach((row, rIdx) => {
+          const isMatch = row.status === "MATCH";
+          const isMismatch = row.status === "MISMATCH";
+
+          const historyTags = (row.changeHistory || []).map(
+            (ev) => `[${ev.categoryLabel}] ${ev.oldValue} -> ${ev.newValue}`
+          );
+          const baseNote =
+            row.matchReason ||
+            (isMatch ? "Data sesuai" : isMismatch ? "Nilai berbeda antar dokumen" : "Info");
+          const richNote =
+            historyTags.length > 0 ? `${baseNote} | ${historyTags.join(" ; ")}` : baseNote;
+
+          const rowCells: Array<string | number> = [
+            rIdx + 1,
+            `${formatFieldLabel(row.label)} (${row.fieldName})`,
+            formatRawStage1Cell(row.cells.Invoice),
+            formatRawStage1Cell(row.cells.PL),
+            formatRawStage1Cell(row.cells.BL),
+            isMatch ? "Match" : isMismatch ? "Mismatch" : "Info",
+          ];
+          if (!isCleanMode) {
+            rowCells.push(richNote);
+          }
+
+          const r = detailSheet.addRow(rowCells);
+          r.height = 22;
+
+          // Col 1: No
+          r.getCell(1).alignment = { vertical: "middle", horizontal: "center" };
+          r.getCell(1).font = { name: "Calibri", size: 10, color: { argb: "FF334155" } };
+
+          // Col 2: Field Parameter
+          const cParam = r.getCell(2);
+          cParam.font = { name: "Calibri", size: 10, bold: true, color: { argb: "FF1E293B" } };
+          cParam.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
+
+          // Cols 3, 4, 5: Invoice, PL, BL raw webhook values
+          [3, 4, 5].forEach((colIdx) => {
+            const cVal = r.getCell(colIdx);
+            const txt = String(cVal.value ?? "-");
+            const isDash = txt === "-" || txt === "Dokumen belum diunggah";
+            cVal.font = {
+              name: "Consolas",
+              size: 9.5,
+              bold: isMismatch && !isDash,
+              color: {
+                argb: isDash
+                  ? "FF94A3B8"
+                  : isMismatch
+                  ? "FFB91C1C"
+                  : "FF0F172A",
+              },
+            };
+            cVal.alignment = { vertical: "middle", horizontal: isDash ? "center" : "left", indent: isDash ? 0 : 1 };
+          });
+
+          // Col 6: Status
+          const cStat = r.getCell(6);
+          cStat.font = {
+            name: "Calibri",
+            size: 10,
+            bold: true,
+            color: { argb: isMatch ? "FF166534" : isMismatch ? "FF991B1B" : "FF475569" },
+          };
+          cStat.fill = {
+            type: "pattern",
+            pattern: "solid",
+            fgColor: { argb: isMatch ? "FFF0FDF4" : isMismatch ? "FFFEF2F2" : "FFF8FAFC" },
+          };
+          cStat.alignment = { vertical: "middle", horizontal: "center" };
+
+          if (!isCleanMode) {
+            const cNotes = r.getCell(7);
+            cNotes.font = { name: "Calibri", size: 9.5, color: { argb: "FF475569" } };
+            cNotes.alignment = { vertical: "middle", horizontal: "left", indent: 1, wrapText: true };
+          }
+
+          r.eachCell({ includeEmpty: true }, (c, colNum) => {
+            if (colNum !== 6) {
+              c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFFFFF" } };
+            }
+            c.border = thinBorder;
+          });
+        });
+      } else if (item.evalResult.allFields.length === 0) {
         const emptyRowCells: Array<string | number> = [
           1,
           "-",

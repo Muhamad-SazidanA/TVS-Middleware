@@ -149,43 +149,75 @@ const MS_FIELDS = new Set([
 const MS_TABLE = new Set(["ukuran", "no heat", "komposisi kimia", "size", "heat no"]);
 
 const BL_FIELDS = new Set([
-  "identitas pengirim", "shipper", "pengirim", "identitas dokumen",
-  "pemilik barang", "consignee",
-  "moda", "vessel name", "vessel", "nama kapal", "shipped per",
-  "pelabuhan asal", "port of loading", "from",
-  "pelabuhan tujuan", "port of discharge", "to", "destination",
+  "consignee", "pemilik barang",
+  "container number", "container no", "no container",
+  "deskripsi barang", "description", "description of goods", "description of packages and goods", "particulars",
+  "freight term", "freight terms",
+  "gross weight", "total gross weight", "berat kotor",
+  "jumlah coil", "total coils", "total packages", "qty", "quantity",
+  "marks number", "marks and numbers", "marks & numbers", "shipping marks", "marks",
+  "measurement", "volume", "cbm",
+  "net weight", "total net weight", "berat bersih",
   "no bl", "nomor bl", "bl number", "sea waybill number", "waybill number", "b/l no", "no b/l",
+  "notify party",
+  "original or surrendered", "original/surrendered", "bl type",
+  "pelabuhan asal", "port of loading", "loading port", "from",
+  "pelabuhan tujuan", "port of discharge", "destination port", "to", "destination",
+  "seal number", "seal no", "no seal",
+  "shipper", "identitas pengirim", "pengirim", "identitas dokumen",
   "tanggal bl", "tanggal b/l", "date of issue", "bl date", "shipped on board date", "date", "tanggal", "house bl date",
+  "vessel name", "vessel", "nama kapal", "shipped per", "moda",
+  "voyage number", "voyage no", "voyage",
   "negara asal", "country of origin", "origin country", "origin"
 ]);
 const BL_TABLE = new Set<string>();
 
 const PACKING_FIELDS = new Set([
-  "section code", "no sc order no", "negara asal", "identitas supplier", "pelabuhan asal",
-  "tanda tangan", "identitas buyer", "tanggal invoice", "negara tujuan", "pelabuhan tujuan",
-  "deskripsi barang", "marks number", "no invoice", "moda", "total jumlah berat",
-  "net weight", "gross weight", "jumlah coil",
-  // Aliases
-  "invoice date", "invoice number", "nomor invoice", "total net weight", "berat bersih",
-  "total gross weight", "berat kotor", "total quantity", "qty", "jumlah"
+  "deskripsi barang", "description", "description of goods", "goods description",
+  "gross weight", "total gross weight", "berat kotor",
+  "identitas pembeli", "identitas buyer", "buyer", "pembeli", "importer",
+  "identitas penjual", "identitas supplier", "supplier", "seller", "exporter",
+  "jumlah coil", "total coils", "total quantity", "total packages", "qty", "jumlah",
+  "marks number", "marks and numbers", "marks & numbers", "shipping marks", "marks",
+  "moda", "mode of transport", "vessel", "vessel name", "nama kapal", "shipped per",
+  "negara asal", "country of origin", "origin country", "origin",
+  "negara tujuan", "destination country", "country of destination",
+  "net weight", "total net weight", "berat bersih",
+  "no invoice", "invoice number", "nomor invoice", "invoice no",
+  "no sc order no", "no sc", "sc no", "order no", "contract no", "sales contract",
+  "pelabuhan asal", "port of loading", "loading port", "from",
+  "pelabuhan tujuan", "port of discharge", "destination port", "to", "destination",
+  "section code",
+  "tanda tangan", "signature", "signed by", "authorized signature",
+  "tanggal invoice", "invoice date", "date",
+  "total jumlah berat", "total weight"
 ]);
 const PACKING_TABLE = new Set(["spesifikasi", "ukuran barang", "size", "spec", "qty", "weight"]);
 
 const INVOICE_FIELDS = new Set([
-  "identitas penjual", "supplier", "exporter", "seller", "shipper", "nama penjual", "identitas supplier",
-  "no invoice", "invoice number", "nomor invoice", "invoice no",
-  "tanggal invoice", "invoice date", "date", "tanggal",
-  "valuta", "mata uang", "currency", "curr",
+  "deskripsi barang", "uraian barang", "description", "description of goods", "item description",
+  "gross weight", "total gross weight", "berat kotor",
+  "identitas pembeli", "identitas buyer", "buyer", "pembeli", "importer", "consignee",
+  "identitas penjual", "identitas supplier", "supplier", "exporter", "seller", "shipper", "nama penjual",
   "incoterms lokasi", "incoterms", "terms of delivery", "delivery terms", "cara penyerahan", "ket fob",
-  "nilai pabean", "nilai total invoice", "total", "nilai total", "total amount", "invoice total", "amount",
-  "jumlah coil", "total coils", "jumlah", "qty", "total packages", "coils",
-  "berat bersih", "net weight", "total net weight", "total jumlah berat",
-  "berat kotor", "gross weight", "total gross weight",
-  "uraian barang", "deskripsi barang", "description", "description of goods", "item description",
+  "jumlah coil", "total coils", "jumlah", "qty", "total packages", "coils", "jumlah satuan coil", "qty coil",
+  "marks number", "marks and numbers", "marks & numbers", "shipping marks", "marks",
+  "mata uang", "valuta", "currency", "curr",
+  "moda", "mode of transport", "vessel", "vessel name", "nama kapal", "shipped per",
+  "negara asal", "country of origin", "origin country", "origin",
+  "negara tujuan", "destination country", "country of destination",
+  "net weight", "total net weight", "berat bersih", "total jumlah berat",
+  "nilai total invoice", "nilai pabean", "total", "nilai total", "total amount", "invoice total", "amount",
+  "no invoice", "invoice number", "nomor invoice", "invoice no",
+  "no sc order no", "no sc", "sc no", "order no", "contract no", "sales contract",
+  "pelabuhan asal", "port of loading", "loading port", "from",
+  "pelabuhan tujuan", "port of discharge", "destination port", "to", "destination",
+  "section code",
+  "syarat pembayaran", "payment terms", "terms of payment",
+  "tanggal invoice", "invoice date", "date", "tanggal",
   "ukuran barang", "size", "dimension", "dimensions", "ukuran",
   "spesifikasi grade", "spek material", "spesifikasi", "grade",
   "jumlah satuan barang", "berat coil", "berat barang",
-  "jumlah satuan coil", "qty coil",
   "harga satuan", "unit price", "price"
 ]);
 const INVOICE_TABLE = new Set([

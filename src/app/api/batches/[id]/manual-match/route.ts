@@ -7,6 +7,17 @@ import { loadServerEquivalencyGroups } from "~/server/equivalencyLoader";
 import { loadServerWorkflowSteps } from "~/server/workflowLoader";
 import { logSystemAudit } from "~/server/auditLogger";
 import { getBatchMutationLock } from "~/server/batchGuards";
+import { normalizeStage1DocCode } from "~/utils/stage1Config";
+
+function matchesDetailDocCode(fileType?: string | null, docCode?: string | null): boolean {
+  const ft = (fileType || "").trim().toLowerCase();
+  const dc = (docCode || "").trim().toLowerCase();
+  if (!ft || !dc) return false;
+  if (ft.includes(dc) || dc.includes(ft)) return true;
+  const s1Ft = normalizeStage1DocCode(fileType);
+  const s1Dc = normalizeStage1DocCode(docCode);
+  return s1Ft !== null && s1Dc !== null && s1Ft === s1Dc;
+}
 
 export const dynamic = "force-dynamic";
 
@@ -71,21 +82,13 @@ export async function POST(
           : null;
 
         if (!targetDetail && f.docCode) {
-          const dc = f.docCode.toLowerCase();
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          targetDetail = batchDetails.find((d: any) => {
-            const ft = (d.fileType || "").toLowerCase();
-            return ft.includes(dc) || dc.includes(ft);
-          });
+          targetDetail = batchDetails.find((d: any) => matchesDetailDocCode(d.fileType, f.docCode));
         }
 
         if (!targetDetail && docCode) {
-          const dc = docCode.toLowerCase();
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          targetDetail = batchDetails.find((d: any) => {
-            const ft = (d.fileType || "").toLowerCase();
-            return ft.includes(dc) || dc.includes(ft);
-          });
+          targetDetail = batchDetails.find((d: any) => matchesDetailDocCode(d.fileType, docCode));
         }
 
         if (targetDetail) {
@@ -248,11 +251,7 @@ export async function POST(
           where: { batchId },
         });
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        detail = batchDetails.find((d: any) => {
-          const ft = (d.fileType || "").toLowerCase();
-          const dc = docCode.toLowerCase();
-          return ft.includes(dc) || dc.includes(ft);
-        }) || null;
+        detail = batchDetails.find((d: any) => matchesDetailDocCode(d.fileType, docCode)) || null;
       }
     }
 

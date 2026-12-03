@@ -724,10 +724,17 @@ export default function AllDataPage() {
                       <td className="py-2.5 px-3">
                         <div className="flex flex-wrap items-center gap-1">
                           {(() => {
-                            const docEntries = Object.entries(item.docStatuses || {});
+                            const docEntries = Object.entries(item.docStatuses || {}).filter(
+                              ([, cell]) => cell && cell.status !== "-"
+                            );
+                            const formatChipLabel = (code: string) => {
+                              if (code === "Bill_of_Lading") return "BL";
+                              if (code === "Packing_List") return "PL";
+                              return code;
+                            };
                             const docsToShow =
                               docEntries.length > 0
-                                ? docEntries.map(([code]) => (code === "Bill_of_Lading" ? "BL" : code))
+                                ? docEntries.map(([code]) => formatChipLabel(code))
                                 : ["Invoice", "BL"];
 
                             return docsToShow.map((code) => (

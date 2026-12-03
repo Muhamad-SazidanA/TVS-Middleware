@@ -125,6 +125,47 @@ export interface DocumentComparisonGroup {
   lineItemsMismatchedCount: number;
 }
 
+export interface Stage1CellData {
+  docCode: "Invoice" | "PL" | "BL";
+  docLabel: "Invoice" | "Packing List" | "B/L";
+  detailId: number;
+  applicable: boolean;
+  docPresent: boolean;
+  value: string;
+  rawValue?: string;
+  page?: number;
+  bbox?: NormalizedBbox;
+  isManual?: boolean;
+  isDataAction?: boolean;
+  originalValue?: string;
+  dataActionNote?: string;
+  manualNotes?: ManualNote[];
+}
+
+export interface Stage1AlignedRowModel {
+  id: string;
+  number: string;
+  label: string;
+  fieldName: string;
+  applicableDocs: Array<"Invoice" | "PL" | "BL">;
+  cells: {
+    Invoice: Stage1CellData;
+    PL: Stage1CellData;
+    BL: Stage1CellData;
+  };
+  isComparable: boolean;
+  status: FieldMatchStatus;
+  isManualConfirmed?: boolean;
+  manualConfirmedBy?: string;
+  manualConfirmedAt?: string;
+  primaryDetailId?: number;
+  primaryDocCode?: "Invoice" | "PL" | "BL";
+  matchReason?: string;
+  kamusReason?: string;
+  manualNotes?: ManualNote[];
+  changeHistory?: FieldChangeEvent[];
+}
+
 export interface BatchComparisonModel {
   id: string;
   nama: string;

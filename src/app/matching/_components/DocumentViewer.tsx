@@ -103,13 +103,15 @@ export default function DocumentViewer({
   onBack,
   className = "",
 }: DocumentViewerProps) {
-  // Identify currently active document
+  // Identify currently active document (fall back to first supporting doc when PIB is absent in Stage 1)
   const isPibActive = currentDocCode.toUpperCase() === "PIB";
   const activeDoc: BatchDocumentModel = isPibActive
-    ? pibDoc
+    ? pibDoc.id > 0
+      ? pibDoc
+      : supportingDocs[0] || pibDoc
     : supportingDocs.find(
         (d) => d.code.toLowerCase() === currentDocCode.toLowerCase()
-      ) || pibDoc;
+      ) || (pibDoc.id > 0 ? pibDoc : supportingDocs[0] || pibDoc);
 
   // PDF Viewport state
   const [numPages, setNumPages] = useState<number | null>(null);
@@ -592,15 +594,22 @@ export default function DocumentViewer({
       return;
     }
 
-    // Fallback: Field without bbox in fields list
-    const f = fields.find((item) => item.id === activeFieldId);
+    // Fallback: Field without bbox in fields list (match active document first)
+    const f =
+      fields.find(
+        (item) =>
+          item.id === activeFieldId &&
+          (isPibActive ||
+            !item.docCode ||
+            item.docCode.toUpperCase() === currentDocCode.toUpperCase())
+      ) || fields.find((item) => item.id === activeFieldId);
     if (f) {
-      const pageFallback = isPibActive ? f.pibPage : f.supportingPage;
+      const pageFallback = isPibActive && pibDoc.id > 0 ? f.pibPage : f.supportingPage;
       if (pageFallback && typeof pageFallback === "number" && !isNaN(pageFallback)) {
         changeToPage(pageFallback, true);
       }
     }
-  }, [activeFieldId, isNotFound, isPibActive, fields, allHighlights, isHighlightActive, changeToPage]);
+  }, [activeFieldId, isNotFound, isPibActive, pibDoc.id, currentDocCode, fields, allHighlights, isHighlightActive, changeToPage]);
 
   // Center on highlight once page has switched to safeTargetPage or zoom scale has updated
   useEffect(() => {
@@ -796,21 +805,29 @@ export default function DocumentViewer({
   return (
     <div className={`flex flex-col h-full bg-slate-50/70 rounded-2xl border border-slate-200/90 overflow-hidden shadow-xs ${className}`}>
       {/* Top Viewer Controls Bar (Unified, Seamless & Clean) */}
-      <div className="bg-white border-b border-slate-200/80 px-3 py-2 flex items-center justify-between gap-3 shrink-0">
-        {/* Left: Clean subtle Back Button */}
-        {onBack ? (
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200/70 active:bg-slate-200 text-slate-700 hover:text-slate-900 rounded-lg text-xs font-medium transition-colors cursor-pointer select-none"
-            title="Kembali ke daftar file"
-          >
-            <ArrowLeft className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-            <span>Kembali</span>
-          </button>
-        ) : (
-          <div />
-        )}
+      <div className="bg-white border-b border-slate-200/80 px-3 py-2 flex items-center justify-between gap-2 shrink-0">
+        {/* Left: Back Button + Active Doc Label */}
+        <div className="flex items-center gap-2 min-w-0">
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200/70 active:bg-slate-200 text-slate-700 hover:text-slate-900 rounded-lg text-xs font-medium transition-colors cursor-pointer select-none shrink-0"
+              title="Kembali ke daftar file"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span>Kembali</span>
+            </button>
+          )}
+          {activeDoc && (
+            <span
+              className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100/80 text-slate-800 border border-slate-200/80 truncate"
+              title={activeDoc.fileName}
+            >
+              {activeDoc.name || activeDoc.code}
+            </span>
+          )}
+        </div>
 
         {/* Right: Streamlined Toolbar Controls */}
         <div className="flex items-center gap-1.5 shrink-0 flex-wrap">

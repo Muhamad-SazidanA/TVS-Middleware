@@ -8,6 +8,8 @@ import type {
   ComparisonFieldModel,
   DocumentComparisonGroup,
   ManualNote,
+  Stage1AlignedRowModel,
+  Stage1CellData,
 } from "./detailTypes";
 import type { FieldMatchStatus } from "~/types/documentComparison";
 import type { WorkflowStep } from "~/types/workflow";
@@ -22,6 +24,14 @@ import {
   isDetailPendingOcr,
   isPibDetailType,
 } from "~/utils/workflowStatus";
+import {
+  STAGE1_DOC_LABELS,
+  STAGE1_DOC_ORDER,
+  STAGE1_DOC_STATUS_KEYS,
+  STAGE1_FIELD_DEFS,
+  getStage1AliasesForDoc,
+  type Stage1DocCode,
+} from "~/utils/stage1Config";
 
 // Bounded proportional padding expansion algorithm for OCR boxes
 export function expandBboxPadding(
@@ -680,7 +690,7 @@ export function adaptBatchToModel(
     rawActionLogs: Array.isArray(rawBatch?.actionLogs) ? rawBatch.actionLogs : [],
   };
 
-  // Identify Supporting Documents (Restricted to Invoice and BL only)
+  // Identify Supporting Documents for Stage 1 (Invoice, Packing List / PL, Bill of Lading / BL)
   const supportingDocs: BatchDocumentModel[] = [];
 
   for (const d of details) {
@@ -689,7 +699,7 @@ export function adaptBatchToModel(
       continue;
     }
     const meta = normalizeDocMeta(d.fileType);
-    if (meta.code !== "Invoice" && meta.code !== "BL") {
+    if (meta.code !== "Invoice" && meta.code !== "PL" && meta.code !== "BL") {
       continue;
     }
     const parsedIsi = parseDocumentIsi(d.isi, meta.code, dataActions);
@@ -716,10 +726,11 @@ export function adaptBatchToModel(
     });
   }
 
-  // Desired ordering: Invoice, BL
+  // Desired ordering: Invoice, PL (Packing List), BL (Bill of Lading)
   const orderMap: Record<string, number> = {
     Invoice: 1,
-    BL: 2,
+    PL: 2,
+    BL: 3,
   };
   supportingDocs.sort((a, b) => {
     const ordA = orderMap[a.code] ?? 99;
@@ -984,6 +995,318 @@ export function buildAllComparisonGroups(
   });
 }
 
+function isStage1CellValuePresent(val?: string | null): boolean {
+  if (!val) return false;
+  const trimmed = String(val).trim();
+  return (
+    trimmed !== "" &&
+    trimmed !== "-" &&
+    trimmed !== "Tidak ada di dokumen ini" &&
+    trimmed !== "Dokumen belum diunggah" &&
+    trimmed !== "Memproses OCR..."
+  );
+}
+
+function resolveStage1Docs(batchModel: BatchComparisonModel): Partial<Record<Stage1DocCode, BatchDocumentModel>> {
+  const result: Partial<Record<Stage1DocCode, BatchDocumentModel>> = {};
+  for (const code of STAGE1_DOC_ORDER) {
+    const readyDoc = batchModel.supporting.find((d) => d.code === code && !d.ocrPending);
+    const anyDoc = batchModel.supporting.find((d) => d.code === code);
+    if (readyDoc || anyDoc) {
+      result[code] = readyDoc || anyDoc;
+    }
+  }
+  return result;
+}
+
+function buildStage1Cell(
+  docCode: Stage1DocCode,
+  doc: BatchDocumentModel | undefined,
+  applicable: boolean,
+  defFieldName: string,
+  rowId: string,
+  aliases: string[]
+): Stage1CellData {
+  const docLabel = STAGE1_DOC_LABELS[docCode];
+  if (!applicable) {
+    return {
+      docCode,
+      docLabel,
+      detailId: doc?.id ?? 0,
+      applicable: false,
+      docPresent: Boolean(doc && doc.id > 0 && !doc.ocrPending),
+      value: "-",
+    };
+  }
+  if (!doc || doc.id <= 0 || doc.ocrPending) {
+    return {
+      docCode,
+      docLabel,
+      detailId: doc?.id ?? 0,
+      applicable: true,
+      docPresent: false,
+      value: doc?.ocrPending ? "Memproses OCR..." : "Dokumen belum diunggah",
+    };
+  }
+
+  const docIsi = doc.rawIsi as ParsedIsi;
+  const extracted = extractFieldValue(docIsi, aliases, 1, docCode);
+  const rawVal = extractRawWebhookValue(docIsi, aliases);
+  const cellVal = extracted.value && extracted.value !== "-" ? extracted.value : "Tidak ada di dokumen ini";
+  const cellNotes = (docIsi.manualNotes || []).filter(
+    (n) =>
+      n.targetType === "field" &&
+      (n.targetKey === defFieldName || n.targetKey === rowId || aliases.includes(n.targetKey))
+  );
+
+  return {
+    docCode,
+    docLabel,
+    detailId: doc.id,
+    applicable: true,
+    docPresent: true,
+    value: cellVal,
+    rawValue: rawVal,
+    page: extracted.page,
+    bbox: extracted.bbox,
+    isManual: extracted.isManual,
+    isDataAction: extracted.isDataAction,
+    originalValue: extracted.originalValue,
+    dataActionNote: extracted.dataActionNote,
+    manualNotes: cellNotes,
+  };
+}
+
+function findDisagreeingStage1Docs(
+  row: Stage1AlignedRowModel,
+  equivalencyGroups: DbEquivalencyGroup[]
+): Set<Stage1DocCode> {
+  const result = new Set<Stage1DocCode>();
+  if (!row.isComparable || row.status !== "MISMATCH") return result;
+
+  const pCells = STAGE1_DOC_ORDER.map((c) => row.cells[c]).filter(
+    (c) => c.applicable && c.docPresent
+  );
+  if (pCells.length < 2) return result;
+
+  for (let i = 0; i < pCells.length; i++) {
+    const ci = pCells[i]!;
+    if (!isStage1CellValuePresent(ci.value)) {
+      result.add(ci.docCode);
+      continue;
+    }
+    let hasPeerMatch = false;
+    for (let j = 0; j < pCells.length; j++) {
+      if (i === j) continue;
+      const cj = pCells[j]!;
+      if (!isStage1CellValuePresent(cj.value)) continue;
+      if (checkFieldMatch(ci.value, cj.value, row.fieldName, equivalencyGroups).status === "MATCH") {
+        hasPeerMatch = true;
+        break;
+      }
+    }
+    if (!hasPeerMatch) {
+      result.add(ci.docCode);
+    }
+  }
+  return result;
+}
+
+/**
+ * Builds Stage 1 side-by-side aligned rows across Invoice | Packing List | B/L.
+ * Exact fieldName matches are aligned horizontally on the same row; single-document
+ * fields receive Info / NEUTRAL status so they never produce false mismatches.
+ */
+export function buildStage1ComparisonRows(
+  batchModel: BatchComparisonModel,
+  equivalencyGroups: DbEquivalencyGroup[] = [],
+  dataActions?: WorkflowStep[]
+): Stage1AlignedRowModel[] {
+  const docByCode = resolveStage1Docs(batchModel);
+  const stage1Details = STAGE1_DOC_ORDER.map((c) => docByCode[c]).filter(
+    (d): d is BatchDocumentModel => Boolean(d && d.id > 0)
+  );
+
+  const allBatchEvents = buildBatchChangeLogs(
+    {
+      details: stage1Details.map((d) => ({
+        id: d.id,
+        fileType: d.code,
+        isi: d.rawIsi,
+      })),
+      actionLogs: Array.isArray(batchModel.pib.rawActionLogs) ? batchModel.pib.rawActionLogs : [],
+    },
+    [],
+    dataActions
+  );
+
+  return STAGE1_FIELD_DEFS.map((def, idx) => {
+    const rowId = `stage1_${def.fieldName}`;
+    const cleanFieldKey = def.fieldName.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+    const invAliases = getStage1AliasesForDoc(def, "Invoice");
+    const plAliases = getStage1AliasesForDoc(def, "PL");
+    const blAliases = getStage1AliasesForDoc(def, "BL");
+
+    const cells: Stage1AlignedRowModel["cells"] = {
+      Invoice: buildStage1Cell("Invoice", docByCode.Invoice, def.docs.includes("Invoice"), def.fieldName, rowId, invAliases),
+      PL: buildStage1Cell("PL", docByCode.PL, def.docs.includes("PL"), def.fieldName, rowId, plAliases),
+      BL: buildStage1Cell("BL", docByCode.BL, def.docs.includes("BL"), def.fieldName, rowId, blAliases),
+    };
+
+    const participatingCells = STAGE1_DOC_ORDER.map((c) => cells[c]).filter(
+      (c) => c.applicable && c.docPresent
+    );
+
+    const seenNoteIds = new Set<string>();
+    const allFieldNotes: ManualNote[] = [];
+    for (const c of STAGE1_DOC_ORDER) {
+      for (const note of cells[c].manualNotes || []) {
+        if (!seenNoteIds.has(note.id)) {
+          seenNoteIds.add(note.id);
+          allFieldNotes.push(note);
+        }
+      }
+    }
+
+    // Check manual confirmation across any participating Stage 1 doc
+    let manualConfirmEntry: { confirmed: boolean; confirmedAt?: string; confirmedBy?: string } | undefined;
+    for (const cell of participatingCells) {
+      const doc = docByCode[cell.docCode];
+      const docIsi = doc?.rawIsi as ParsedIsi | undefined;
+      const found =
+        docIsi?.manualMatches?.[rowId] ||
+        docIsi?.manualMatches?.[def.fieldName] ||
+        docIsi?.manualMatches?.[cleanFieldKey];
+      if (found?.confirmed) {
+        manualConfirmEntry = found;
+        break;
+      }
+    }
+
+    const isManualConfirmed = Boolean(manualConfirmEntry?.confirmed);
+    const manualConfirmedBy = manualConfirmEntry?.confirmedBy;
+    const manualConfirmedAt = manualConfirmEntry?.confirmedAt;
+
+    const isComparable = participatingCells.length >= 2;
+    let status: FieldMatchStatus = "NEUTRAL";
+    let matchReason: string | undefined;
+    let kamusReason: string | undefined;
+
+    if (!isComparable) {
+      status = "NEUTRAL";
+      matchReason =
+        def.docs.length === 1
+          ? `Field khusus ${STAGE1_DOC_LABELS[def.docs[0]!]} (Info)`
+          : "Hanya 1 dokumen tersedia untuk dibandingkan";
+    } else {
+      const presentCells = participatingCells.filter((c) => isStage1CellValuePresent(c.value));
+      const missingCells = participatingCells.filter((c) => !isStage1CellValuePresent(c.value));
+
+      if (presentCells.length === 0) {
+        status = "NEUTRAL";
+        matchReason = "Field belum terisi di dokumen yang dibandingkan";
+      } else if (missingCells.length > 0) {
+        status = "MISMATCH";
+        matchReason = `Nilai tidak ditemukan di ${missingCells.map((c) => c.docLabel).join(", ")}`;
+      } else {
+        let allPairsMatch = true;
+        const kamusReasons: string[] = [];
+        for (let i = 0; i < participatingCells.length; i++) {
+          for (let j = i + 1; j < participatingCells.length; j++) {
+            const pairRes = checkFieldMatch(
+              participatingCells[i]!.value,
+              participatingCells[j]!.value,
+              def.fieldName,
+              equivalencyGroups
+            );
+            if (pairRes.status !== "MATCH") {
+              allPairsMatch = false;
+            } else if (pairRes.reason && pairRes.reason.toLowerCase().includes("kamus")) {
+              kamusReasons.push(pairRes.reason.replace(/^\(|\)$/g, "").trim());
+            }
+          }
+        }
+        if (allPairsMatch) {
+          status = "MATCH";
+          kamusReason = kamusReasons[0];
+          matchReason = kamusReason || "Sesuai antar dokumen Stage 1";
+        } else {
+          status = "MISMATCH";
+          matchReason = `Nilai berbeda antara ${participatingCells.map((c) => c.docLabel).join(", ")}`;
+        }
+      }
+
+      if (isManualConfirmed) {
+        status = "MATCH";
+        matchReason = kamusReason
+          ? `Dikonfirmasi manual (Batch ini) • ${kamusReason}`
+          : "Dikonfirmasi manual (Batch ini)";
+      }
+    }
+
+    const firstValidCell =
+      participatingCells[0] ||
+      def.docs.map((c) => cells[c]).find((c) => c.detailId > 0);
+
+    const rowEventsMap = new Map<string, ReturnType<typeof getChangeEventsForField>[number]>();
+    for (const docCode of def.docs) {
+      const events = getChangeEventsForField(allBatchEvents, {
+        id: rowId,
+        fieldName: def.fieldName,
+        label: def.label,
+        docCode,
+        supportingKeys: getStage1AliasesForDoc(def, docCode),
+      });
+      for (const ev of events) {
+        if (!rowEventsMap.has(ev.id)) {
+          rowEventsMap.set(ev.id, ev);
+        }
+      }
+    }
+
+    const rowHistory = Array.from(rowEventsMap.values());
+    if (kamusReason && status === "MATCH") {
+      const distinctVals = Array.from(
+        new Set(participatingCells.map((c) => c.value).filter((v) => isStage1CellValuePresent(v)))
+      );
+      const canonicalMatch = /"([^"]+)"/.exec(kamusReason);
+      rowHistory.unshift({
+        id: `kamus-stage1-${def.fieldName}`,
+        category: "KAMUS",
+        categoryLabel: "Kamus Ekuivalensi",
+        docType: participatingCells.map((c) => c.docCode).join("/"),
+        fieldName: def.fieldName,
+        fieldLabel: def.label,
+        oldValue: distinctVals.join("  <->  "),
+        newValue: canonicalMatch?.[1] ? `Setara: ${canonicalMatch[1]}` : "Setara (Kamus)",
+        notes: kamusReason,
+        actor: "Sistem (Kamus)",
+      });
+    }
+
+    return {
+      id: rowId,
+      number: String(idx + 1),
+      label: def.label,
+      fieldName: def.fieldName,
+      applicableDocs: [...def.docs],
+      cells,
+      isComparable,
+      status,
+      isManualConfirmed,
+      manualConfirmedBy,
+      manualConfirmedAt,
+      primaryDetailId: firstValidCell?.detailId || undefined,
+      primaryDocCode: firstValidCell?.docCode,
+      matchReason,
+      kamusReason,
+      manualNotes: allFieldNotes,
+      changeHistory: rowHistory,
+    };
+  });
+}
+
 export interface BatchComparisonEvaluationResult {
   status: "Matching" | "Mismatching" | "Proses";
   docStatuses: Record<string, { status: "Match" | "Mismatch" | "Proses" | "-" }>;
@@ -1011,6 +1334,8 @@ export interface BatchComparisonEvaluationResult {
     kamusReason?: string;
   }>;
   evaluatedFieldModels?: ComparisonFieldModel[];
+  stage1Rows?: Stage1AlignedRowModel[];
+  isStage1Mode?: boolean;
 }
 
 export function evaluateBatchComparison(
@@ -1019,8 +1344,10 @@ export function evaluateBatchComparison(
   equivalencyGroups: DbEquivalencyGroup[] = [],
   dataActions?: WorkflowStep[]
 ): BatchComparisonEvaluationResult {
+  const details = Array.isArray(rawBatch?.details) ? rawBatch.details : [];
   const docStatuses: Record<string, { status: "Match" | "Mismatch" | "Proses" | "-" }> = {
     Invoice: { status: "-" },
+    Packing_List: { status: "-" },
     Bill_of_Lading: { status: "-" },
   };
 
@@ -1036,7 +1363,6 @@ export function evaluateBatchComparison(
 
   const allFields: BatchComparisonEvaluationResult["allFields"] = [];
 
-  const details = Array.isArray(rawBatch?.details) ? rawBatch.details : [];
   if (details.length === 0) {
     return {
       status: "Proses",
@@ -1050,7 +1376,130 @@ export function evaluateBatchComparison(
   }
 
   const model = adaptBatchToModel(rawBatch, dataActions);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const rawPibDet = details.find((d: any) => isPibDetailType(d?.fileType));
+  const hasPlDoc = model.supporting.some((s) => s.code === "PL");
+  const isStage1Mode = !rawPibDet || hasPlDoc;
 
+  const hasIncomplete = hasIncompleteBatchDetails({
+    totalFile: rawBatch?.totalFile,
+    details,
+  });
+
+  if (isStage1Mode) {
+    const stage1Rows = buildStage1ComparisonRows(model, equivalencyGroups, dataActions);
+    const mismatchCountByDoc: Record<Stage1DocCode, number> = {
+      Invoice: 0,
+      PL: 0,
+      BL: 0,
+    };
+
+    for (const row of stage1Rows) {
+      if (row.isComparable && row.status === "MISMATCH") {
+        const disagreeing = findDisagreeingStage1Docs(row, equivalencyGroups);
+        for (const docCode of disagreeing) {
+          mismatchCountByDoc[docCode] += 1;
+        }
+      }
+      if (row.status === "MATCH" || row.status === "MISMATCH") {
+        const invC = row.cells.Invoice;
+        const secC = row.cells.PL.applicable && row.cells.PL.docPresent ? row.cells.PL : row.cells.BL;
+        const historyTags = (row.changeHistory || []).map(
+          (ev) => `[${ev.categoryLabel}] ${ev.oldValue} -> ${ev.newValue}`
+        );
+        const baseNote =
+          row.matchReason || (row.status === "MATCH" ? "Data sesuai" : "Nilai berbeda antar dokumen");
+        allFields.push({
+          documentType: row.applicableDocs.join(" / "),
+          fieldName: row.label,
+          pibValue: invC.applicable ? invC.value : "-",
+          targetValue: secC.applicable ? secC.value : "-",
+          rawPibValue: invC.applicable ? invC.rawValue || "-" : "-",
+          rawTargetValue: secC.applicable ? secC.rawValue || "-" : "-",
+          status: row.status,
+          notes: historyTags.length > 0 ? `${baseNote} | ${historyTags.join(" ; ")}` : baseNote,
+          kamusReason: row.kamusReason,
+        });
+      }
+    }
+
+    let hasAnySupporting = false;
+    let hasAnyProses = hasIncomplete;
+    let hasAnyMismatch = false;
+
+    for (const docCode of STAGE1_DOC_ORDER) {
+      const colKey = STAGE1_DOC_STATUS_KEYS[docCode];
+      const supDoc = model.supporting.find((s) => s.code === docCode);
+      if (!supDoc) {
+        docStatuses[colKey] = { status: "-" };
+        continue;
+      }
+      hasAnySupporting = true;
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const rawDet = details.find((d: any) => d.id === supDoc.id);
+      if (hasIncomplete || isDetailPendingOcr(rawDet)) {
+        docStatuses[colKey] = { status: "Proses" };
+        hasAnyProses = true;
+        continue;
+      }
+
+      const comparableForDoc = stage1Rows.filter(
+        (r) =>
+          r.isComparable &&
+          r.cells[docCode].applicable &&
+          r.cells[docCode].docPresent &&
+          (r.status === "MATCH" || r.status === "MISMATCH")
+      );
+      const misCount = mismatchCountByDoc[docCode];
+      const matchCount = Math.max(0, comparableForDoc.length - misCount);
+      const docStatus: "Match" | "Mismatch" = misCount > 0 ? "Mismatch" : "Match";
+      if (misCount > 0) hasAnyMismatch = true;
+
+      docStatuses[colKey] = { status: docStatus };
+      docsSummary[colKey] = {
+        matchedCount: matchCount,
+        mismatchedCount: misCount,
+        totalCount: comparableForDoc.length,
+        status: docStatus,
+      };
+    }
+
+    const matchedFields = stage1Rows.filter((r) => r.status === "MATCH").length;
+    const mismatchedFields = stage1Rows.filter((r) => r.status === "MISMATCH").length;
+    if (mismatchedFields > 0) {
+      hasAnyMismatch = true;
+    }
+
+    const activeRowCount = stage1Rows.filter(
+      (r) => r.cells.Invoice.docPresent || r.cells.PL.docPresent || r.cells.BL.docPresent
+    ).length;
+    const totalFields =
+      matchedFields + mismatchedFields > 0 ? matchedFields + mismatchedFields : activeRowCount;
+
+    let overallStatus: "Matching" | "Mismatching" | "Proses" = "Matching";
+    if (!hasAnySupporting || hasAnyProses) {
+      overallStatus = "Proses";
+    } else if (hasAnyMismatch) {
+      overallStatus = "Mismatching";
+    } else {
+      overallStatus = "Matching";
+    }
+
+    return {
+      status: overallStatus,
+      docStatuses,
+      totalFields,
+      matchedFields,
+      mismatchedFields,
+      docs: docsSummary,
+      allFields,
+      stage1Rows,
+      isStage1Mode: true,
+    };
+  }
+
+  // Legacy PIB-vs-Supporting evaluation path (preserved when batch carries PIB without Packing List)
   const docCodeToKey = (code: string): string | null => {
     const c = (code || "").toUpperCase();
     if (c === "INVOICE" || c === "CI") return "Invoice";
@@ -1063,13 +1512,6 @@ export function evaluateBatchComparison(
   let mismatchedFields = 0;
   let hasAnySupporting = false;
   let hasAnyMismatch = false;
-  // Require all uploaded files (totalFile), primary PIB, and all OCR details to finish before leaving Proses
-  const hasIncomplete = hasIncompleteBatchDetails({
-    totalFile: rawBatch?.totalFile,
-    details,
-  });
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const rawPibDet = details.find((d: any) => isPibDetailType(d?.fileType));
   const isPibWaitingOcr = !rawPibDet || isDetailPendingOcr(rawPibDet);
   let hasAnyProses = hasIncomplete || isPibWaitingOcr;
 
@@ -1080,7 +1522,6 @@ export function evaluateBatchComparison(
     if (!colKey) continue;
     hasAnySupporting = true;
 
-    // Check if doc or primary PIB is still waiting for Nanonets OCR
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const rawDet = details.find((d: any) => d.id === sup.id);
     if (isPibWaitingOcr || isDetailPendingOcr(rawDet)) {
@@ -1158,5 +1599,6 @@ export function evaluateBatchComparison(
     docs: docsSummary,
     allFields,
     evaluatedFieldModels,
+    isStage1Mode: false,
   };
 }

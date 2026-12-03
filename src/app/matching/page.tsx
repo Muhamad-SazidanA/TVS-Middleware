@@ -58,6 +58,7 @@ interface RawBatchItem {
 
 const defaultColumnVisibility: ColumnVisibility = {
   Invoice: true,
+  Packing_List: true,
   Bill_of_Lading: true,
 };
 
@@ -863,8 +864,14 @@ function MatchingPageContent() {
               if (target && !isRowSelectable(target)) {
                 return;
               }
+              const mappedDocCode =
+                docCode === "Packing_List"
+                  ? "PL"
+                  : docCode === "Bill_of_Lading"
+                  ? "BL"
+                  : docCode || "Invoice";
               setSelectedBatchId(id);
-              setSelectedDocCode(docCode || "PIB");
+              setSelectedDocCode(mappedDocCode);
             }}
             onManageFiles={(b) => setManageFilesBatchId(b.id)}
             onDownload={handleDownloadSingle}

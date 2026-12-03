@@ -147,9 +147,10 @@ export default function MatchingTable({
     });
   };
 
-  // Supporting document columns evaluated by engine (Invoice and Bill of Lading)
+  // Stage 1 document columns evaluated by engine (Invoice, Packing List, Bill of Lading)
   const docCols: Array<{ key: keyof ColumnVisibility; label: string }> = [
     { key: "Invoice", label: "Invoice" },
+    { key: "Packing_List", label: "Packing List" },
     { key: "Bill_of_Lading", label: "Bill of Lading" },
   ];
 
@@ -331,7 +332,7 @@ export default function MatchingTable({
                     key={batch.id}
                     onClick={() => {
                       if (isPendingLocked) return;
-                      onRowClick(batch.id, "PIB");
+                      onRowClick(batch.id, "Invoice");
                     }}
                     className={`group transition-colors select-none ${
                       isPendingLocked

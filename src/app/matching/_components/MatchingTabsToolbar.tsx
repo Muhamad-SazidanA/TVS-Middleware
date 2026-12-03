@@ -123,6 +123,7 @@ export default function MatchingTabsToolbar({
 
   const columnKeys: Array<{ key: keyof ColumnVisibility; label: string }> = [
     { key: "Invoice", label: "Invoice" },
+    { key: "Packing_List", label: "Packing List" },
     { key: "Bill_of_Lading", label: "Bill of Lading" },
   ];
 
@@ -298,7 +299,7 @@ export default function MatchingTabsToolbar({
                       >
                         <input
                           type="checkbox"
-                          checked={isVisible}
+                          checked={Boolean(isVisible)}
                           onChange={() => onToggleColumn(col.key)}
                           className="w-3.5 h-3.5 rounded border-slate-300 text-[#091E42] accent-[#091E42] focus:ring-0 cursor-pointer"
                         />
