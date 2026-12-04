@@ -18,6 +18,7 @@ import {
   History,
   ChevronDown,
   RefreshCw,
+  KeyRound,
 } from "lucide-react";
 import type {
   BatchDocumentModel,
@@ -29,7 +30,13 @@ import type {
   Stage1AlignedRowModel,
   Stage1CellData,
 } from "./detailTypes";
-import { STAGE1_DOC_LABELS, STAGE1_DOC_ORDER, normalizeStage1DocCode } from "~/utils/stage1Config";
+import {
+  STAGE1_DOC_LABELS,
+  STAGE1_DOC_ORDER,
+  normalizeStage1DocCode,
+  type Stage1DocCode,
+} from "~/utils/stage1Config";
+import type { Stage1KuncianResolutionResult } from "~/utils/stageLocks";
 import { getNextMismatchTarget } from "~/utils/mismatchCycle";
 
 const CHANGE_CATEGORY_STYLES: Record<
@@ -90,6 +97,9 @@ export interface ComparisonPanelProps {
   pibDoc: BatchDocumentModel;
   groups: DocumentComparisonGroup[];
   stage1Rows?: Stage1AlignedRowModel[];
+  stage1Kuncian?: Stage1KuncianResolutionResult;
+  onSelectKuncianSource?: (fieldName: string, sourceDoc: Stage1DocCode) => Promise<void> | void;
+  updatingKuncianKey?: string | null;
   isStage1Mode?: boolean;
   currentLoadedDoc: BatchDocumentModel;
   activeDocCode?: string;
@@ -126,6 +136,9 @@ export default function ComparisonPanel({
   pibDoc,
   groups,
   stage1Rows = [],
+  stage1Kuncian,
+  onSelectKuncianSource,
+  updatingKuncianKey = null,
   isStage1Mode = false,
   currentLoadedDoc,
   activeDocCode,
@@ -953,6 +966,20 @@ export default function ComparisonPanel({
       cell.value === "Dokumen belum diunggah" ||
       cell.value === "Memproses OCR...";
 
+    const kuncianField = stage1Kuncian?.byFieldName?.[row.fieldName];
+    const isKuncianChosen =
+      row.isComparable &&
+      Boolean(kuncianField?.sourceDoc && kuncianField.sourceDoc === cell.docCode) &&
+      !isMutedVal;
+    const canChooseAsKuncian =
+      row.isComparable &&
+      !isReadOnly &&
+      cell.docPresent &&
+      !isMutedVal &&
+      Boolean(onSelectKuncianSource);
+    const cellBusyKey = `${row.fieldName}:${cell.docCode}`;
+    const isUpdatingThisKuncian = updatingKuncianKey === cellBusyKey;
+
     return (
       <div
         key={cell.docCode}
@@ -969,6 +996,8 @@ export default function ComparisonPanel({
         } ${
           isCellActive
             ? "border-blue-500 bg-blue-50/25 ring-1 ring-blue-400 shadow-2xs"
+            : isKuncianChosen
+            ? "border-slate-400 bg-white hover:border-blue-400 hover:ring-1 hover:ring-blue-300 shadow-2xs"
             : "border-slate-300 bg-white hover:border-blue-400 hover:ring-1 hover:ring-blue-300 hover:shadow-2xs"
         }`}
         title={
@@ -979,11 +1008,22 @@ export default function ComparisonPanel({
       >
         <div>
           <div className="flex items-center justify-between gap-1 mb-1">
-            <span className="text-[10px] font-semibold text-slate-500 tracking-wide">
-              {cell.docLabel}
-            </span>
+            <div className="flex items-center gap-1 min-w-0">
+              <span className="text-[10px] font-semibold text-slate-500 tracking-wide">
+                {cell.docLabel}
+              </span>
+              {isKuncianChosen && (
+                <span
+                  className="inline-flex items-center gap-0.5 text-[8.5px] font-semibold text-slate-800 bg-slate-100 border border-slate-300 px-1 py-0.2 rounded"
+                  title="Dokumen ini menjadi patokan Data Kuncian Stage 1"
+                >
+                  <KeyRound className="w-2.5 h-2.5 text-slate-600" />
+                  <span>Kuncian</span>
+                </span>
+              )}
+            </div>
             {cell.docPresent && cell.page && !isMutedVal ? (
-              <span className="text-[9px] font-semibold text-blue-700 bg-blue-50 border border-blue-100 px-1.5 py-0.2 rounded">
+              <span className="text-[9px] font-semibold text-blue-700 bg-blue-50 border border-blue-100 px-1.5 py-0.2 rounded shrink-0">
                 Hal. {cell.page}
               </span>
             ) : null}
@@ -1020,26 +1060,49 @@ export default function ComparisonPanel({
           )}
         </div>
 
-        {!isReadOnly && cell.docPresent && cell.detailId > 0 && (
-          <div className="flex items-center justify-end mt-1.5 pt-1 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={(e) =>
-                openCellEditDialog(e, {
-                  fieldId: row.id,
-                  target: cell.docCode,
-                  detailId: cell.detailId,
-                  fieldName: row.fieldName,
-                  fieldLabel: `${row.number}. ${row.label}`,
-                  docLabel: cell.docLabel,
-                  currentValue: cell.value,
-                })
-              }
-              className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
-              title={`Edit nilai ${cell.docLabel}`}
-            >
-              <Pencil className="w-3.5 h-3.5" />
-            </button>
+        {(canChooseAsKuncian || (!isReadOnly && cell.docPresent && cell.detailId > 0)) && (
+          <div className="flex items-center justify-between gap-1 mt-1.5 pt-1 border-t border-slate-100">
+            <div>
+              {canChooseAsKuncian && !isKuncianChosen && (
+                <button
+                  type="button"
+                  disabled={Boolean(updatingKuncianKey)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void onSelectKuncianSource?.(row.fieldName, cell.docCode);
+                  }}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-medium text-slate-600 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 border border-slate-200 transition-colors cursor-pointer disabled:opacity-50"
+                  title={`Jadikan nilai ${cell.docLabel} sebagai Data Kuncian Stage 1`}
+                >
+                  {isUpdatingThisKuncian ? (
+                    <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                  ) : (
+                    <KeyRound className="w-2.5 h-2.5" />
+                  )}
+                  <span>Jadikan Kuncian</span>
+                </button>
+              )}
+            </div>
+            {!isReadOnly && cell.docPresent && cell.detailId > 0 && (
+              <button
+                type="button"
+                onClick={(e) =>
+                  openCellEditDialog(e, {
+                    fieldId: row.id,
+                    target: cell.docCode,
+                    detailId: cell.detailId,
+                    fieldName: row.fieldName,
+                    fieldLabel: `${row.number}. ${row.label}`,
+                    docLabel: cell.docLabel,
+                    currentValue: cell.value,
+                  })
+                }
+                className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                title={`Edit nilai ${cell.docLabel}`}
+              >
+                <Pencil className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -1444,6 +1507,33 @@ export default function ComparisonPanel({
                             )}
                           </p>
                         )}
+
+                        {stage1Kuncian?.byFieldName?.[row.fieldName] && (() => {
+                          const kf = stage1Kuncian.byFieldName[row.fieldName]!;
+                          return (
+                            <div className="mt-1.5 flex items-center justify-between gap-2 flex-wrap px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200/80 text-[10.5px]">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <KeyRound className="w-3 h-3 text-slate-500 shrink-0" />
+                                <span className="font-semibold text-slate-600 shrink-0">
+                                  Kuncian S1:
+                                </span>
+                                <span className="font-mono font-semibold text-slate-900 truncate">
+                                  {kf.value}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                {kf.sourceDocLabel !== "-" && (
+                                  <span className="px-1.5 py-0.2 rounded bg-white border border-slate-200 text-[9.5px] font-semibold text-slate-700">
+                                    {kf.sourceDocLabel}
+                                  </span>
+                                )}
+                                <span className="text-[9.5px] text-slate-500">
+                                  • {kf.resolutionLabel}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })()}
 
                         {/* 3-Column Side-by-Side Inner Cells: Invoice | Packing List | B/L */}
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-2 mt-2.5">

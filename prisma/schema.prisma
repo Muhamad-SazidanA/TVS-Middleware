@@ -91,13 +91,34 @@ model Batch {
   exportedAt   DateTime?
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
-  details      DetailBatch[]
-  logs         BatchLog[]
-  actionLogs   ActionLog[]
+  details        DetailBatch[]
+  logs           BatchLog[]
+  actionLogs     ActionLog[]
+  stageSnapshots StageSnapshot[]
 
   @@index([createdById])
   @@index([approvedById])
   @@map("batches")
+}
+
+model StageSnapshot {
+  id           Int       @id @default(autoincrement())
+  batchId      String
+  stage        String    // "STAGE_1" | "STAGE_2" | "STAGE_3"
+  status       String    @default("DRAFT") // "DRAFT" | "LOCKED"
+  lockedData   String    @db.Text
+  version      Int       @default(1)
+  lockedById   String?
+  lockedByName String?
+  lockedAt     DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  batch Batch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@unique([batchId, stage])
+  @@index([batchId])
+  @@map("stage_snapshots")
 }
 
 model ActionLog {

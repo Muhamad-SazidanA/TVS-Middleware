@@ -6,6 +6,11 @@ import {
   evaluateBatchComparison,
 } from "../src/app/matching/_components/detailAdapter";
 import { STAGE1_FIELD_DEFS } from "../src/utils/stage1Config";
+import {
+  buildPersistedStage1LockPayload,
+  resolveStage1Kuncian,
+} from "../src/utils/stageLocks";
+import { STAGE3_CROSSWALK_PREVIEW } from "../src/utils/stagePipelineConfig";
 import { hasIncompleteBatchDetails } from "../src/utils/workflowStatus";
 import type { DbEquivalencyGroup } from "../src/utils/valueEquivalency";
 
@@ -240,4 +245,94 @@ test("Stage 1 batch with manualEdit uses edited value for matching while keeping
   assert.equal(invNoRow?.cells.PL.value, "INV-01");
   assert.equal(invNoRow?.cells.PL.rawValue, "INV 01");
   assert.equal(invNoRow?.cells.PL.isManual, true);
+});
+
+test("Stage 1 Data Kuncian respects Edit Manual > Invoice > PL > BL priority, supports user overrides, and aligns with Stage 3 Crosswalk", () => {
+  const stage1FieldSet = new Set(STAGE1_FIELD_DEFS.map((d) => d.fieldName));
+  for (const item of STAGE3_CROSSWALK_PREVIEW) {
+    assert.ok(
+      stage1FieldSet.has(item.stage1FieldName),
+      `Stage 3 crosswalk key "${item.stage1FieldName}" must exist in STAGE1_FIELD_DEFS`
+    );
+  }
+
+  const rawBatch = {
+    id: "1003",
+    totalFile: 3,
+    details: [
+      {
+        id: 31,
+        fileType: "Invoice",
+        isi: JSON.stringify({
+          ocrPending: false,
+          fields: {
+            Net_Weight: "1045.140",
+            Gross_Weight: "1053.689",
+            No_Invoice: "INV-2026",
+          },
+        }),
+      },
+      {
+        id: 32,
+        fileType: "Packing List",
+        isi: JSON.stringify({
+          ocrPending: false,
+          fields: {
+            Net_Weight: "1045.140",
+            Gross_Weight: "1055.000",
+            No_Invoice: "INV-2026",
+          },
+          manualEdits: {
+            Gross_Weight: { oldValue: "1055.000", newValue: "1054.200" },
+          },
+        }),
+      },
+      {
+        id: 33,
+        fileType: "Bill of Lading",
+        isi: JSON.stringify({
+          ocrPending: false,
+          fields: {
+            Net_Weight: "1046.000",
+            Gross_Weight: "1053.689",
+            No_BL: "BL-2026",
+          },
+        }),
+      },
+    ],
+  };
+
+  // 1. Default priority & manual edit precedence
+  const evalDefault = evaluateBatchComparison(rawBatch);
+  assert.equal(evalDefault.stage1Kuncian?.byFieldName.Net_Weight?.sourceDoc, "Invoice");
+  assert.equal(evalDefault.stage1Kuncian?.byFieldName.Net_Weight?.value, "1045.140");
+  // Gross_Weight was manually edited on PL -> Edit Manual takes priority over Invoice
+  assert.equal(evalDefault.stage1Kuncian?.byFieldName.Gross_Weight?.sourceDoc, "PL");
+  assert.equal(evalDefault.stage1Kuncian?.byFieldName.Gross_Weight?.value, "1054.200");
+  assert.equal(
+    evalDefault.stage1Kuncian?.byFieldName.Gross_Weight?.resolutionMode,
+    "AUTO_MANUAL_EDIT"
+  );
+
+  // 2. User override selects B/L for Net_Weight & persists cleanly into LOCKED StageSnapshot
+  const overridePayload = buildPersistedStage1LockPayload(evalDefault.stage1Rows || [], {
+    Net_Weight: "BL",
+  });
+  const resolvedLocked = resolveStage1Kuncian(evalDefault.stage1Rows || [], [
+    {
+      stage: "STAGE_1",
+      status: "LOCKED",
+      lockedData: JSON.stringify(overridePayload),
+      lockedByName: "Reviewer 1",
+      lockedAt: "2026-12-04T09:00:00.000Z",
+    },
+  ]);
+
+  assert.equal(resolvedLocked.isLocked, true);
+  assert.equal(resolvedLocked.lockedByName, "Reviewer 1");
+  assert.equal(resolvedLocked.byFieldName.Net_Weight?.sourceDoc, "BL");
+  assert.equal(resolvedLocked.byFieldName.Net_Weight?.value, "1046.000");
+  assert.equal(resolvedLocked.byFieldName.Net_Weight?.isOverride, true);
+  assert.equal(resolvedLocked.byFieldName.Net_Weight?.isPersistedLocked, true);
+  assert.equal(resolvedLocked.summary.overrideCount, 1);
 });

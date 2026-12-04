@@ -176,6 +176,7 @@ async function handleExcelExport(opts: ExportQueryOptions) {
       where: whereClause,
       include: {
         details: true,
+        stageSnapshots: true,
         createdBy: { select: { id: true, name: true, email: true } },
         approvedBy: { select: { id: true, name: true, email: true } },
         actionLogs: { orderBy: { createdAt: "asc" } },
@@ -532,15 +533,22 @@ async function handleExcelExport(opts: ExportQueryOptions) {
           item.evalResult.stage1Rows &&
           item.evalResult.stage1Rows.length > 0
       );
+      const sheetLastCol = isStage1Sheet
+        ? isCleanMode
+          ? "H"
+          : "I"
+        : lastDetailCol;
 
       const baseDetailColumns = isStage1Sheet
         ? [
             { key: "no", width: 8 },
             { key: "param", width: 34 },
-            { key: "invVal", width: 32 },
-            { key: "plVal", width: 32 },
-            { key: "blVal", width: 32 },
+            { key: "invVal", width: 30 },
+            { key: "plVal", width: 30 },
+            { key: "blVal", width: 30 },
             { key: "status", width: 14 },
+            { key: "kuncianVal", width: 30 },
+            { key: "kuncianSrc", width: 24 },
           ]
         : [
             { key: "no", width: 8 },
@@ -556,7 +564,7 @@ async function handleExcelExport(opts: ExportQueryOptions) {
 
       // Row 1: Back Navigation Hyperlink to Sheet 1
       const backRow = detailSheet.addRow(["Kembali ke Recap Matching & Mismatch"]);
-      detailSheet.mergeCells(`A1:${lastDetailCol}1`);
+      detailSheet.mergeCells(`A1:${sheetLastCol}1`);
       backRow.height = 22;
       const backCell = detailSheet.getCell("A1");
       backCell.value = {
@@ -576,7 +584,7 @@ async function handleExcelExport(opts: ExportQueryOptions) {
       const titleRow = detailSheet.addRow([
         `DETAIL MATCHING & MISMATCH - BATCH ${item.batch.id}`,
       ]);
-      detailSheet.mergeCells(`A2:${lastDetailCol}2`);
+      detailSheet.mergeCells(`A2:${sheetLastCol}2`);
       titleRow.height = 24;
       const titleCell = detailSheet.getCell("A2");
       titleCell.fill = {
@@ -596,6 +604,8 @@ async function handleExcelExport(opts: ExportQueryOptions) {
             "Nilai Packing List",
             "Nilai B/L",
             "Status",
+            "Nilai Kuncian Stage 1",
+            "Sumber Kuncian",
           ]
         : [
             "No",
@@ -621,7 +631,7 @@ async function handleExcelExport(opts: ExportQueryOptions) {
         c.border = thinBorder;
       });
 
-      // Row 4+: Populate Fields (raw webhook values + final Match/Mismatch/Info status)
+      // Row 4+: Populate Fields (raw webhook values + final Match/Mismatch/Info status + Kuncian Stage 1)
       if (isStage1Sheet && item.evalResult.stage1Rows) {
         const formatRawStage1Cell = (cell: NonNullable<typeof item.evalResult.stage1Rows>[number]["cells"]["Invoice"]) => {
           if (!cell.applicable) return "-";
@@ -629,9 +639,17 @@ async function handleExcelExport(opts: ExportQueryOptions) {
           return cell.rawValue || "-";
         };
 
+        const kuncianMap = item.evalResult.stage1Kuncian?.byFieldName || {};
+
         item.evalResult.stage1Rows.forEach((row, rIdx) => {
           const isMatch = row.status === "MATCH";
           const isMismatch = row.status === "MISMATCH";
+          const kuncianField = kuncianMap[row.fieldName];
+          const kuncianValText = kuncianField?.value || "-";
+          const kuncianSrcText =
+            kuncianField && kuncianField.sourceDocLabel !== "-"
+              ? `${kuncianField.sourceDocLabel} (${kuncianField.resolutionLabel})`
+              : kuncianField?.resolutionLabel || "-";
 
           const historyTags = (row.changeHistory || []).map(
             (ev) => `[${ev.categoryLabel}] ${ev.oldValue} -> ${ev.newValue}`
@@ -649,6 +667,8 @@ async function handleExcelExport(opts: ExportQueryOptions) {
             formatRawStage1Cell(row.cells.PL),
             formatRawStage1Cell(row.cells.BL),
             isMatch ? "Match" : isMismatch ? "Mismatch" : "Info",
+            kuncianValText,
+            kuncianSrcText,
           ];
           if (!isCleanMode) {
             rowCells.push(richNote);
@@ -701,15 +721,28 @@ async function handleExcelExport(opts: ExportQueryOptions) {
           };
           cStat.alignment = { vertical: "middle", horizontal: "center" };
 
+          // Col 7 & 8: Nilai Kuncian Stage 1 & Sumber Kuncian
+          const cKuncian = r.getCell(7);
+          cKuncian.font = { name: "Consolas", size: 9.5, bold: true, color: { argb: "FF0F172A" } };
+          cKuncian.alignment = { vertical: "middle", horizontal: kuncianValText === "-" ? "center" : "left", indent: kuncianValText === "-" ? 0 : 1 };
+
+          const cKuncianSrc = r.getCell(8);
+          cKuncianSrc.font = { name: "Calibri", size: 9.5, color: { argb: "FF475569" } };
+          cKuncianSrc.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
+
           if (!isCleanMode) {
-            const cNotes = r.getCell(7);
+            const cNotes = r.getCell(9);
             cNotes.font = { name: "Calibri", size: 9.5, color: { argb: "FF475569" } };
             cNotes.alignment = { vertical: "middle", horizontal: "left", indent: 1, wrapText: true };
           }
 
           r.eachCell({ includeEmpty: true }, (c, colNum) => {
             if (colNum !== 6) {
-              c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFFFFF" } };
+              c.fill = {
+                type: "pattern",
+                pattern: "solid",
+                fgColor: { argb: colNum === 7 || colNum === 8 ? "FFF8FAFC" : "FFFFFFFF" },
+              };
             }
             c.border = thinBorder;
           });

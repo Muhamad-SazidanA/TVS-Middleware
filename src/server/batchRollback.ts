@@ -47,6 +47,7 @@ export async function rollbackBatchesInDb(params: {
     where: { id: { in: uniqueIds } },
     include: {
       details: true,
+      stageSnapshots: true,
       createdBy: { select: { id: true, name: true, email: true } },
       approvedBy: { select: { id: true, name: true, email: true } },
     },
@@ -118,12 +119,22 @@ export async function rollbackBatchesInDb(params: {
       updateData.exportedAt = null;
     }
 
+    if (params.target !== "APPROVED") {
+      // Unlock Stage 1 snapshot back to DRAFT while keeping saved sourceOverrides intact
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await (db as any).stageSnapshot.updateMany({
+        where: { batchId: id, stage: "STAGE_1", status: "LOCKED" },
+        data: { status: "DRAFT", lockedAt: null, lockedById: null, lockedByName: null },
+      });
+    }
+
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const updatedBatch = await (db as any).batch.update({
       where: { id },
       data: updateData,
       include: {
         details: true,
+        stageSnapshots: true,
         createdBy: { select: { id: true, name: true, email: true } },
         approvedBy: { select: { id: true, name: true, email: true } },
         actionLogs: { orderBy: { createdAt: "asc" } },

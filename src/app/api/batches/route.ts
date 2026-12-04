@@ -9,6 +9,7 @@ import {
   hasIncompleteBatchDetails,
   isDetailPendingOcr,
 } from "~/utils/workflowStatus";
+import { parseStage1SnapshotRecord } from "~/utils/stageLocks";
 
 export const dynamic = "force-dynamic";
 
@@ -123,6 +124,16 @@ export async function GET(req: Request) {
         where: whereClause,
         include: {
           details: true,
+          stageSnapshots: {
+            select: {
+              stage: true,
+              status: true,
+              lockedData: true,
+              version: true,
+              lockedAt: true,
+              lockedByName: true,
+            },
+          },
           createdBy: { select: { id: true, name: true, email: true } },
           approvedBy: { select: { id: true, name: true, email: true } },
         },
@@ -234,6 +245,20 @@ export async function GET(req: Request) {
         hasIncompleteDetails: isIncomplete,
       });
 
+      const s1Snap = parseStage1SnapshotRecord(batch.stageSnapshots);
+      const isStage1Locked =
+        String(s1Snap.record?.status || "").toUpperCase() === "LOCKED" ||
+        workflowStatus === "Approved" ||
+        workflowStatus === "Exported";
+      const kuncianFilled =
+        s1Snap.payload.summary?.filledFields ??
+        evalResult.stage1Kuncian?.summary.filledFields ??
+        0;
+      const kuncianTotal =
+        s1Snap.payload.summary?.totalFields ??
+        evalResult.stage1Kuncian?.summary.totalFields ??
+        0;
+
       return {
         id: batch.id,
         no: index + 1,
@@ -265,6 +290,21 @@ export async function GET(req: Request) {
           isFullyConsistent: evalResult.mismatchedFields === 0,
         },
         docStatuses,
+        stageProgress: {
+          stage1:
+            workflowStatus === "Pending"
+              ? "PENDING"
+              : isStage1Locked
+              ? "LOCKED"
+              : "VALIDATION",
+          stage2: "PREVIEW",
+          stage3: "PREVIEW",
+          kuncianFilled,
+          kuncianTotal,
+          lockedAt: s1Snap.record?.lockedAt || batch.approvedAt || null,
+          lockedByName:
+            s1Snap.record?.lockedByName || batch.approvedBy?.name || null,
+        },
       };
     });
 

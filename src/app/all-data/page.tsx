@@ -39,6 +39,15 @@ interface BatchItem {
   createdBy?: { id: string; name?: string; email?: string } | null;
   approvedBy?: { id: string; name?: string; email?: string } | null;
   docStatuses?: Record<string, { status: "Match" | "Mismatch" | "Proses" | "-" }>;
+  stageProgress?: {
+    stage1: "PENDING" | "VALIDATION" | "LOCKED";
+    stage2: "PREVIEW";
+    stage3: "PREVIEW";
+    kuncianFilled: number;
+    kuncianTotal: number;
+    lockedAt?: string | null;
+    lockedByName?: string | null;
+  };
 }
 
 function parseFilenameFromHeader(disposition: string | null, fallback: string): string {
@@ -775,17 +784,25 @@ export default function AllDataPage() {
 
                       {/* 8. Status Dokumen */}
                       <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                        {isExportedItem ? (
-                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-sky-50 text-sky-700 border border-sky-200 shadow-2xs">
-                            <Archive className="w-3.5 h-3.5 text-sky-600" />
-                            <span>Exported</span>
+                        <div className="inline-flex flex-col items-center gap-0.5">
+                          {isExportedItem ? (
+                            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-sky-50 text-sky-700 border border-sky-200 shadow-2xs">
+                              <Archive className="w-3.5 h-3.5 text-sky-600" />
+                              <span>Exported</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs">
+                              <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[2.5]" />
+                              <span>Approved</span>
+                            </span>
+                          )}
+                          <span className="text-[10px] font-medium text-slate-500">
+                            Kuncian S1 ✓{" "}
+                            {item.stageProgress?.kuncianFilled
+                              ? `(${item.stageProgress.kuncianFilled}/${item.stageProgress.kuncianTotal})`
+                              : ""}
                           </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs">
-                            <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[2.5]" />
-                            <span>Approved</span>
-                          </span>
-                        )}
+                        </div>
                       </td>
 
                       {/* 9. Aksi */}

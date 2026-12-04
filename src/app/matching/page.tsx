@@ -54,6 +54,7 @@ interface RawBatchItem {
   exportedAt?: string | null;
   details?: DetailBatch[];
   docStatuses?: Record<string, DocumentStatusCell>;
+  stageProgress?: TableBatchItem["stageProgress"];
 }
 
 const defaultColumnVisibility: ColumnVisibility = {
@@ -372,6 +373,7 @@ function MatchingPageContent() {
         pibFileName,
         fields,
         docStatuses,
+        stageProgress: batch.stageProgress,
       };
     });
   }, [batches, assignedMap, equivalencyGroups, dataActionSteps]);

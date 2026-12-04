@@ -48,6 +48,15 @@ export interface TableBatchItem {
   pibFileName: string;
   fields: Record<string, string>;
   docStatuses: Record<string, DocumentStatusCell>;
+  stageProgress?: {
+    stage1: "PENDING" | "VALIDATION" | "LOCKED";
+    stage2: "PREVIEW";
+    stage3: "PREVIEW";
+    kuncianFilled: number;
+    kuncianTotal: number;
+    lockedAt?: string | null;
+    lockedByName?: string | null;
+  };
 }
 
 export interface MatchingTableProps {
@@ -312,20 +321,26 @@ export default function MatchingTable({
                     ? `OCR ${Math.min(batch.receivedFiles, batch.totalFile)}/${batch.totalFile} • Terkunci`
                     : "OCR diproses • Terkunci";
 
+                const kuncianFilled = batch.stageProgress?.kuncianFilled ?? 0;
+                const kuncianTotal = batch.stageProgress?.kuncianTotal ?? 34;
+
                 const subInfo = isPendingLocked
                   ? { label: pendingProgressLabel, className: "text-slate-400" }
                   : isExported
                   ? {
-                      label: isMatching ? "Archived • Match" : "Archived • Ada Mismatch",
+                      label: `Kuncian S1 ✓ (${kuncianFilled}/${kuncianTotal}) • Arsip`,
                       className: "text-slate-500",
                     }
                   : isApproved
-                  ? { label: "Siap Export (All Data)", className: "text-emerald-600" }
+                  ? {
+                      label: `Kuncian S1 Tersimpan (${kuncianFilled}/${kuncianTotal})`,
+                      className: "text-emerald-600",
+                    }
                   : isFailed
                   ? { label: "Proses gagal", className: "text-rose-600" }
                   : isMatching
-                  ? { label: "Match (Siap Approve)", className: "text-emerald-600" }
-                  : { label: "Mismatch (Siap Approve)", className: "text-amber-700" };
+                  ? { label: "Stage 1: Cocok • Siap Kunci", className: "text-emerald-600" }
+                  : { label: "Stage 1: Siap Validasi & Kunci", className: "text-amber-700" };
 
                 return (
                   <tr

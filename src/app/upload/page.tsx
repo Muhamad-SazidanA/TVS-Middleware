@@ -58,6 +58,8 @@ interface FileSlot {
 interface UploadCategory {
   num: number;
   title: string;
+  stageGroup: 1 | 2;
+  subtitle?: string;
   allowMultiple: boolean;
   slots: FileSlot[];
 }
@@ -65,17 +67,18 @@ interface UploadCategory {
 export default function UploadPage() {
   const router = useRouter();
   const [isProcessing, setIsProcessing] = useState(false);
+  const [showStage2Preview, setShowStage2Preview] = useState(false);
   const { toast, showToast, dismissToast } = useToastState();
 
-  // 7 Categories in exact order: PIB (File Acuan) & File Pembanding (AK, WL, MS, Bill of Lading, Packing List, Invoice)
+  // Stage 1 Active (Invoice, Packing List, Bill of Lading) + Stage 2 Preview (AK, WL, MS, PIB)
   const [categories, setCategories] = useState<UploadCategory[]>([
-    { num: 1, title: "PIB (File Acuan)", allowMultiple: false, slots: [{ id: "pib-1", name: null, file: null }] },
-    { num: 2, title: "AK", allowMultiple: false, slots: [{ id: "ak-1", name: null, file: null }] },
-    { num: 3, title: "WL", allowMultiple: false, slots: [{ id: "wl-1", name: null, file: null }] },
-    { num: 4, title: "MS", allowMultiple: false, slots: [{ id: "ms-1", name: null, file: null }] },
-    { num: 5, title: "Bill of Lading", allowMultiple: false, slots: [{ id: "bl-1", name: null, file: null }] },
-    { num: 6, title: "Packing List", allowMultiple: true, slots: [{ id: "pkg-1", name: null, file: null }] },
-    { num: 7, title: "Invoice", allowMultiple: true, slots: [{ id: "inv-1", name: null, file: null }] },
+    { num: 1, title: "Invoice", stageGroup: 1, subtitle: "Commercial Invoice", allowMultiple: true, slots: [{ id: "inv-1", name: null, file: null }] },
+    { num: 2, title: "Packing List", stageGroup: 1, subtitle: "Rincian Packing & Berat", allowMultiple: true, slots: [{ id: "pkg-1", name: null, file: null }] },
+    { num: 3, title: "Bill of Lading", stageGroup: 1, subtitle: "Master / House B/L", allowMultiple: false, slots: [{ id: "bl-1", name: null, file: null }] },
+    { num: 4, title: "AK", stageGroup: 2, subtitle: "Form AK / Certificate of Origin", allowMultiple: false, slots: [{ id: "ak-1", name: null, file: null }] },
+    { num: 5, title: "WL", stageGroup: 2, subtitle: "Weight List", allowMultiple: false, slots: [{ id: "wl-1", name: null, file: null }] },
+    { num: 6, title: "MS", stageGroup: 2, subtitle: "Mill Test Certificate", allowMultiple: false, slots: [{ id: "ms-1", name: null, file: null }] },
+    { num: 7, title: "PIB (File Acuan)", stageGroup: 2, subtitle: "Pemberitahuan Impor Barang BC 2.0", allowMultiple: false, slots: [{ id: "pib-1", name: null, file: null }] },
   ]);
 
   const handleFileChange = (catNum: number, slotId: string, fileObj: File) => {
@@ -167,14 +170,156 @@ export default function UploadPage() {
     }
   };
 
+  const stage1Categories = categories.filter((c) => c.stageGroup === 1);
+  const stage2Categories = categories.filter((c) => c.stageGroup === 2);
+  const stage1UploadedFiles = stage1Categories.reduce(
+    (acc, cat) => acc + cat.slots.filter((s) => s.name !== null).length,
+    0
+  );
+  const stage2UploadedFiles = stage2Categories.reduce(
+    (acc, cat) => acc + cat.slots.filter((s) => s.name !== null).length,
+    0
+  );
+
+  const renderCategoryCard = (cat: UploadCategory) => {
+    const uploadedCount = cat.slots.filter((s) => s.name !== null).length;
+    return (
+      <div
+        key={cat.num}
+        className="bg-white border border-slate-200/90 rounded-xl p-3.5 shadow-xs hover:border-blue-300 transition-all duration-150 space-y-3 min-w-0 overflow-hidden"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-5 h-5 rounded-full bg-blue-950 text-white font-bold text-[10px] flex items-center justify-center shadow-xs shrink-0">
+              {cat.num}
+            </span>
+            <div className="min-w-0">
+              <h4 className="text-xs font-bold text-blue-950 truncate">{cat.title}</h4>
+              {cat.subtitle && (
+                <p className="text-[10px] text-slate-400 truncate">{cat.subtitle}</p>
+              )}
+            </div>
+          </div>
+          {cat.allowMultiple ? (
+            <span className="text-[9px] font-bold text-blue-900 bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded-full shrink-0">
+              Multi-file {uploadedCount > 0 ? `(${uploadedCount})` : ""}
+            </span>
+          ) : (
+            <span className="text-[9px] font-medium text-slate-400 bg-slate-100/80 px-2 py-0.5 rounded-full shrink-0">
+              Single File
+            </span>
+          )}
+        </div>
+
+        <div className="space-y-1.5 min-w-0">
+          {cat.slots.map((slot, index) => (
+            <div key={slot.id} className="flex items-center gap-1 min-w-0">
+              {slot.name ? (
+                <div className="flex-1 min-w-0 bg-emerald-50/70 border border-emerald-200/80 p-2 rounded-lg flex items-center justify-between text-xs">
+                  <div className="flex items-center gap-1.5 min-w-0 pr-1.5">
+                    <FileCheckIcon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span className="font-bold text-slate-800 truncate text-[11px] min-w-0 block" title={slot.name}>
+                      {slot.name}
+                    </span>
+                  </div>
+                  <button
+                    onClick={() => removeSlot(cat.num, slot.id)}
+                    className="text-slate-400 hover:text-rose-600 transition-colors p-0.5 focus:outline-none shrink-0"
+                    title="Hapus file"
+                  >
+                    <XIcon className="w-3.5 h-3.5 text-rose-500" />
+                  </button>
+                </div>
+              ) : (
+                <div className="flex-1 flex items-center gap-1">
+                  <label
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (e.dataTransfer.files?.[0]) {
+                        handleFileChange(cat.num, slot.id, e.dataTransfer.files[0]);
+                      }
+                    }}
+                    className="flex-1 border border-dashed border-slate-300 hover:border-blue-950 bg-slate-50/60 hover:bg-blue-50/50 py-2.5 px-3 rounded-lg text-center cursor-pointer block transition-all group"
+                  >
+                    <div className="flex items-center justify-center gap-1.5 text-slate-500 group-hover:text-blue-950">
+                      <UploadIcon className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-950" />
+                      <span className="text-[11px] font-semibold">
+                        Drag & Drop / Pilih PDF {cat.allowMultiple && cat.slots.length > 1 ? `#${index + 1}` : ""}
+                      </span>
+                    </div>
+                    <input
+                      type="file"
+                      accept="application/pdf,.pdf"
+                      className="hidden"
+                      onChange={(e) => {
+                        if (e.target.files?.[0]) {
+                          handleFileChange(cat.num, slot.id, e.target.files[0]);
+                        }
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                  {cat.allowMultiple && cat.slots.length > 1 && (
+                    <button
+                      onClick={() => removeSlot(cat.num, slot.id)}
+                      className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors focus:outline-none"
+                      title="Hapus kolom ini"
+                    >
+                      <XIcon className="w-3.5 h-3.5 text-rose-500" />
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+
+        {cat.allowMultiple && (
+          <button
+            onClick={() => addSlot(cat.num)}
+            className="w-full py-1.5 rounded-lg border border-dashed border-blue-900/30 text-[11px] font-bold text-blue-950 bg-blue-50/30 hover:bg-blue-50 transition-colors flex items-center justify-center gap-1 focus:outline-none"
+          >
+            <PlusIcon className="w-3 h-3 text-blue-950" />
+            <span>Tambah Upload {cat.title}</span>
+          </button>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="flex-1 min-h-0 h-full flex flex-col overflow-hidden w-full">
       {/* Fixed Page Header (Full-Width) */}
       <div className="shrink-0 px-4 sm:px-5 pt-4 sm:pt-5 pb-3 bg-slate-50/90">
-        <div className="w-full flex items-center justify-between pb-3 border-b border-slate-200">
+        <div className="w-full flex items-center justify-between gap-3 flex-wrap pb-3 border-b border-slate-200">
           <div>
-            <h1 className="text-base font-bold text-slate-900">Upload Dokumen</h1>
-            <p className="text-xs text-slate-500 mt-0.5">Unggah berkas PIB (File Acuan) dan Dokumen Pembanding</p>
+            <div className="flex items-center gap-2">
+              <h1 className="text-base font-bold text-slate-900">Upload Dokumen</h1>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-900 text-white">
+                Stage 1 Aktif
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Unggah berkas Stage 1 (<strong>Invoice, Packing List, Bill of Lading</strong>) untuk validasi sejajar & Data Kuncian Stage 1.
+            </p>
+          </div>
+          <div className="hidden md:flex items-center gap-1.5 text-[11px]">
+            <span className="px-2.5 py-1 rounded-lg bg-slate-900 text-white font-semibold">
+              1. Stage 1 (Aktif)
+            </span>
+            <span className="text-slate-300">→</span>
+            <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 border border-slate-200 font-medium">
+              2. Stage 2: AK/WL/MS/PIB (Preview)
+            </span>
+            <span className="text-slate-300">→</span>
+            <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 border border-slate-200 font-medium">
+              3. Stage 3: Kuncian 1 vs 2 (Preview)
+            </span>
           </div>
         </div>
       </div>
@@ -182,140 +327,91 @@ export default function UploadPage() {
       {/* Scrollable Upload Body (Full-Width) */}
       <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-5 pb-5 pt-1">
         <div className="w-full">
-          {/* Main Content Layout: Left 2-Column Cards Grid (Col-span-9) + Right Compact Summary Card (Col-span-3) */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
-        {/* LEFT COLUMN: 7 Upload Cards arranged 2 Cards per Row */}
-        <div className="lg:col-span-9 grid grid-cols-1 md:grid-cols-2 gap-3.5 items-start">
-          {categories.map((cat) => {
-            const uploadedCount = cat.slots.filter((s) => s.name !== null).length;
-
-            return (
-              <div
-                key={cat.num}
-                className="bg-white border border-slate-200/90 rounded-xl p-3.5 shadow-xs hover:border-blue-300 transition-all duration-150 space-y-3 min-w-0 overflow-hidden"
-              >
-                {/* Card Header */}
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="w-5 h-5 rounded-full bg-blue-950 text-white font-bold text-[10px] flex items-center justify-center shadow-xs shrink-0">
-                      {cat.num}
-                    </span>
-                    <h4 className="text-xs font-bold text-blue-950 truncate min-w-0">{cat.title}</h4>
-                  </div>
-                  {cat.allowMultiple ? (
-                    <span className="text-[9px] font-bold text-blue-900 bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded-full shrink-0">
-                      Multi-file {uploadedCount > 0 ? `(${uploadedCount})` : ""}
-                    </span>
-                  ) : (
-                    <span className="text-[9px] font-medium text-slate-400 bg-slate-100/80 px-2 py-0.5 rounded-full shrink-0">
-                      Single File
-                    </span>
-                  )}
-                </div>
-
-                {/* Upload Slots List */}
-                <div className="space-y-1.5 min-w-0">
-                  {cat.slots.map((slot, index) => (
-                    <div key={slot.id} className="flex items-center gap-1 min-w-0">
-                      {slot.name ? (
-                        // Uploaded File Badge
-                        <div className="flex-1 min-w-0 bg-emerald-50/70 border border-emerald-200/80 p-2 rounded-lg flex items-center justify-between text-xs">
-                          <div className="flex items-center gap-1.5 min-w-0 pr-1.5">
-                            <FileCheckIcon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                            <span className="font-bold text-slate-800 truncate text-[11px] min-w-0 block" title={slot.name}>
-                              {slot.name}
-                            </span>
-                          </div>
-                          <button
-                            onClick={() => removeSlot(cat.num, slot.id)}
-                            className="text-slate-400 hover:text-rose-600 transition-colors p-0.5 focus:outline-none shrink-0"
-                            title="Hapus file"
-                          >
-                            <XIcon className="w-3.5 h-3.5 text-rose-500" />
-                          </button>
-                        </div>
-                      ) : (
-                        // Dropzone Button Input
-                        <div className="flex-1 flex items-center gap-1">
-                          <label
-                            onDragOver={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                            }}
-                            onDrop={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              if (e.dataTransfer.files?.[0]) {
-                                handleFileChange(cat.num, slot.id, e.dataTransfer.files[0]);
-                              }
-                            }}
-                            className="flex-1 border border-dashed border-slate-300 hover:border-blue-950 bg-slate-50/60 hover:bg-blue-50/50 py-2.5 px-3 rounded-lg text-center cursor-pointer block transition-all group"
-                          >
-                            <div className="flex items-center justify-center gap-1.5 text-slate-500 group-hover:text-blue-950">
-                              <UploadIcon className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-950" />
-                              <span className="text-[11px] font-semibold">
-                                Drag & Drop / Pilih PDF {cat.allowMultiple && cat.slots.length > 1 ? `#${index + 1}` : ""}
-                              </span>
-                            </div>
-                            <input
-                              type="file"
-                              accept="application/pdf,.pdf"
-                              className="hidden"
-                              onChange={(e) => {
-                                if (e.target.files?.[0]) {
-                                  handleFileChange(cat.num, slot.id, e.target.files[0]);
-                                }
-                                e.target.value = "";
-                              }}
-                            />
-                          </label>
-                          {cat.allowMultiple && cat.slots.length > 1 && (
-                            <button
-                              onClick={() => removeSlot(cat.num, slot.id)}
-                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors focus:outline-none"
-                              title="Hapus kolom ini"
-                            >
-                              <XIcon className="w-3.5 h-3.5 text-rose-500" />
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-
-                {/* Multi-file Add Button for Invoice (3) & Packing List (4) */}
-                {cat.allowMultiple && (
-                  <button
-                    onClick={() => addSlot(cat.num)}
-                    className="w-full py-1.5 rounded-lg border border-dashed border-blue-900/30 text-[11px] font-bold text-blue-950 bg-blue-50/30 hover:bg-blue-50 transition-colors flex items-center justify-center gap-1 focus:outline-none"
-                  >
-                    <PlusIcon className="w-3 h-3 text-blue-950" />
-                    <span>Tambah Upload {cat.title}</span>
-                  </button>
-                )}
+        {/* LEFT COLUMN: Stage 1 Active + Collapsible Stage 2 Preview */}
+        <div className="lg:col-span-9 space-y-4">
+          {/* STAGE 1 PRIMARY SECTION */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="px-2 py-0.5 rounded bg-slate-900 text-white text-[10px] font-bold uppercase tracking-wider">
+                  Stage 1
+                </span>
+                <h2 className="text-xs font-bold text-slate-900">
+                  Dokumen Utama (Invoice • Packing List • Bill of Lading)
+                </h2>
               </div>
-            );
-          })}
+              <span className="text-[11px] font-medium text-slate-500">
+                {stage1UploadedFiles} file terlampir
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-start">
+              {stage1Categories.map(renderCategoryCard)}
+            </div>
+          </div>
+
+          {/* STAGE 2 PREVIEW COLLAPSIBLE SECTION */}
+          <div className="bg-white border border-slate-200/90 rounded-xl overflow-hidden shadow-2xs">
+            <button
+              type="button"
+              onClick={() => setShowStage2Preview((v) => !v)}
+              className="w-full px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors cursor-pointer text-left"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-bold uppercase tracking-wider shrink-0">
+                  Stage 2 • Preview
+                </span>
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-slate-800 truncate">
+                    Dokumen Kualitas & Kepabeanan (AK, WL, MS, PIB)
+                  </div>
+                  <div className="text-[10.5px] text-slate-500 truncate">
+                    Disiapkan untuk validasi Stage 2 & perbandingan Data Kuncian di Stage 3 (klik untuk membuka slot opsional).
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {stage2UploadedFiles > 0 && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    {stage2UploadedFiles} File
+                  </span>
+                )}
+                <span className="text-[11px] font-medium text-slate-500">
+                  {showStage2Preview ? "Tutup" : "Lihat / Lampirkan"}
+                </span>
+              </div>
+            </button>
+
+            {showStage2Preview && (
+              <div className="p-3.5 pt-2 border-t border-slate-100 bg-slate-50/50 space-y-3">
+                <p className="text-[11px] text-slate-500">
+                  Berkas Stage 2 yang dilampirkan tetap tersimpan aman di database untuk kelengkapan arsip & persiapan Stage 2/3 nanti, sementara pencocokan aktif berfokus pada Stage 1.
+                </p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-start">
+                  {stage2Categories.map(renderCategoryCard)}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* RIGHT COLUMN: 2x Smaller Compact Summary & Action Panel Card */}
+        {/* RIGHT COLUMN: Summary & Action Panel Card */}
         <div className="lg:col-span-3 space-y-3 lg:sticky lg:top-0">
           <div className="bg-white border border-slate-200/90 rounded-xl p-3 shadow-xs space-y-3">
             {/* Panel Title */}
             <div className="border-b border-slate-100 pb-2 flex items-center justify-between">
               <div className="flex items-center gap-1.5">
                 <LayersIcon className="w-3.5 h-3.5 text-blue-950" />
-                <h4 className="text-[11px] font-bold text-blue-950">Ringkasan Dokumen</h4>
+                <h4 className="text-[11px] font-bold text-blue-950">Ringkasan Stage 1</h4>
               </div>
               <span className="text-[9px] font-bold bg-blue-50 text-blue-950 px-1.5 py-0.5 rounded-full border border-blue-200/80">
                 {totalUploadedFiles} File
               </span>
             </div>
 
-            {/* Compact Checklist of 7 Document Categories */}
+            {/* Stage 1 Checklist */}
             <div className="space-y-1.5">
-              {categories.map((cat) => {
+              {stage1Categories.map((cat) => {
                 const count = cat.slots.filter((s) => s.name !== null).length;
                 return (
                   <div
@@ -343,6 +439,16 @@ export default function UploadPage() {
               })}
             </div>
 
+            {/* Pipeline Gambaran Stage 2 & 3 */}
+            <div className="p-2 bg-slate-50 border border-slate-200/80 rounded-lg text-[10px] text-slate-600 space-y-1">
+              <div className="font-bold text-slate-800">Alur Kuncian Bertahap</div>
+              <div className="text-[9.5px] leading-snug text-slate-500 space-y-0.5">
+                <div><strong>1. Stage 1:</strong> Invoice | PL | B/L → Kuncian S1</div>
+                <div><strong>2. Stage 2:</strong> AK | WL | MS | PIB (Tahap Berikutnya)</div>
+                <div><strong>3. Stage 3:</strong> Kuncian 1 vs Kuncian 2</div>
+              </div>
+            </div>
+
             {/* OCR Processing Notice */}
             <div className="p-2 bg-blue-50/50 border border-blue-100 rounded-lg text-[10px] text-slate-600 space-y-0.5">
               <div className="font-bold text-blue-950 flex items-center gap-1">
@@ -350,7 +456,7 @@ export default function UploadPage() {
                 <span>Nanonets OCR</span>
               </div>
               <p className="text-[9.5px] leading-tight text-slate-500">
-                Otomatis mencocokkan data PIB dengan dokumen pembanding.
+                Mengekstrak & membandingkan 3 dokumen Stage 1 sejajar untuk Data Kuncian Stage 1.
               </p>
             </div>
 

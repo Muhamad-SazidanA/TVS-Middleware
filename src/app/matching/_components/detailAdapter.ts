@@ -32,6 +32,10 @@ import {
   getStage1AliasesForDoc,
   type Stage1DocCode,
 } from "~/utils/stage1Config";
+import {
+  resolveStage1Kuncian,
+  type Stage1KuncianResolutionResult,
+} from "~/utils/stageLocks";
 
 // Bounded proportional padding expansion algorithm for OCR boxes
 export function expandBboxPadding(
@@ -1335,6 +1339,7 @@ export interface BatchComparisonEvaluationResult {
   }>;
   evaluatedFieldModels?: ComparisonFieldModel[];
   stage1Rows?: Stage1AlignedRowModel[];
+  stage1Kuncian?: Stage1KuncianResolutionResult;
   isStage1Mode?: boolean;
 }
 
@@ -1486,6 +1491,8 @@ export function evaluateBatchComparison(
       overallStatus = "Matching";
     }
 
+    const stage1Kuncian = resolveStage1Kuncian(stage1Rows, rawBatch?.stageSnapshots);
+
     return {
       status: overallStatus,
       docStatuses,
@@ -1495,6 +1502,7 @@ export function evaluateBatchComparison(
       docs: docsSummary,
       allFields,
       stage1Rows,
+      stage1Kuncian,
       isStage1Mode: true,
     };
   }

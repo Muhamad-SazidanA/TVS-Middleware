@@ -8,6 +8,10 @@ import { evaluateBatchComparison } from "~/app/matching/_components/detailAdapte
 import { getLockErrorForBatchRecord } from "~/server/batchGuards";
 import { rollbackBatchesInDb } from "~/server/batchRollback";
 import { hasIncompleteBatchDetails, type BatchRollbackTarget } from "~/utils/workflowStatus";
+import {
+  buildPersistedStage1LockPayload,
+  parseStage1SnapshotRecord,
+} from "~/utils/stageLocks";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +30,7 @@ export async function GET(
         createdBy: { select: { id: true, name: true, email: true } },
         approvedBy: { select: { id: true, name: true, email: true } },
         actionLogs: { orderBy: { createdAt: "asc" } },
+        stageSnapshots: { orderBy: { updatedAt: "desc" } },
       },
     });
 
@@ -164,7 +169,11 @@ export async function PUT(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const prevBatch = await (db as any).batch.findUnique({
       where: { id },
-      include: { details: true },
+      include: {
+        details: true,
+        stageSnapshots: true,
+        actionLogs: { orderBy: { createdAt: "asc" } },
+      },
     });
 
     if (!prevBatch) {
@@ -194,6 +203,7 @@ export async function PUT(
     }
 
     let approvedMismatchCount = 0;
+    let stage1LockSummaryFields = 0;
 
     if (isApprovingBatch) {
       const lockCheck = getLockErrorForBatchRecord(prevBatch);
@@ -217,6 +227,46 @@ export async function PUT(
       }
 
       approvedMismatchCount = evalResult.mismatchedFields;
+
+      // Persist canonical Stage 1 Golden Record ("Data Kuncian Stage 1")
+      if (evalResult.isStage1Mode && evalResult.stage1Rows && evalResult.stage1Rows.length > 0) {
+        const { record: prevSnap, payload: prevSnapPayload } = parseStage1SnapshotRecord(
+          prevBatch.stageSnapshots
+        );
+        const lockPayload = buildPersistedStage1LockPayload(
+          evalResult.stage1Rows,
+          prevSnapPayload.sourceOverrides
+        );
+        stage1LockSummaryFields = lockPayload.summary?.filledFields ?? 0;
+
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        await (db as any).stageSnapshot.upsert({
+          where: {
+            batchId_stage: {
+              batchId: id,
+              stage: "STAGE_1",
+            },
+          },
+          create: {
+            batchId: id,
+            stage: "STAGE_1",
+            status: "LOCKED",
+            lockedData: JSON.stringify(lockPayload),
+            version: 1,
+            lockedById: updateData.approvedById || null,
+            lockedByName: approvalActorName,
+            lockedAt: new Date(),
+          },
+          update: {
+            status: "LOCKED",
+            lockedData: JSON.stringify(lockPayload),
+            version: prevSnap ? Number(prevSnap.version || 1) + (prevSnap.status === "DRAFT" ? 0 : 1) : 1,
+            lockedById: updateData.approvedById || null,
+            lockedByName: approvalActorName,
+            lockedAt: new Date(),
+          },
+        });
+      }
     }
 
     if (status === "EXPORTED" || status === "Exported") {
@@ -226,6 +276,10 @@ export async function PUT(
 
     if (isApprovingBatch && prevBatch.status !== "APPROVED") {
       try {
+        const lockNote =
+          stage1LockSummaryFields > 0
+            ? ` • Data Kuncian Stage 1 (${stage1LockSummaryFields} field) tersimpan`
+            : "";
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         await (db as any).actionLog.create({
           data: {
@@ -237,8 +291,8 @@ export async function PUT(
             newValue: "APPROVED",
             notes:
               approvedMismatchCount > 0
-                ? `[Approve] Dokumen disetujui (${approvedMismatchCount} field mismatch tercatat) & dipindahkan ke antrean All Data oleh ${approvalActorName}`
-                : `[Approve] Dokumen disetujui & dipindahkan ke antrean All Data oleh ${approvalActorName}`,
+                ? `[Approve] Dokumen disetujui (${approvedMismatchCount} field mismatch tercatat${lockNote}) & dipindahkan ke antrean All Data oleh ${approvalActorName}`
+                : `[Approve] Dokumen disetujui${lockNote} & dipindahkan ke antrean All Data oleh ${approvalActorName}`,
             actionBy: approvalActorName,
           },
         });
@@ -256,6 +310,7 @@ export async function PUT(
         createdBy: { select: { id: true, name: true, email: true } },
         approvedBy: { select: { id: true, name: true, email: true } },
         actionLogs: { orderBy: { createdAt: "asc" } },
+        stageSnapshots: { orderBy: { updatedAt: "desc" } },
       },
     });
 
