@@ -747,6 +747,77 @@ async function handleExcelExport(opts: ExportQueryOptions) {
             c.border = thinBorder;
           });
         });
+
+        // Append Stage 1 Table Line-Item Comparison rows (Invoice vs Packing List) when extracted
+        const stage1Items = item.evalResult.stage1ItemRows || [];
+        if (stage1Items.length > 0) {
+          const itemSectionRow = detailSheet.addRow([
+            `RINCIAN TABEL ITEM STAGE 1 (${stage1Items.length} baris • Invoice vs Packing List)`,
+          ]);
+          itemSectionRow.height = 22;
+          detailSheet.mergeCells(`A${itemSectionRow.number}:${sheetLastCol}${itemSectionRow.number}`);
+          const itemSectionCell = detailSheet.getCell(`A${itemSectionRow.number}`);
+          itemSectionCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFEEF2FF" } };
+          itemSectionCell.font = { name: "Calibri", size: 10, bold: true, color: { argb: "FF312E81" } };
+          itemSectionCell.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
+          itemSectionCell.border = thinBorder;
+
+          const formatItemSide = (side: (typeof stage1Items)[number]["invoice"]) => {
+            if (!side.present) return "-";
+            const v = side.rawValues;
+            const base = `${v.spesifikasi} | ${v.ukuranBarang} | Coil: ${v.jumlahCoil} | NW: ${v.netWeight} | GW: ${v.grossWeight}`;
+            return v.hargaSatuan || v.nilaiBarang
+              ? `${base} | Harga: ${v.hargaSatuan || "-"} | Nilai: ${v.nilaiBarang || "-"}`
+              : base;
+          };
+
+          stage1Items.forEach((ir) => {
+            const isItemMatch = ir.status === "MATCH";
+            const isItemMismatch = ir.status === "MISMATCH";
+            const invLabel = ir.invoice.present ? ir.invoice.values.spesifikasi : ir.pl.values.spesifikasi;
+            const sizeLabel = ir.invoice.present ? ir.invoice.values.ukuranBarang : ir.pl.values.ukuranBarang;
+            const kuncianItemVal = ir.invoice.present
+              ? `${ir.invoice.values.jumlahCoil} coil | NW ${ir.invoice.values.netWeight} | GW ${ir.invoice.values.grossWeight}`
+              : `${ir.pl.values.jumlahCoil} coil | NW ${ir.pl.values.netWeight} | GW ${ir.pl.values.grossWeight}`;
+            const itemCells: Array<string | number> = [
+              `#${ir.number}`,
+              `Item #${ir.number} (${invLabel} / ${sizeLabel})`,
+              formatItemSide(ir.invoice),
+              formatItemSide(ir.pl),
+              "-",
+              isItemMatch ? "Match" : "Mismatch",
+              kuncianItemVal,
+              ir.invoice.present ? "Invoice (Prioritas Default)" : "Packing List (Fallback)",
+            ];
+            if (!isCleanMode) {
+              itemCells.push(ir.matchReason || (isItemMatch ? "Item sesuai" : "Item berbeda"));
+            }
+            const rItem = detailSheet.addRow(itemCells);
+            rItem.height = 22;
+            rItem.getCell(1).alignment = { vertical: "middle", horizontal: "center" };
+            rItem.getCell(2).font = { name: "Calibri", size: 9.5, bold: true, color: { argb: "FF1E293B" } };
+            rItem.getCell(2).alignment = { vertical: "middle", horizontal: "left", indent: 1 };
+            [3, 4, 5].forEach((cIdx) => {
+              const cell = rItem.getCell(cIdx);
+              cell.font = {
+                name: "Consolas",
+                size: 9,
+                bold: isItemMismatch && String(cell.value) !== "-",
+                color: { argb: String(cell.value) === "-" ? "FF94A3B8" : isItemMismatch ? "FFB91C1C" : "FF0F172A" },
+              };
+              cell.alignment = { vertical: "middle", horizontal: String(cell.value) === "-" ? "center" : "left", indent: 1, wrapText: true };
+            });
+            const cStat = rItem.getCell(6);
+            cStat.font = { name: "Calibri", size: 10, bold: true, color: { argb: isItemMatch ? "FF166534" : "FF991B1B" } };
+            cStat.fill = { type: "pattern", pattern: "solid", fgColor: { argb: isItemMatch ? "FFF0FDF4" : "FFFEF2F2" } };
+            cStat.alignment = { vertical: "middle", horizontal: "center" };
+            rItem.getCell(7).font = { name: "Consolas", size: 9, bold: true, color: { argb: "FF0F172A" } };
+            rItem.getCell(8).font = { name: "Calibri", size: 9, color: { argb: "FF475569" } };
+            rItem.eachCell({ includeEmpty: true }, (c) => {
+              c.border = thinBorder;
+            });
+          });
+        }
       } else if (item.evalResult.allFields.length === 0) {
         const emptyRowCells: Array<string | number> = [
           1,

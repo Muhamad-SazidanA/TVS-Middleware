@@ -166,6 +166,43 @@ export interface Stage1AlignedRowModel {
   changeHistory?: FieldChangeEvent[];
 }
 
+export interface Stage1ItemCellValues {
+  namaKomoditi: string;
+  spesifikasi: string;
+  ukuranBarang: string;
+  jumlahCoil: string;
+  netWeight: string;
+  grossWeight: string;
+  hargaSatuan?: string;
+  nilaiBarang?: string;
+}
+
+export interface Stage1ItemDocSide {
+  present: boolean;
+  detailId: number;
+  rowIndex?: number;
+  page?: number;
+  bbox?: NormalizedBbox;
+  values: Stage1ItemCellValues;
+  rawValues: Stage1ItemCellValues;
+}
+
+export interface Stage1AlignedItemRowModel {
+  id: string;
+  number: string;
+  status: FieldMatchStatus;
+  isManualConfirmed?: boolean;
+  manualConfirmedBy?: string;
+  manualConfirmedAt?: string;
+  matchReason?: string;
+  discrepancies: string[];
+  primaryDetailId?: number;
+  primaryDocCode?: "Invoice" | "PL";
+  invoice: Stage1ItemDocSide;
+  pl: Stage1ItemDocSide;
+  manualNotes?: ManualNote[];
+}
+
 export interface BatchComparisonModel {
   id: string;
   nama: string;

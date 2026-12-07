@@ -78,24 +78,47 @@ export interface Stage1FieldDef {
  *
  * Fields with identical fieldName sit horizontally on the same row.
  * Ordering:
- * 1. Shared across all 3 documents (7 fields)
- * 2. Shared across Invoice & Packing List (9 fields)
- * 3. Single-document fields (Invoice: 4, Packing List: 2, B/L: 12) -> rendered with Info/NEUTRAL status
+ * 1. Shared across all 3 documents (8 fields, incl. Vessel_Name & Nama_Komoditi/Deskripsi_Barang)
+ * 2. Shared across Invoice & Packing List (8 fields)
+ * 3. Single-document fields (Invoice: 4, Packing List: 2, B/L: 11) -> rendered with Info/NEUTRAL status
  */
 export const STAGE1_FIELD_DEFS: readonly Stage1FieldDef[] = [
   // =========================================================================
-  // 1. SHARED ACROSS ALL 3 DOCUMENTS (Invoice | Packing List | B/L) - 7 fields
+  // 1. SHARED ACROSS ALL 3 DOCUMENTS (Invoice | Packing List | B/L) - 8 fields
   // =========================================================================
   {
     fieldName: "Deskripsi_Barang",
-    label: "Deskripsi Barang",
+    label: "Deskripsi Barang / Komoditi",
     docs: ["Invoice", "PL", "BL"],
-    aliases: ["Deskripsi_Barang", "Deskripsi barang", "Uraian_Barang", "Uraian barang", "Description", "Description of Goods"],
+    aliases: [
+      "Nama_Komoditi",
+      "Nama Komoditi",
+      "Deskripsi_Barang",
+      "Deskripsi barang",
+      "Uraian_Barang",
+      "Uraian barang",
+      "Description",
+      "Description of Goods",
+    ],
     docAliases: {
       Invoice: ["Item Description"],
       PL: ["Goods Description"],
       BL: ["Description of Packages and Goods", "Particulars"],
     },
+  },
+  {
+    fieldName: "Vessel_Name",
+    label: "Vessel Name / Moda",
+    docs: ["Invoice", "PL", "BL"],
+    aliases: [
+      "Vessel_Name",
+      "Vessel Name",
+      "Moda",
+      "Mode of Transport",
+      "Vessel",
+      "Nama Kapal",
+      "Shipped Per",
+    ],
   },
   {
     fieldName: "Jumlah_Coil",
@@ -138,7 +161,7 @@ export const STAGE1_FIELD_DEFS: readonly Stage1FieldDef[] = [
   },
 
   // =========================================================================
-  // 2. SHARED ACROSS INVOICE & PACKING LIST (2 documents) - 9 fields
+  // 2. SHARED ACROSS INVOICE & PACKING LIST (2 documents) - 8 fields
   // =========================================================================
   {
     fieldName: "No_Invoice",
@@ -187,12 +210,6 @@ export const STAGE1_FIELD_DEFS: readonly Stage1FieldDef[] = [
       "Pembeli",
       "Importer",
     ],
-  },
-  {
-    fieldName: "Moda",
-    label: "Moda",
-    docs: ["Invoice", "PL"],
-    aliases: ["Moda", "Mode of Transport", "Vessel", "Vessel_Name", "Vessel Name", "Nama Kapal", "Shipped Per"],
   },
   {
     fieldName: "Negara_Asal",
@@ -260,7 +277,7 @@ export const STAGE1_FIELD_DEFS: readonly Stage1FieldDef[] = [
   },
 
   // =========================================================================
-  // 3C. SINGLE-DOCUMENT FIELDS: B/L ONLY (12 fields -> Info / NEUTRAL)
+  // 3C. SINGLE-DOCUMENT FIELDS: B/L ONLY (11 fields -> Info / NEUTRAL)
   // =========================================================================
   {
     fieldName: "No_BL",
@@ -292,12 +309,6 @@ export const STAGE1_FIELD_DEFS: readonly Stage1FieldDef[] = [
     label: "Notify Party",
     docs: ["BL"],
     aliases: ["Notify_Party", "Notify Party"],
-  },
-  {
-    fieldName: "Vessel_Name",
-    label: "Vessel Name",
-    docs: ["BL"],
-    aliases: ["Vessel_Name", "Vessel Name", "Vessel", "Shipped Per", "Nama Kapal"],
   },
   {
     fieldName: "Voyage_Number",

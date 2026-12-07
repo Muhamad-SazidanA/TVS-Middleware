@@ -5,6 +5,7 @@ import {
   buildStage1ComparisonRows,
   evaluateBatchComparison,
 } from "../src/app/matching/_components/detailAdapter";
+import { filterCategoryData } from "../src/utils/nanonetsFilter";
 import { STAGE1_FIELD_DEFS } from "../src/utils/stage1Config";
 import {
   buildPersistedStage1LockPayload,
@@ -14,7 +15,7 @@ import { STAGE3_CROSSWALK_PREVIEW } from "../src/utils/stagePipelineConfig";
 import { hasIncompleteBatchDetails } from "../src/utils/workflowStatus";
 import type { DbEquivalencyGroup } from "../src/utils/valueEquivalency";
 
-test("STAGE1_FIELD_DEFS matches exact field counts (Invoice=20, PL=18, B/L=19, Total aligned=34)", () => {
+test("STAGE1_FIELD_DEFS matches exact field counts (Invoice=20, PL=18, B/L=19, Total aligned=33)", () => {
   const invCount = STAGE1_FIELD_DEFS.filter((d) => d.docs.includes("Invoice")).length;
   const plCount = STAGE1_FIELD_DEFS.filter((d) => d.docs.includes("PL")).length;
   const blCount = STAGE1_FIELD_DEFS.filter((d) => d.docs.includes("BL")).length;
@@ -22,7 +23,7 @@ test("STAGE1_FIELD_DEFS matches exact field counts (Invoice=20, PL=18, B/L=19, T
   assert.equal(invCount, 20);
   assert.equal(plCount, 18);
   assert.equal(blCount, 19);
-  assert.equal(STAGE1_FIELD_DEFS.length, 34);
+  assert.equal(STAGE1_FIELD_DEFS.length, 33);
 });
 
 test("Stage 1 aligns Invoice | Packing List | B/L side-by-side without PIB and marks single-doc fields as Info/NEUTRAL", () => {
@@ -140,7 +141,7 @@ test("Stage 1 aligns Invoice | Packing List | B/L side-by-side without PIB and m
   );
 
   const rows = buildStage1ComparisonRows(model, equivalencyGroups);
-  assert.equal(rows.length, 34);
+  assert.equal(rows.length, 33);
 
   // 3-doc shared matching field via Kamus / direct match
   const descRow = rows.find((r) => r.fieldName === "Deskripsi_Barang");
@@ -150,6 +151,14 @@ test("Stage 1 aligns Invoice | Packing List | B/L side-by-side without PIB and m
   assert.equal(descRow?.cells.PL.value, "COLD ROLLED COIL");
   assert.equal(descRow?.cells.BL.value, "COLD ROLLED COIL");
 
+  // Vessel_Name / Moda is aligned across all 3 documents (Invoice | Packing List | B/L)
+  const vesselRow = rows.find((r) => r.fieldName === "Vessel_Name");
+  assert.equal(vesselRow?.isComparable, true);
+  assert.equal(vesselRow?.status, "MATCH");
+  assert.equal(vesselRow?.cells.Invoice.value, "ASL TRINITY");
+  assert.equal(vesselRow?.cells.PL.value, "ASL TRINITY");
+  assert.equal(vesselRow?.cells.BL.value, "ASL TRINITY");
+
   // 2-doc Invoice + PL field: BL cell must be "-" (not applicable) and Kamus matches Identitas_Penjual
   const sellerRow = rows.find((r) => r.fieldName === "Identitas_Penjual");
   assert.equal(sellerRow?.isComparable, true);
@@ -158,12 +167,12 @@ test("Stage 1 aligns Invoice | Packing List | B/L side-by-side without PIB and m
   assert.equal(sellerRow?.cells.BL.value, "-");
 
   // Single-doc B/L fields must NEVER be marked MISMATCH (must stay Info/NEUTRAL)
-  const vesselRow = rows.find((r) => r.fieldName === "Vessel_Name");
-  assert.equal(vesselRow?.isComparable, false);
-  assert.equal(vesselRow?.status, "NEUTRAL");
-  assert.equal(vesselRow?.cells.Invoice.value, "-");
-  assert.equal(vesselRow?.cells.PL.value, "-");
-  assert.equal(vesselRow?.cells.BL.value, "ASL TRINITY");
+  const freightRow = rows.find((r) => r.fieldName === "Freight_Term");
+  assert.equal(freightRow?.isComparable, false);
+  assert.equal(freightRow?.status, "NEUTRAL");
+  assert.equal(freightRow?.cells.Invoice.value, "-");
+  assert.equal(freightRow?.cells.PL.value, "-");
+  assert.equal(freightRow?.cells.BL.value, "FREIGHT PREPAID");
 
   // Single-doc Invoice & PL fields also stay NEUTRAL
   const mataUangRow = rows.find((r) => r.fieldName === "Mata_Uang");
@@ -335,4 +344,180 @@ test("Stage 1 Data Kuncian respects Edit Manual > Invoice > PL > BL priority, su
   assert.equal(resolvedLocked.byFieldName.Net_Weight?.isOverride, true);
   assert.equal(resolvedLocked.byFieldName.Net_Weight?.isPersistedLocked, true);
   assert.equal(resolvedLocked.summary.overrideCount, 1);
+});
+
+test("Real Nanonets BL/PL/Invoice JSONs extract split SC blocks, multi-page tables, Nama_Komoditi, Vessel_Name, and normalize OCR noise", () => {
+  const blRaw = [
+    { label: "Pelabuhan_Tujuan", ocr_text: "JAKARTA INDONESIA", xmin: 690, xmax: 1008, ymin: 1262, ymax: 1287, type: "field" },
+    { label: "Tanggal_BL", ocr_text: "MAR.23.2025", xmin: 1622, xmax: 1815, ymin: 2990, ymax: 3015, type: "field" },
+    { label: "Vessel_Name", ocr_text: "ASL TRINITY", xmin: 132, xmax: 319, ymin: 1175, ymax: 1201, type: "field" },
+    { label: "Freight_Term", ocr_text: "FREIGHT PREPAID", xmin: 1146, xmax: 1410, ymin: 2445, ymax: 2469, type: "field" },
+    { label: "Jumlah_Coil", ocr_text: "118", xmin: 696, xmax: 746, ymin: 1478, ymax: 1506, type: "field" },
+    { label: "Marks_Number", ocr_text: "PT . UNITED STEEL CENTER \nPOSCO \nGROSS WEIGHT***", xmin: 139, xmax: 523, ymin: 1547, ymax: 2291, type: "field" },
+    { label: "Voyage_Number", ocr_text: "2501", xmin: 689, xmax: 758, ymin: 1178, ymax: 1202, type: "field" },
+    { label: "Gross_Weight", ocr_text: "1,053.689 MT", xmin: 928, xmax: 1124, ymin: 1810, ymax: 1839, type: "field" },
+    { label: "No_BL", ocr_text: "WHKWJK25032203", xmin: 1735, xmax: 2021, ymin: 317, ymax: 347, type: "field" },
+    { label: "Consignee", ocr_text: "PT.UNITED STEEL CENTER INDONESIA", xmin: 135, xmax: 1077, ymin: 564, ymax: 726, type: "field" },
+    { label: "Shipper", ocr_text: "MARUBÉNI-ITOCHU STEEL, KOREA LTD.", xmin: 137, xmax: 1044, ymin: 294, ymax: 425, type: "field" },
+    { label: "Pelabuhan_Asal", ocr_text: "KWANGYANG KOREA", xmin: 134, xmax: 464, ymin: 1256, ymax: 1290, type: "field" },
+    { label: "Nama_Komoditi", ocr_text: "COLD ROLLED COIL \nHOT ROLLED STEEL SHEET IN COIL (PO COIL) \nGALVANNEALED COIL", xmin: 707, xmax: 1374, ymin: 1566, ymax: 1678, type: "field" },
+    { label: "Net_Weight", ocr_text: "1,045.140 MT", xmin: 919, xmax: 1129, ymin: 1775, ymax: 1808, type: "field" },
+  ];
+
+  const plRaw = [
+    { label: "Pelabuhan_Asal", ocr_text: "KWANGYANG , KOREA", xmin: 369, xmax: 642, ymin: 1042, ymax: 1073, type: "field" },
+    { label: "Pelabuhan_Tujuan", ocr_text: "JAKARTA , INDONESIA", xmin: 372, xmax: 679, ymin: 1114, ymax: 1145, type: "field" },
+    { label: "Nama_Komoditi", ocr_text: "COLD ROLLED COIL \nHOT ROLLED STEEL SHEET IN COIL \n(PO COIL) \nGALVANNEALED COIL", xmin: 1036, xmax: 1579, ymin: 1289, ymax: 1433, type: "field" },
+    { label: "No_Invoice", ocr_text: "4JV2X125", xmin: 1596, xmax: 1741, ymin: 284, ymax: 321, type: "field" },
+    { label: "Tanggal_Invoice", ocr_text: "Mar. 18, 2025", xmin: 1506, xmax: 1704, ymin: 357, ymax: 392, type: "field" },
+    { label: "Negara_Tujuan", ocr_text: "INDONESIA", xmin: 1908, xmax: 2068, ymin: 505, ymax: 535, type: "field" },
+    { label: "Identitas_Penjual", ocr_text: "Marubeni-Itochu Steel Inc. \nNihonbashi 1-chome Bldg.\n4-1 Nihonbashi 1-chome, Chuo-ku, \nTokyo, 103-8247, Japan", xmin: 511, xmax: 2134, ymin: 122, ymax: 225, type: "field" },
+    { label: "No_SC_Order_No", ocr_text: "BK089112 S2502PTAKFCR002 \nBK091113 S2503PTAKFCR003", xmin: 1418, xmax: 1866, ymin: 646, ymax: 936, type: "field" },
+    { label: "No_SC_Order_No", ocr_text: "BK091123 S2503PTAKFCR003 \nBK092124 S2504PTAKFHR001", xmin: 204, xmax: 655, ymin: 2509, ymax: 2955, type: "field" },
+    { label: "Marks_Number", ocr_text: "PT. UNITED STEEL CENTER \nPOSCO\nMADE IN KOREA", xmin: 244, xmax: 800, ymin: 1291, ymax: 1900, type: "field" },
+    { label: "Section_Code", ocr_text: "BJV2", xmin: 2141, xmax: 2212, ymin: 286, ymax: 323, type: "field" },
+    { label: "Vessel_Name", ocr_text: "ASL TRINITY", xmin: 280, xmax: 481, ymin: 1004, ymax: 1038, type: "field" },
+    { label: "Identitas_Pembeli", ocr_text: "PT. UNITED STEEL CENTER INDONESIA\nTAX ID: 002.047. 617. 2-431.000", xmin: 283, xmax: 1075, ymin: 466, ymax: 636, type: "field" },
+    { label: "Negara_Asal", ocr_text: "KOREA", xmin: 1413, xmax: 1520, ymin: 496, ymax: 545, type: "field" },
+    { label: "Net_Weight", ocr_text: "1,045.140", xmin: 1726, xmax: 1888, ymin: 1422, ymax: 1460, type: "field" },
+    { label: "Gross_Weight", ocr_text: "1,053.689", xmin: 753, xmax: 917, ymin: 1419, ymax: 1461, type: "field" },
+    { label: "Jumlah_Coil", ocr_text: "118", xmin: 538, xmax: 576, ymin: 1425, ymax: 1458, type: "field" },
+    {
+      label: "table",
+      type: "table",
+      xmin: 206,
+      xmax: 1990,
+      ymin: 448,
+      ymax: 3161,
+      cells: [
+        { row: 1, col: 1, label: "Spesifikasi", text: "JSC270C", xmin: 205, ymin: 483, xmax: 338, ymax: 520 },
+        { row: 1, col: 2, label: "Jumlah_Coil_Item", text: "2", xmin: 563, ymin: 558, xmax: 577, ymax: 584 },
+        { row: 1, col: 3, label: "Gross_Weight", text: "18. 504", xmin: 800, ymin: 557, xmax: 907, ymax: 584 },
+        { row: 1, col: 4, label: "Ukuran_Barang", text: "1.0MM X 821MM X C", xmin: 1122, ymin: 510, xmax: 1429, ymax: 549 },
+        { row: 1, col: 5, label: "Net_Weight", text: "18. 360", xmin: 1772, ymin: 553, xmax: 1880, ymax: 585 },
+        { row: 1, col: 6, label: "Nama_Komoditi", text: "COLD ROLLED COIL", xmin: 201, ymin: 443, xmax: 502, ymax: 479 },
+      ],
+    },
+    {
+      label: "table",
+      type: "table",
+      xmin: 218,
+      xmax: 2028,
+      ymin: 443,
+      ymax: 1386,
+      cells: [
+        { row: 1, col: 1, label: "Spesifikasi", text: "JSH590R-P", xmin: 218, ymin: 453, xmax: 379, ymax: 489 },
+        { row: 1, col: 2, label: "Jumlah_Coil_Item", text: "2", xmin: 556, ymin: 491, xmax: 594, ymax: 559 },
+        { row: 1, col: 3, label: "Gross_Weight", text: "19. 772", xmin: 811, ymin: 527, xmax: 916, ymax: 555 },
+        { row: 1, col: 4, label: "Ukuran_Barang", text: "2. OMM X 1160MM X C", xmin: 1133, ymin: 489, xmax: 1459, ymax: 521 },
+        { row: 1, col: 5, label: "Net_Weight", text: "19. 620", xmin: 1781, ymin: 520, xmax: 1890, ymax: 560 },
+        { row: 1, col: 6, label: "Nama_Komoditi", text: "HOT ROLLED STEEL SHEET IN COIL ( PO COIL )", xmin: 0, ymin: 0, xmax: 36, ymax: 38 },
+      ],
+    },
+  ];
+
+  const invRaw = [
+    { label: "Identitas_Penjual", ocr_text: "Marubeni-Itochu Steel Inc. \nNihonbashi 1-chome Bldg. \n4-1 Nihonbashi 1-chome, Chuo-ku, \nTokyo, 103-8247, Japan", xmin: 482, xmax: 2154, ymin: 102, ymax: 199, type: "field" },
+    { label: "Marks_Number", ocr_text: "PT. UNITED STEEL CENTER \nPOSCO\nMADE IN KOREA", xmin: 208, xmax: 796, ymin: 1309, ymax: 1945, type: "field" },
+    { label: "Nama_Komoditi", ocr_text: "COLD ROLLED COIL \nHOT ROLLED STEEL SHEET IN COIL \n( PO COIL ) \nGALVANNEALED COIL", xmin: 1030, xmax: 1598, ymin: 1308, ymax: 1456, type: "field" },
+    { label: "Negara_Asal", ocr_text: "KOREA", xmin: 1424, xmax: 1519, ymin: 491, ymax: 518, type: "field" },
+    { label: "Tanggal_Invoice", ocr_text: "Mar. 18, 2025", xmin: 1517, xmax: 1723, ymin: 342, ymax: 371, type: "field" },
+    { label: "No_SC_Order_No", ocr_text: "BK089112 S2502PTAKFCR002 \nBK091113 S2503PTAKFCR003", xmin: 1425, xmax: 1892, ymin: 639, ymax: 938, type: "field" },
+    { label: "No_SC_Order_No", ocr_text: "BK091123 S2503PTAKFCR003 \nBK092124 S2504PTAKFHR001", xmin: 172, xmax: 647, ymin: 2570, ymax: 3025, type: "field" },
+    { label: "Section_Code", ocr_text: "BJV2", xmin: 2174, xmax: 2248, ymin: 266, ymax: 297, type: "field" },
+    { label: "Vessel_Name", ocr_text: "ASL TRINITY", xmin: 245, xmax: 451, ymin: 1012, ymax: 1045, type: "field" },
+    { label: "Identitas_Pembeli", ocr_text: "PT. UNITED STEEL CENTER INDONESIA \nTAX ID: 002. 047. 617. 2-431.000", xmin: 244, xmax: 1059, ymin: 452, ymax: 639, type: "field" },
+    { label: "Incoterms_Lokasi", ocr_text: "CIF", xmin: 1947, xmax: 2006, ymin: 1349, ymax: 1378, type: "field" },
+    { label: "Pelabuhan_Asal", ocr_text: "KWANGYANG, KOREA", xmin: 339, xmax: 622, ymin: 1050, ymax: 1085, type: "field" },
+    { label: "Pelabuhan_Tujuan", ocr_text: "JAKARTA, INDONESIA", xmin: 342, xmax: 660, ymin: 1125, ymax: 1155, type: "field" },
+    { label: "No_Invoice", ocr_text: "4JV2X125", xmin: 1609, xmax: 1758, ymin: 265, ymax: 295, type: "field" },
+    { label: "Negara_Tujuan", ocr_text: "INDONESIA", xmin: 1934, xmax: 2100, ymin: 482, ymax: 524, type: "field" },
+    { label: "Nilai_Total_Invoice", ocr_text: "919, 989. 49", xmin: 2190, xmax: 2379, ymin: 1639, ymax: 1673, type: "field" },
+    { label: "Gross_Weight", ocr_text: "1,053.689", xmin: 735, xmax: 901, ymin: 1450, ymax: 1484, type: "field" },
+    { label: "Jumlah_Coil", ocr_text: "118", xmin: 520, xmax: 558, ymin: 1459, ymax: 1486, type: "field" },
+    { label: "Mata_Uang", ocr_text: "USD", xmin: 2122, xmax: 2175, ymin: 1640, ymax: 1673, type: "field" },
+    { label: "Net_Weight", ocr_text: "1,045.140", xmin: 1745, xmax: 1912, ymin: 1452, ymax: 1485, type: "field" },
+    {
+      label: "table",
+      type: "table",
+      xmin: 170,
+      xmax: 2456,
+      ymin: 483,
+      ymax: 3254,
+      cells: [
+        { row: 1, col: 1, label: "Spesifikasi", text: "JSC270C", xmin: 169, ymin: 486, xmax: 315, ymax: 518 },
+        { row: 1, col: 2, label: "Jumlah_Coil_Item", text: "2", xmin: 540, ymin: 563, xmax: 558, ymax: 587 },
+        { row: 1, col: 3, label: "Gross_Weight", text: "18. 504", xmin: 787, ymin: 562, xmax: 897, ymax: 589 },
+        { row: 1, col: 4, label: "Ukuran_Barang", text: "1. 0MM X 821MM X C", xmin: 1123, ymin: 524, xmax: 1442, ymax: 554 },
+        { row: 1, col: 5, label: "Net_Weight", text: "18. 360", xmin: 1797, ymin: 555, xmax: 1909, ymax: 590 },
+        { row: 1, col: 6, label: "Harga_Satuan", text: "885. 61", xmin: 2089, ymin: 522, xmax: 2204, ymax: 553 },
+        { row: 1, col: 7, label: "Nilai_Barang", text: "16 , 259. 80", xmin: 2211, ymin: 559, xmax: 2375, ymax: 592 },
+        { row: 1, col: 8, label: "Nama_Komoditi", text: "COLD ROLLED COIL", xmin: 167, ymin: 438, xmax: 472, ymax: 480 },
+        { row: 2, col: 1, label: "Spesifikasi", text: "JSH590R-P", xmin: 170, ymin: 800, xmax: 315, ymax: 830 },
+        { row: 2, col: 2, label: "Jumlah_Coil_Item", text: "2", xmin: 540, ymin: 800, xmax: 558, ymax: 830 },
+        { row: 2, col: 3, label: "Gross_Weight", text: "19. 772", xmin: 787, ymin: 800, xmax: 897, ymax: 830 },
+        { row: 2, col: 4, label: "Ukuran_Barang", text: "2.0MM X 1160MM X C", xmin: 1123, ymin: 800, xmax: 1442, ymax: 830 },
+        { row: 2, col: 5, label: "Net_Weight", text: "19. 620", xmin: 1797, ymin: 800, xmax: 1909, ymax: 830 },
+        { row: 2, col: 6, label: "Harga_Satuan", text: "950.00", xmin: 2089, ymin: 800, xmax: 2204, ymax: 830 },
+        { row: 2, col: 7, label: "Nilai_Barang", text: "18,639.00", xmin: 2211, ymin: 800, xmax: 2375, ymax: 830 },
+        { row: 2, col: 8, label: "Nama_Komoditi", text: "HOT ROLLED STEEL SHEET IN COIL ( PO COIL )", xmin: 167, ymin: 750, xmax: 472, ymax: 790 },
+      ],
+    },
+  ];
+
+  const invFiltered = filterCategoryData(invRaw, "Invoice");
+  const plFiltered = filterCategoryData(plRaw, "Packing List");
+  const blFiltered = filterCategoryData(blRaw, "Bill of Lading");
+
+  // 1. Split No_SC_Order_No merged cleanly (both blocks preserved)
+  assert.ok(invFiltered.fields.No_SC_Order_No?.includes("BK089112"));
+  assert.ok(invFiltered.fields.No_SC_Order_No?.includes("BK092124"));
+  assert.ok(plFiltered.fields.No_SC_Order_No?.includes("BK089112"));
+  assert.ok(plFiltered.fields.No_SC_Order_No?.includes("BK092124"));
+
+  // 2. Both PL table #1 (page 0) and table #2 (page 1) captured with all columns & glitch corner box skipped
+  assert.equal(plFiltered.table.length, 2);
+  assert.equal(plFiltered.table[0]?.Jumlah_Coil_Item, "2");
+  assert.equal(plFiltered.table[0]?.Gross_Weight, "18. 504");
+  assert.equal(plFiltered.tableCoordinates?.[0]?.Ukuran_Barang?.page, 0);
+  assert.equal(plFiltered.tableCoordinates?.[1]?.Ukuran_Barang?.page, 1);
+  assert.equal(plFiltered.tableCoordinates?.[1]?.Nama_Komoditi, undefined);
+
+  // 3. Invoice table keeps Harga_Satuan, Nilai_Barang, Gross_Weight, Jumlah_Coil_Item
+  assert.equal(invFiltered.table.length, 2);
+  assert.equal(invFiltered.table[0]?.Harga_Satuan, "885. 61");
+  assert.equal(invFiltered.table[0]?.Nilai_Barang, "16 , 259. 80");
+
+  // 4. End-to-end Stage 1 evaluation
+  const realBatch = {
+    id: "2001",
+    totalFile: 3,
+    details: [
+      { id: 1, fileType: "Invoice", isi: JSON.stringify({ ...invFiltered, ocrPending: false }) },
+      { id: 2, fileType: "Packing List", isi: JSON.stringify({ ...plFiltered, ocrPending: false }) },
+      { id: 3, fileType: "Bill of Lading", isi: JSON.stringify({ ...blFiltered, ocrPending: false }) },
+    ],
+  };
+
+  const evalRes = evaluateBatchComparison(realBatch);
+  assert.equal(evalRes.isStage1Mode, true);
+
+  const byField = Object.fromEntries((evalRes.stage1Rows || []).map((r) => [r.fieldName, r]));
+  assert.equal(byField.Deskripsi_Barang?.status, "MATCH");
+  assert.equal(byField.Vessel_Name?.status, "MATCH");
+  assert.equal(byField.Pelabuhan_Asal?.status, "MATCH");
+  assert.equal(byField.Pelabuhan_Tujuan?.status, "MATCH");
+  assert.equal(byField.Net_Weight?.status, "MATCH");
+  assert.equal(byField.Gross_Weight?.status, "MATCH");
+  assert.equal(byField.Identitas_Penjual?.status, "MATCH");
+  assert.equal(byField.Identitas_Pembeli?.status, "MATCH");
+  assert.equal(byField.No_SC_Order_No?.status, "MATCH");
+  // Marks_Number still detects genuine B/L divergence ("GROSS WEIGHT***" vs "MADE IN KOREA")
+  assert.equal(byField.Marks_Number?.status, "MISMATCH");
+
+  // 5. Stage 1 Item rows match despite OCR formatting ("1. 0MM" vs "1.0MM", "2. OMM" vs "2.0MM") & expose Page 2 location
+  assert.equal(evalRes.stage1ItemRows?.length, 2);
+  assert.equal(evalRes.stage1ItemRows?.[0]?.status, "MATCH");
+  assert.equal(evalRes.stage1ItemRows?.[1]?.status, "MATCH");
+  assert.equal(evalRes.stage1ItemRows?.[1]?.pl.page, 2);
 });
