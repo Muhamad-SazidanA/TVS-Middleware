@@ -22,13 +22,6 @@ import ToastNotification, {
 import ComparisonPanel from "./ComparisonPanel";
 import BatchDocumentsModal from "./BatchDocumentsModal";
 import ConfirmDialog from "@/app/_components/ui/ConfirmDialog";
-import {
-  StagePipelineStepperBar,
-  Stage2PreviewPanel,
-  Stage3PreviewPanel,
-  Stage1KuncianSummaryModal,
-} from "./StagePipelinePreview";
-import type { PipelineStageId } from "~/utils/stagePipelineConfig";
 import { resolveStage1Kuncian } from "~/utils/stageLocks";
 import {
   ComparisonPanelSkeleton,
@@ -155,8 +148,6 @@ export default function MatchingDetailView({
   const initialLoadDoneRef = useRef<string | null>(null);
 
   // Active view states
-  const [activePipelineStage, setActivePipelineStage] = useState<PipelineStageId>("STAGE_1");
-  const [kuncianModalOpen, setKuncianModalOpen] = useState<boolean>(false);
   const [updatingKuncianKey, setUpdatingKuncianKey] = useState<string | null>(null);
   const [currentDocCode, setCurrentDocCode] = useState<string>(normalizedInitialCode); // "Invoice" | "PL" | "BL" | "PIB"
   const [selectedSupportingCode, setSelectedSupportingCode] = useState<string>("ALL");
@@ -1137,15 +1128,6 @@ export default function MatchingDetailView({
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-100 flex flex-col overflow-hidden animate-in fade-in duration-150">
-      {isStage1Mode && (
-        <StagePipelineStepperBar
-          activeStage={activePipelineStage}
-          onSelectStage={setActivePipelineStage}
-          stage1Kuncian={stage1Kuncian}
-          onOpenKuncianModal={() => setKuncianModalOpen(true)}
-        />
-      )}
-
       {/* Main Areas (Split / Responsive Layout) */}
       <main className="flex-1 overflow-hidden p-2 sm:p-3 bg-slate-100/70">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 h-full overflow-y-auto lg:overflow-hidden">
@@ -1167,24 +1149,8 @@ export default function MatchingDetailView({
             </ViewerErrorBoundary>
           </div>
 
-          {/* RIGHT AREA: COMPARISON PANEL / STAGE 2-3 PREVIEW */}
+          {/* RIGHT AREA: COMPARISON PANEL */}
           <div className="lg:col-span-7 xl:col-span-7 h-[600px] lg:h-full flex flex-col min-h-0">
-            {isStage1Mode && activePipelineStage === "STAGE_2" ? (
-              <Stage2PreviewPanel
-                rawDetails={rawBatch?.details || []}
-                onBackToStage1={() => setActivePipelineStage("STAGE_1")}
-                onGoToStage3={() => setActivePipelineStage("STAGE_3")}
-              />
-            ) : isStage1Mode && activePipelineStage === "STAGE_3" ? (
-              <Stage3PreviewPanel
-                batchId={batchId}
-                stage1Kuncian={stage1Kuncian}
-                onBackToStage1={() => setActivePipelineStage("STAGE_1")}
-                onJumpToSourceDoc={(docCode, page) => {
-                  handleNavigateToDoc(docCode, page);
-                }}
-              />
-            ) : (
             <ComparisonPanel
               batchId={batchId}
               pibDoc={batchModel.pib}
@@ -1385,21 +1351,9 @@ export default function MatchingDetailView({
                 </div>
               }
             />
-            )}
           </div>
         </div>
       </main>
-
-      <Stage1KuncianSummaryModal
-        isOpen={kuncianModalOpen}
-        onClose={() => setKuncianModalOpen(false)}
-        batchId={batchId}
-        stage1Kuncian={stage1Kuncian}
-        onOpenStage3Preview={() => setActivePipelineStage("STAGE_3")}
-        onJumpToSourceDoc={(docCode, page) => {
-          handleNavigateToDoc(docCode, page);
-        }}
-      />
 
       {/* Manage / Add / Replace Documents Modal */}
       <BatchDocumentsModal
