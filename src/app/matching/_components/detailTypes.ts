@@ -173,6 +173,8 @@ export interface Stage1ItemCellValues {
   jumlahCoil: string;
   netWeight: string;
   grossWeight: string;
+  noSc?: string;
+  poNumber?: string;
   hargaSatuan?: string;
   nilaiBarang?: string;
 }
@@ -197,9 +199,11 @@ export interface Stage1AlignedItemRowModel {
   matchReason?: string;
   discrepancies: string[];
   primaryDetailId?: number;
-  primaryDocCode?: "Invoice" | "PL";
+  primaryDocCode?: "Invoice" | "PL" | "BL";
+  blApplicable?: boolean;
   invoice: Stage1ItemDocSide;
   pl: Stage1ItemDocSide;
+  bl: Stage1ItemDocSide;
   manualNotes?: ManualNote[];
 }
 

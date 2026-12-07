@@ -56,21 +56,27 @@ const WL_TABLE = new Set(["no coil", "coil no", "weight", "net weight", "gross w
 
 const MS_TABLE = new Set(["ukuran", "no heat", "komposisi kimia", "size", "heat no"]);
 
-const BL_TABLE = new Set<string>();
+const BL_TABLE = new Set([
+  "jumlah coil table", "jumlah coil item", "jumlah satuan coil", "jumlah coil", "qty", "qty coil", "coils",
+  "gross weight", "net weight", "weight", "berat kotor", "berat bersih",
+  "nama komoditi", "deskripsi barang", "uraian barang", "description",
+]);
 
 const PACKING_TABLE = new Set([
   "spesifikasi", "spesifikasi grade", "spek material", "spec", "grade",
   "ukuran barang", "size",
-  "jumlah coil item", "jumlah satuan coil", "qty", "qty coil", "jumlah coil", "jumlah", "coils",
+  "jumlah coil table", "jumlah coil item", "jumlah satuan coil", "qty", "qty coil", "jumlah coil", "jumlah", "coils",
   "gross weight", "net weight", "weight", "berat kotor", "berat bersih",
+  "no sc", "sc no", "po number", "po no", "order no",
   "nama komoditi", "deskripsi barang", "uraian barang", "description",
 ]);
 
 const INVOICE_TABLE = new Set([
   "spesifikasi", "spesifikasi grade", "spek material", "ukuran barang", "harga satuan", "size", "spec", "grade", "price", "unit price",
   "nilai barang", "total price", "amount",
+  "no sc", "sc no", "po number", "po no", "order no",
   "nama komoditi", "uraian barang", "deskripsi barang", "description", "jumlah satuan barang", "berat coil",
-  "jumlah coil item", "jumlah satuan coil", "qty coil", "qty", "weight", "net weight", "gross weight", "coils"
+  "jumlah coil table", "jumlah coil item", "jumlah satuan coil", "qty coil", "qty", "weight", "net weight", "gross weight", "coils"
 ]);
 
 function norm(s: string) {

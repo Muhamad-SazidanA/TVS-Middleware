@@ -605,6 +605,23 @@ export default function MatchingDetailView({
             matchReason: itemRow.matchReason,
           });
         }
+        if (itemRow.bl.present && itemRow.bl.bbox) {
+          list.push({
+            id: itemRow.id,
+            number: `#${itemRow.number}`,
+            label: `${itemRow.bl.values.namaKomoditi !== "-" ? itemRow.bl.values.namaKomoditi : `Item #${itemRow.number}`}`,
+            fieldName: itemRow.id,
+            docCode: "BL",
+            status: itemRow.status,
+            isManualConfirmed: itemRow.isManualConfirmed,
+            pibValue: "",
+            supportingValue: itemRow.bl.values.netWeight,
+            supportingPage: itemRow.bl.page,
+            supportingBbox: itemRow.bl.bbox,
+            supportingDetailId: itemRow.bl.detailId,
+            matchReason: itemRow.matchReason,
+          });
+        }
         return list;
       });
       return [...headerFields, ...itemFields];
@@ -674,7 +691,10 @@ export default function MatchingDetailView({
           pibDetailId: r.primaryDetailId,
         }));
       const includeItems =
-        isAllSelected || activeStage1DocCode === "Invoice" || activeStage1DocCode === "PL";
+        isAllSelected ||
+        activeStage1DocCode === "Invoice" ||
+        activeStage1DocCode === "PL" ||
+        (activeStage1DocCode === "BL" && stage1ItemRows.some((ir) => ir.blApplicable));
       const itemTargets = includeItems
         ? stage1ItemRows
             .filter((ir) => ir.status === "MISMATCH" && !ir.isManualConfirmed)

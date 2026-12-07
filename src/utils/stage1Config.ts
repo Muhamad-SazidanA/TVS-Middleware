@@ -73,114 +73,18 @@ export interface Stage1FieldDef {
 }
 
 /**
- * Stage 1 aligned field matrix for side-by-side comparison of:
- * Invoice (20 fields) | Packing List (18 fields) | B/L (19 fields)
- *
- * Fields with identical fieldName sit horizontally on the same row.
- * Ordering:
- * 1. Shared across all 3 documents (8 fields, incl. Vessel_Name & Nama_Komoditi/Deskripsi_Barang)
- * 2. Shared across Invoice & Packing List (8 fields)
- * 3. Single-document fields (Invoice: 4, Packing List: 2, B/L: 11) -> rendered with Info/NEUTRAL status
+ * Stage 1 aligned field matrix following the canonical 1..41 Stage 1 specification:
+ * - 31 Header (`Field`) rows across Invoice (21) | Packing List (17) | B/L (20)
+ * - Row 3 pairs Invoice/PL `Identitas_Pembeli` side-by-side with B/L `Consignee`
+ * - Row 11 includes B/L `No_Invoice` across all 3 documents
+ * - Row 16 (`Moda`, Inv + PL) and Row 30 (`Vessel_Name`, Inv + PL + BL) stay distinct
  */
 export const STAGE1_FIELD_DEFS: readonly Stage1FieldDef[] = [
-  // =========================================================================
-  // 1. SHARED ACROSS ALL 3 DOCUMENTS (Invoice | Packing List | B/L) - 8 fields
-  // =========================================================================
   {
-    fieldName: "Deskripsi_Barang",
-    label: "Deskripsi Barang / Komoditi",
-    docs: ["Invoice", "PL", "BL"],
-    aliases: [
-      "Nama_Komoditi",
-      "Nama Komoditi",
-      "Deskripsi_Barang",
-      "Deskripsi barang",
-      "Uraian_Barang",
-      "Uraian barang",
-      "Description",
-      "Description of Goods",
-    ],
-    docAliases: {
-      Invoice: ["Item Description"],
-      PL: ["Goods Description"],
-      BL: ["Description of Packages and Goods", "Particulars"],
-    },
-  },
-  {
-    fieldName: "Vessel_Name",
-    label: "Vessel Name / Moda",
-    docs: ["Invoice", "PL", "BL"],
-    aliases: [
-      "Vessel_Name",
-      "Vessel Name",
-      "Moda",
-      "Mode of Transport",
-      "Vessel",
-      "Nama Kapal",
-      "Shipped Per",
-    ],
-  },
-  {
-    fieldName: "Jumlah_Coil",
-    label: "Jumlah Coil",
-    docs: ["Invoice", "PL", "BL"],
-    aliases: ["Jumlah_Coil", "Jumlah coil", "Total_Coils", "Total Coils", "Jumlah_Satuan_Coil", "Qty", "Quantity", "Total Packages"],
-    isNumeric: true,
-  },
-  {
-    fieldName: "Net_Weight",
-    label: "Net Weight",
-    docs: ["Invoice", "PL", "BL"],
-    aliases: ["Net_Weight", "Net Weight", "Total_Net_Weight", "Total Net Weight", "Berat_Bersih", "Berat Bersih"],
-    isNumeric: true,
-  },
-  {
-    fieldName: "Gross_Weight",
-    label: "Gross Weight",
-    docs: ["Invoice", "PL", "BL"],
-    aliases: ["Gross_Weight", "Gross Weight", "Total_Gross_Weight", "Total Gross Weight", "Berat_Kotor", "Berat Kotor"],
-    isNumeric: true,
-  },
-  {
-    fieldName: "Marks_Number",
-    label: "Marks Number",
-    docs: ["Invoice", "PL", "BL"],
-    aliases: ["Marks_Number", "Marks Number", "Marks and Numbers", "Marks & Numbers", "Shipping Marks", "Marks"],
-  },
-  {
-    fieldName: "Pelabuhan_Asal",
-    label: "Pelabuhan Asal",
-    docs: ["Invoice", "PL", "BL"],
-    aliases: ["Pelabuhan_Asal", "Pelabuhan Asal", "Port of Loading", "Port_of_Loading", "Loading Port", "From"],
-  },
-  {
-    fieldName: "Pelabuhan_Tujuan",
-    label: "Pelabuhan Tujuan",
-    docs: ["Invoice", "PL", "BL"],
-    aliases: ["Pelabuhan_Tujuan", "Pelabuhan Tujuan", "Port of Discharge", "Port_of_Discharge", "Destination Port", "To", "Destination"],
-  },
-
-  // =========================================================================
-  // 2. SHARED ACROSS INVOICE & PACKING LIST (2 documents) - 8 fields
-  // =========================================================================
-  {
-    fieldName: "No_Invoice",
-    label: "No Invoice",
-    docs: ["Invoice", "PL"],
-    aliases: ["No_Invoice", "No Invoice", "Nomor_Invoice", "Nomor Invoice", "Invoice_No", "Invoice No", "Invoice Number"],
-  },
-  {
-    fieldName: "Tanggal_Invoice",
-    label: "Tanggal Invoice",
-    docs: ["Invoice", "PL"],
-    aliases: ["Tanggal_Invoice", "Tanggal Invoice", "Invoice_Date", "Invoice Date", "Date"],
-    isDate: true,
-  },
-  {
-    fieldName: "No_SC_Order_No",
-    label: "No SC / Order No",
-    docs: ["Invoice", "PL"],
-    aliases: ["No_SC_Order_No", "No SC Order No", "No_SC", "SC_No", "Order_No", "Contract_No", "Sales Contract"],
+    fieldName: "Shipper",
+    label: "Shipper",
+    docs: ["BL"],
+    aliases: ["Shipper", "Identitas_Pengirim", "Identitas Pengirim", "Pengirim"],
   },
   {
     fieldName: "Identitas_Penjual",
@@ -199,8 +103,8 @@ export const STAGE1_FIELD_DEFS: readonly Stage1FieldDef[] = [
   },
   {
     fieldName: "Identitas_Pembeli",
-    label: "Identitas Pembeli",
-    docs: ["Invoice", "PL"],
+    label: "Identitas Pembeli / Consignee",
+    docs: ["Invoice", "PL", "BL"],
     aliases: [
       "Identitas_Pembeli",
       "Identitas Pembeli",
@@ -210,6 +114,87 @@ export const STAGE1_FIELD_DEFS: readonly Stage1FieldDef[] = [
       "Pembeli",
       "Importer",
     ],
+    docAliases: {
+      BL: ["Consignee", "Pemilik_Barang", "Pemilik Barang"],
+    },
+  },
+  {
+    fieldName: "Pelabuhan_Asal",
+    label: "Pelabuhan Asal",
+    docs: ["Invoice", "PL", "BL"],
+    aliases: ["Pelabuhan_Asal", "Pelabuhan Asal", "Port of Loading", "Port_of_Loading", "Loading Port", "From"],
+  },
+  {
+    fieldName: "Pelabuhan_Tujuan",
+    label: "Pelabuhan Tujuan",
+    docs: ["Invoice", "PL", "BL"],
+    aliases: ["Pelabuhan_Tujuan", "Pelabuhan Tujuan", "Port of Discharge", "Port_of_Discharge", "Destination Port", "To", "Destination"],
+  },
+  {
+    fieldName: "Deskripsi_Barang",
+    label: "Deskripsi Barang",
+    docs: ["Invoice", "PL", "BL"],
+    aliases: [
+      "Deskripsi_Barang",
+      "Deskripsi barang",
+      "Nama_Komoditi",
+      "Nama Komoditi",
+      "Uraian_Barang",
+      "Uraian barang",
+      "Description",
+      "Description of Goods",
+    ],
+    docAliases: {
+      Invoice: ["Item Description"],
+      PL: ["Goods Description"],
+      BL: ["Description of Packages and Goods", "Particulars"],
+    },
+  },
+  {
+    fieldName: "Marks_Number",
+    label: "Marks Number",
+    docs: ["Invoice", "PL", "BL"],
+    aliases: ["Marks_Number", "Marks Number", "Marks and Numbers", "Marks & Numbers", "Shipping Marks", "Marks"],
+  },
+  {
+    fieldName: "Gross_Weight",
+    label: "Gross Weight",
+    docs: ["Invoice", "PL", "BL"],
+    aliases: ["Gross_Weight", "Gross Weight", "Total_Gross_Weight", "Total Gross Weight", "Berat_Kotor", "Berat Kotor"],
+    isNumeric: true,
+  },
+  {
+    fieldName: "Net_Weight",
+    label: "Net Weight",
+    docs: ["Invoice", "PL", "BL"],
+    aliases: ["Net_Weight", "Net Weight", "Total_Net_Weight", "Total Net Weight", "Berat_Bersih", "Berat Bersih"],
+    isNumeric: true,
+  },
+  {
+    fieldName: "Jumlah_Coil",
+    label: "Jumlah Coil",
+    docs: ["Invoice", "PL", "BL"],
+    aliases: ["Jumlah_Coil", "Jumlah coil", "Total_Coils", "Total Coils", "Jumlah_Satuan_Coil", "Qty", "Quantity", "Total Packages"],
+    isNumeric: true,
+  },
+  {
+    fieldName: "No_Invoice",
+    label: "No Invoice",
+    docs: ["Invoice", "PL", "BL"],
+    aliases: ["No_Invoice", "No Invoice", "Nomor_Invoice", "Nomor Invoice", "Invoice_No", "Invoice No", "Invoice Number"],
+  },
+  {
+    fieldName: "Tanggal_Invoice",
+    label: "Tanggal Invoice",
+    docs: ["Invoice", "PL"],
+    aliases: ["Tanggal_Invoice", "Tanggal Invoice", "Invoice_Date", "Invoice Date", "Date"],
+    isDate: true,
+  },
+  {
+    fieldName: "No_SC_Order_No",
+    label: "No SC / Order No",
+    docs: ["Invoice", "PL"],
+    aliases: ["No_SC_Order_No", "No SC Order No", "No_SC", "SC_No", "Order_No", "Contract_No", "Sales Contract"],
   },
   {
     fieldName: "Negara_Asal",
@@ -224,15 +209,23 @@ export const STAGE1_FIELD_DEFS: readonly Stage1FieldDef[] = [
     aliases: ["Negara_Tujuan", "Negara Tujuan", "Destination Country", "Country_of_Destination", "Destination"],
   },
   {
+    fieldName: "Moda",
+    label: "Moda",
+    docs: ["Invoice", "PL"],
+    aliases: ["Moda", "Mode of Transport", "Mode"],
+  },
+  {
     fieldName: "Section_Code",
     label: "Section Code",
     docs: ["Invoice", "PL"],
     aliases: ["Section_Code", "Section Code"],
   },
-
-  // =========================================================================
-  // 3A. SINGLE-DOCUMENT FIELDS: INVOICE ONLY (4 fields -> Info / NEUTRAL)
-  // =========================================================================
+  {
+    fieldName: "Incoterms_Lokasi",
+    label: "Incoterms Lokasi",
+    docs: ["Invoice"],
+    aliases: ["Incoterms_Lokasi", "Incoterms Lokasi", "Incoterms", "Terms of Delivery", "Delivery Terms"],
+  },
   {
     fieldName: "Mata_Uang",
     label: "Mata Uang",
@@ -247,86 +240,16 @@ export const STAGE1_FIELD_DEFS: readonly Stage1FieldDef[] = [
     isNumeric: true,
   },
   {
-    fieldName: "Incoterms_Lokasi",
-    label: "Incoterms Lokasi",
-    docs: ["Invoice"],
-    aliases: ["Incoterms_Lokasi", "Incoterms Lokasi", "Incoterms", "Terms of Delivery", "Delivery Terms"],
-  },
-  {
     fieldName: "Syarat_Pembayaran",
     label: "Syarat Pembayaran",
     docs: ["Invoice"],
     aliases: ["Syarat_Pembayaran", "Syarat Pembayaran", "Payment Terms", "Terms of Payment"],
-  },
-
-  // =========================================================================
-  // 3B. SINGLE-DOCUMENT FIELDS: PACKING LIST ONLY (2 fields -> Info / NEUTRAL)
-  // =========================================================================
-  {
-    fieldName: "Total_Jumlah_Berat",
-    label: "Total Jumlah Berat",
-    docs: ["PL"],
-    aliases: ["Total_Jumlah_Berat", "Total Jumlah Berat", "Total Weight"],
-    isNumeric: true,
-  },
-  {
-    fieldName: "Tanda_Tangan",
-    label: "Tanda Tangan",
-    docs: ["PL"],
-    aliases: ["Tanda_Tangan", "Tanda Tangan", "Signature", "Signed By", "Authorized Signature"],
-  },
-
-  // =========================================================================
-  // 3C. SINGLE-DOCUMENT FIELDS: B/L ONLY (11 fields -> Info / NEUTRAL)
-  // =========================================================================
-  {
-    fieldName: "No_BL",
-    label: "No B/L",
-    docs: ["BL"],
-    aliases: ["No_BL", "No BL", "No B/L", "Nomor_BL", "Nomor BL", "BL Number", "B/L No", "Sea Waybill Number"],
-  },
-  {
-    fieldName: "Tanggal_BL",
-    label: "Tanggal B/L",
-    docs: ["BL"],
-    aliases: ["Tanggal_BL", "Tanggal BL", "Tanggal B/L", "BL Date", "Date of Issue", "Shipped on Board Date"],
-    isDate: true,
-  },
-  {
-    fieldName: "Shipper",
-    label: "Shipper",
-    docs: ["BL"],
-    aliases: ["Shipper", "Identitas_Pengirim", "Identitas Pengirim", "Pengirim"],
-  },
-  {
-    fieldName: "Consignee",
-    label: "Consignee",
-    docs: ["BL"],
-    aliases: ["Consignee", "Pemilik_Barang", "Pemilik Barang"],
-  },
-  {
-    fieldName: "Notify_Party",
-    label: "Notify Party",
-    docs: ["BL"],
-    aliases: ["Notify_Party", "Notify Party"],
-  },
-  {
-    fieldName: "Voyage_Number",
-    label: "Voyage Number",
-    docs: ["BL"],
-    aliases: ["Voyage_Number", "Voyage Number", "Voyage No", "Voyage"],
   },
   {
     fieldName: "Container_Number",
     label: "Container Number",
     docs: ["BL"],
     aliases: ["Container_Number", "Container Number", "Container No", "No Container"],
-  },
-  {
-    fieldName: "Seal_Number",
-    label: "Seal Number",
-    docs: ["BL"],
-    aliases: ["Seal_Number", "Seal Number", "Seal No", "No Seal"],
   },
   {
     fieldName: "Freight_Term",
@@ -341,10 +264,47 @@ export const STAGE1_FIELD_DEFS: readonly Stage1FieldDef[] = [
     aliases: ["Measurement", "Volume", "CBM"],
   },
   {
+    fieldName: "No_BL",
+    label: "No B/L",
+    docs: ["BL"],
+    aliases: ["No_BL", "No BL", "No B/L", "Nomor_BL", "Nomor BL", "BL Number", "B/L No", "Sea Waybill Number"],
+  },
+  {
+    fieldName: "Notify_Party",
+    label: "Notify Party",
+    docs: ["BL"],
+    aliases: ["Notify_Party", "Notify Party"],
+  },
+  {
     fieldName: "Original_or_Surrendered",
     label: "Original or Surrendered",
     docs: ["BL"],
     aliases: ["Original_or_Surrendered", "Original or Surrendered", "Original/Surrendered", "BL Type"],
+  },
+  {
+    fieldName: "Seal_Number",
+    label: "Seal Number",
+    docs: ["BL"],
+    aliases: ["Seal_Number", "Seal Number", "Seal No", "No Seal"],
+  },
+  {
+    fieldName: "Tanggal_BL",
+    label: "Tanggal B/L",
+    docs: ["BL"],
+    aliases: ["Tanggal_BL", "Tanggal BL", "Tanggal B/L", "BL Date", "Date of Issue", "Shipped on Board Date"],
+    isDate: true,
+  },
+  {
+    fieldName: "Vessel_Name",
+    label: "Vessel Name",
+    docs: ["Invoice", "PL", "BL"],
+    aliases: ["Vessel_Name", "Vessel Name", "Vessel", "Shipped Per", "Nama Kapal"],
+  },
+  {
+    fieldName: "Voyage_Number",
+    label: "Voyage Number",
+    docs: ["BL"],
+    aliases: ["Voyage_Number", "Voyage Number", "Voyage No", "Voyage"],
   },
 ];
 

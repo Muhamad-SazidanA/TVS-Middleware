@@ -748,11 +748,12 @@ async function handleExcelExport(opts: ExportQueryOptions) {
           });
         });
 
-        // Append Stage 1 Table Line-Item Comparison rows (Invoice vs Packing List) when extracted
+        // Append Stage 1 Table Line-Item Comparison rows (Invoice | Packing List | B/L) when extracted
         const stage1Items = item.evalResult.stage1ItemRows || [];
         if (stage1Items.length > 0) {
+          const hasBlItems = stage1Items.some((ir) => ir.blApplicable || ir.bl.present);
           const itemSectionRow = detailSheet.addRow([
-            `RINCIAN TABEL ITEM STAGE 1 (${stage1Items.length} baris • Invoice vs Packing List)`,
+            `RINCIAN TABEL ITEM STAGE 1 (${stage1Items.length} baris • ${hasBlItems ? "Invoice | Packing List | B/L" : "Invoice vs Packing List"})`,
           ]);
           itemSectionRow.height = 22;
           detailSheet.mergeCells(`A${itemSectionRow.number}:${sheetLastCol}${itemSectionRow.number}`);
@@ -762,13 +763,24 @@ async function handleExcelExport(opts: ExportQueryOptions) {
           itemSectionCell.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
           itemSectionCell.border = thinBorder;
 
-          const formatItemSide = (side: (typeof stage1Items)[number]["invoice"]) => {
+          const formatItemSide = (side: (typeof stage1Items)[number]["invoice"], isBl = false) => {
             if (!side.present) return "-";
             const v = side.rawValues;
-            const base = `${v.spesifikasi} | ${v.ukuranBarang} | Coil: ${v.jumlahCoil} | NW: ${v.netWeight} | GW: ${v.grossWeight}`;
-            return v.hargaSatuan || v.nilaiBarang
-              ? `${base} | Harga: ${v.hargaSatuan || "-"} | Nilai: ${v.nilaiBarang || "-"}`
-              : base;
+            if (isBl) {
+              return `${v.namaKomoditi} | Coil: ${v.jumlahCoil} | NW: ${v.netWeight} | GW: ${v.grossWeight}`;
+            }
+            const parts = [
+              v.spesifikasi,
+              v.ukuranBarang,
+              `Coil: ${v.jumlahCoil}`,
+              `NW: ${v.netWeight}`,
+              `GW: ${v.grossWeight}`,
+            ];
+            if (v.noSc) parts.push(`SC: ${v.noSc}`);
+            if (v.poNumber) parts.push(`PO: ${v.poNumber}`);
+            if (v.hargaSatuan) parts.push(`Harga: ${v.hargaSatuan}`);
+            if (v.nilaiBarang) parts.push(`Nilai: ${v.nilaiBarang}`);
+            return parts.join(" | ");
           };
 
           stage1Items.forEach((ir) => {
@@ -784,7 +796,7 @@ async function handleExcelExport(opts: ExportQueryOptions) {
               `Item #${ir.number} (${invLabel} / ${sizeLabel})`,
               formatItemSide(ir.invoice),
               formatItemSide(ir.pl),
-              "-",
+              formatItemSide(ir.bl, true),
               isItemMatch ? "Match" : "Mismatch",
               kuncianItemVal,
               ir.invoice.present ? "Invoice (Prioritas Default)" : "Packing List (Fallback)",

@@ -392,11 +392,15 @@ export default function ComparisonPanel({
       .filter((g) => g.fields.length > 0);
   }, [isStage1Mode, isAllSelected, groups, currentGroup, searchQuery]);
 
-  // Filter Stage 1 item rows (Invoice vs Packing List table items) by active doc tab & search query
+  // Filter Stage 1 item rows (Invoice vs Packing List, plus B/L when BL table exists) by active doc tab & search query
   const filteredStage1ItemRows = useMemo(() => {
     if (!isStage1Mode || stage1ItemRows.length === 0) return [];
+    const blHasItems = stage1ItemRows.some((ir) => ir.blApplicable);
     const showItemsInTab =
-      isAllSelected || activeStage1DocCode === "Invoice" || activeStage1DocCode === "PL";
+      isAllSelected ||
+      activeStage1DocCode === "Invoice" ||
+      activeStage1DocCode === "PL" ||
+      (activeStage1DocCode === "BL" && blHasItems);
     if (!showItemsInTab) return [];
 
     const q = searchQuery.toLowerCase().trim();
@@ -405,6 +409,7 @@ export default function ComparisonPanel({
     return stage1ItemRows.filter((item) => {
       const iv = item.invoice.values;
       const pv = item.pl.values;
+      const bv = item.bl.values;
       return (
         item.number.includes(q) ||
         iv.spesifikasi.toLowerCase().includes(q) ||
@@ -412,11 +417,18 @@ export default function ComparisonPanel({
         iv.namaKomoditi.toLowerCase().includes(q) ||
         iv.netWeight.toLowerCase().includes(q) ||
         iv.grossWeight.toLowerCase().includes(q) ||
+        (iv.noSc || "").toLowerCase().includes(q) ||
+        (iv.poNumber || "").toLowerCase().includes(q) ||
         pv.spesifikasi.toLowerCase().includes(q) ||
         pv.ukuranBarang.toLowerCase().includes(q) ||
         pv.namaKomoditi.toLowerCase().includes(q) ||
         pv.netWeight.toLowerCase().includes(q) ||
-        pv.grossWeight.toLowerCase().includes(q)
+        pv.grossWeight.toLowerCase().includes(q) ||
+        (pv.noSc || "").toLowerCase().includes(q) ||
+        (pv.poNumber || "").toLowerCase().includes(q) ||
+        bv.namaKomoditi.toLowerCase().includes(q) ||
+        bv.netWeight.toLowerCase().includes(q) ||
+        bv.grossWeight.toLowerCase().includes(q)
       );
     });
   }, [isStage1Mode, stage1ItemRows, isAllSelected, activeStage1DocCode, searchQuery]);
@@ -478,10 +490,18 @@ export default function ComparisonPanel({
         },
         ...STAGE1_DOC_ORDER.map((docCode) => {
           const docRows = stage1Rows.filter((r) => r.cells[docCode].applicable);
-          const itemCountForTab = docCode === "Invoice" || docCode === "PL" ? stage1ItemRows.length : 0;
+          const blHasItems = stage1ItemRows.some((ir) => ir.blApplicable);
+          const itemCountForTab =
+            docCode === "Invoice" || docCode === "PL"
+              ? stage1ItemRows.length
+              : docCode === "BL" && blHasItems
+              ? stage1ItemRows.filter((ir) => ir.bl.present).length
+              : 0;
           const itemMisForTab =
             docCode === "Invoice" || docCode === "PL"
               ? stage1ItemRows.filter((ir) => ir.status === "MISMATCH").length
+              : docCode === "BL" && blHasItems
+              ? stage1ItemRows.filter((ir) => ir.status === "MISMATCH" && ir.bl.present).length
               : 0;
           const docMismatches = docRows.filter((r) => r.status === "MISMATCH").length + itemMisForTab;
           const isDocMatch = docMismatches === 0;
@@ -1620,8 +1640,10 @@ export default function ComparisonPanel({
                   </div>
                 )}
 
-                {/* Stage 1 Line-Item Table Comparison (Invoice vs Packing List) */}
-                {filteredStage1ItemRows.length > 0 && (
+                {/* Stage 1 Line-Item Table Comparison (Invoice | Packing List | B/L) */}
+                {filteredStage1ItemRows.length > 0 && (() => {
+                  const hasBlItemCol = filteredStage1ItemRows.some((r) => r.blApplicable || r.bl.present);
+                  return (
                   <div className="space-y-3">
                     <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-xs py-2.5 -mx-3.5 px-3.5 border-y border-slate-200/80 shadow-2xs space-y-2">
                       <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -1630,7 +1652,8 @@ export default function ComparisonPanel({
                             Tabel Item
                           </span>
                           <span className="text-xs font-semibold text-slate-700">
-                            Rincian Barang ({filteredStage1ItemRows.length} baris • Invoice vs Packing List)
+                            Rincian Barang ({filteredStage1ItemRows.length} baris •{" "}
+                            {hasBlItemCol ? "Invoice | Packing List | B/L" : "Invoice vs Packing List"})
                           </span>
                         </div>
                         <div className="flex items-center gap-1.5 text-xs font-semibold">
@@ -1644,13 +1667,18 @@ export default function ComparisonPanel({
                           )}
                         </div>
                       </div>
-                      <div className="hidden md:grid md:grid-cols-2 gap-2 text-[10.5px] font-semibold text-slate-500 pt-1 border-t border-slate-100">
+                      <div className={`hidden md:grid gap-2 text-[10.5px] font-semibold text-slate-500 pt-1 border-t border-slate-100 ${hasBlItemCol ? "md:grid-cols-3" : "md:grid-cols-2"}`}>
                         <div className="px-2 py-0.5 rounded bg-slate-50 border border-slate-200/70 text-center text-slate-700">
-                          Invoice (Tabel Item)
+                          Invoice
                         </div>
                         <div className="px-2 py-0.5 rounded bg-slate-50 border border-slate-200/70 text-center text-slate-700">
-                          Packing List (Tabel Item)
+                          Packing List
                         </div>
+                        {hasBlItemCol && (
+                          <div className="px-2 py-0.5 rounded bg-slate-50 border border-slate-200/70 text-center text-slate-700">
+                            B/L
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -1672,9 +1700,13 @@ export default function ComparisonPanel({
                         const jumpSide =
                           activeStage1DocCode === "PL" && itemRow.pl.present
                             ? { docCode: "PL" as const, side: itemRow.pl }
+                            : activeStage1DocCode === "BL" && itemRow.bl.present
+                            ? { docCode: "BL" as const, side: itemRow.bl }
                             : itemRow.invoice.present
                             ? { docCode: "Invoice" as const, side: itemRow.invoice }
-                            : { docCode: "PL" as const, side: itemRow.pl };
+                            : itemRow.pl.present
+                            ? { docCode: "PL" as const, side: itemRow.pl }
+                            : { docCode: "BL" as const, side: itemRow.bl };
 
                         const titleSpec =
                           itemRow.invoice.values.spesifikasi !== "-"
@@ -1687,7 +1719,17 @@ export default function ComparisonPanel({
                         const titleKomoditi =
                           itemRow.invoice.values.namaKomoditi !== "-"
                             ? itemRow.invoice.values.namaKomoditi
-                            : itemRow.pl.values.namaKomoditi;
+                            : itemRow.pl.values.namaKomoditi !== "-"
+                            ? itemRow.pl.values.namaKomoditi
+                            : itemRow.bl.values.namaKomoditi;
+
+                        const sides = [
+                          { code: "Invoice" as const, label: "Invoice", side: itemRow.invoice, isBlSide: false },
+                          { code: "PL" as const, label: "Packing List", side: itemRow.pl, isBlSide: false },
+                          ...(hasBlItemCol
+                            ? [{ code: "BL" as const, label: "B/L", side: itemRow.bl, isBlSide: true }]
+                            : []),
+                        ];
 
                         return (
                           <div
@@ -1706,11 +1748,13 @@ export default function ComparisonPanel({
                             <div className="flex items-center justify-between gap-2 flex-wrap">
                               <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                                 <span className="font-bold text-xs text-slate-900">
-                                  #{itemRow.number}. {titleSpec}
+                                  #{itemRow.number}.{titleSpec !== "-" ? ` ${titleSpec}` : ""}
                                 </span>
-                                <span className="text-[11px] font-mono font-semibold text-slate-700 bg-slate-100 border border-slate-200 px-1.5 py-0.2 rounded">
-                                  {titleSize}
-                                </span>
+                                {titleSize !== "-" && (
+                                  <span className="text-[11px] font-mono font-semibold text-slate-700 bg-slate-100 border border-slate-200 px-1.5 py-0.2 rounded">
+                                    {titleSize}
+                                  </span>
+                                )}
                                 {titleKomoditi !== "-" && (
                                   <span className="text-[10px] text-slate-500 truncate max-w-[260px]">
                                     {titleKomoditi}
@@ -1737,13 +1781,8 @@ export default function ComparisonPanel({
                               </p>
                             )}
 
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mt-2">
-                              {(
-                                [
-                                  { code: "Invoice" as const, label: "Invoice", side: itemRow.invoice },
-                                  { code: "PL" as const, label: "Packing List", side: itemRow.pl },
-                                ] as const
-                              ).map(({ code, label, side }) => {
+                            <div className={`grid grid-cols-1 gap-2 mt-2 ${hasBlItemCol ? "md:grid-cols-3" : "md:grid-cols-2"}`}>
+                              {sides.map(({ code, label, side, isBlSide }) => {
                                 const isSideActive =
                                   activeFieldId === itemRow.id &&
                                   (currentLoadedDoc?.code || "").toUpperCase() === code.toUpperCase();
@@ -1791,6 +1830,24 @@ export default function ComparisonPanel({
                                           <span className="text-slate-400 block text-[9px]">Gross Wt</span>
                                           <span className="font-mono font-semibold text-slate-800">{side.values.grossWeight}</span>
                                         </div>
+                                        {isBlSide && side.values.namaKomoditi !== "-" && (
+                                          <div className="col-span-3">
+                                            <span className="text-slate-400 block text-[9px]">Komoditi</span>
+                                            <span className="text-slate-700">{side.values.namaKomoditi}</span>
+                                          </div>
+                                        )}
+                                        {(side.values.noSc || side.values.poNumber) && (
+                                          <>
+                                            <div>
+                                              <span className="text-slate-400 block text-[9px]">No SC</span>
+                                              <span className="font-mono text-slate-700">{side.values.noSc || "-"}</span>
+                                            </div>
+                                            <div className="col-span-2">
+                                              <span className="text-slate-400 block text-[9px]">PO No</span>
+                                              <span className="font-mono text-slate-700">{side.values.poNumber || "-"}</span>
+                                            </div>
+                                          </>
+                                        )}
                                         {(side.values.hargaSatuan || side.values.nilaiBarang) && (
                                           <>
                                             <div>
@@ -1814,7 +1871,8 @@ export default function ComparisonPanel({
                       })}
                     </div>
                   </div>
-                )}
+                  );
+                })()}
               </div>
             );
           })()
