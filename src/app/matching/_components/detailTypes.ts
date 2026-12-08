@@ -231,6 +231,25 @@ export interface Stage1BlSummaryRowModel {
   blHasNetWeight: boolean;
 }
 
+export interface Stage1TableColumnSummaryModel {
+  id: string;
+  number: string;
+  fieldName: string;
+  label: string;
+  applicableDocs: Array<"Invoice" | "PL" | "BL">;
+  optionalDocs: Array<"Invoice" | "PL" | "BL">;
+  status: FieldMatchStatus;
+  totalRows: number;
+  matchedCount: number;
+  mismatchedCount: number;
+  sampleValues: {
+    Invoice: string;
+    PL: string;
+    BL: string;
+  };
+  matchReason: string;
+}
+
 export interface BatchComparisonModel {
   id: string;
   nama: string;

@@ -775,10 +775,16 @@ test("Strict raw OCR preservation: keeps untrimmed text, non-whitelisted table c
     ],
   };
 
+  // Empty BL table keeps B/L visible via single Ringkasan B/L check instead of repeating "Baris tidak ditemukan" per item row
   const noBlTableEval = evaluateBatchComparison(batchWithoutBlTable);
   assert.equal(noBlTableEval.stage1ItemRows?.length, 1);
-  assert.equal(noBlTableEval.stage1ItemRows?.[0]?.blApplicable, true);
-  assert.equal(noBlTableEval.stage1ItemRows?.[0]?.bl.present, false);
+  assert.equal(noBlTableEval.stage1ItemRows?.[0]?.status, "MATCH");
+  assert.equal(noBlTableEval.stage1ItemRows?.[0]?.blApplicable, false);
+  assert.equal(noBlTableEval.stage1BlSummaryRows?.length, 1);
+  assert.equal(noBlTableEval.stage1BlSummaryRows?.[0]?.bl.present, false);
+  assert.equal(noBlTableEval.stage1BlSummaryRows?.[0]?.status, "MISMATCH");
+  assert.equal(noBlTableEval.docStatuses.Bill_of_Lading?.status, "Mismatch");
+  assert.equal(noBlTableEval.stage1TableColumnSummaries?.length, 10);
 
   // Legacy/PIB mode: adaptBatchToModel must NOT fabricate No_Dan_Tanggal_Invoice, map Negara_Pemasok -> Negara_Asal, or copy table[0] into fields
   const legacyBatch = {
@@ -1058,6 +1064,14 @@ test("Stage 1 B/L summary & commodity-grouped table comparison aggregates multip
   assert.equal(evalTotal.stage1BlSummaryRows?.[0]?.aggregated.jumlahCoil, "7");
   assert.equal(evalTotal.stage1BlSummaryRows?.[0]?.aggregated.grossWeight, "60.237");
   assert.equal(evalTotal.docStatuses.Bill_of_Lading?.status, "Match");
+  assert.equal(evalTotal.stage1TableColumnSummaries?.length, 10);
+  const colByField = Object.fromEntries(
+    (evalTotal.stage1TableColumnSummaries || []).map((c) => [c.fieldName, c])
+  );
+  assert.equal(colByField.Spesifikasi?.status, "MATCH");
+  assert.equal(colByField.Gross_Weight?.status, "MATCH");
+  assert.equal(colByField.Net_Weight?.status, "MATCH");
+  assert.equal(colByField.Harga_Satuan?.status, "NEUTRAL");
 
   // Uncleaned OCR noise ("18. 504") is rejected honestly (requires UI Data Action) rather than silently summed
   const dirtyPlBatch = structuredClone(batchBlTotal);

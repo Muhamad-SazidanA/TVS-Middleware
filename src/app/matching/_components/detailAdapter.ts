@@ -14,6 +14,7 @@ import type {
   Stage1AlignedRowModel,
   Stage1AlignedItemRowModel,
   Stage1BlSummaryRowModel,
+  Stage1TableColumnSummaryModel,
   Stage1ItemCellValues,
   Stage1ItemDocSide,
   Stage1CellData,
@@ -36,6 +37,7 @@ import {
   STAGE1_DOC_ORDER,
   STAGE1_DOC_STATUS_KEYS,
   STAGE1_FIELD_DEFS,
+  STAGE1_TABLE_DEFS,
   getStage1AliasesForDoc,
   isStage1DocOptional,
   type Stage1DocCode,
@@ -1594,6 +1596,7 @@ export function buildStage1ItemComparison(
 ): {
   itemRows: Stage1AlignedItemRowModel[];
   blSummaryRows: Stage1BlSummaryRowModel[];
+  tableColumnSummaries: Stage1TableColumnSummaryModel[];
 } {
   const docByCode = resolveStage1Docs(batchModel);
   const invSides = extractStage1DocItemSides(docByCode.Invoice, "Invoice");
@@ -1601,7 +1604,7 @@ export function buildStage1ItemComparison(
   const blSides = extractStage1DocItemSides(docByCode.BL, "BL");
 
   if (invSides.length === 0 && plSides.length === 0 && blSides.length === 0) {
-    return { itemRows: [], blSummaryRows: [] };
+    return { itemRows: [], blSummaryRows: [], tableColumnSummaries: [] };
   }
 
   const invIsi = docByCode.Invoice?.rawIsi as ParsedIsi | undefined;
@@ -1671,12 +1674,12 @@ export function buildStage1ItemComparison(
     }
   }
 
-  // 2. Always track B/L table presence honestly; use Summary/Aggregate mode when B/L summarizes multi-row Inv/PL
+  // 2. Always track B/L table presence honestly; use Summary/Aggregate mode whenever B/L has fewer rows than Inv/PL (including 0)
   const blDocReady = Boolean(docByCode.BL && docByCode.BL.id > 0 && !docByCode.BL.ocrPending);
   const blApplicable = blDocReady || blSides.length > 0;
   const hasBlTable = blSides.length > 0;
   const invPlPairCount = pairs.length;
-  const useBlSummaryMode = blApplicable && hasBlTable && invPlPairCount > blSides.length;
+  const useBlSummaryMode = blApplicable && invPlPairCount > blSides.length;
 
   // Document-level presence for supplier-optional Table columns (`SUPPLIER TERTENTU`)
   const invHasGrossWeightCol = invSides.some((s) => !isItemCellEmpty(s.values.grossWeight));
@@ -1901,17 +1904,10 @@ export function buildStage1ItemComparison(
     };
   });
 
-  // 3. Build B/L Summary / Grouped Comparison rows when B/L table summarizes multiple Inv/PL rows
+  // 3. Build B/L Summary / Grouped Comparison rows when B/L has fewer rows than Inv/PL (0, 1 total, or N commodity groups)
   const blSummaryRows: Stage1BlSummaryRowModel[] = [];
   if (useBlSummaryMode) {
-    const compareAggAgainstBl = (
-      idx: number,
-      mode: "TOTAL" | "BY_COMMODITY",
-      sourcePairs: typeof pairs,
-      blSide: Stage1ItemDocSide,
-      extraDiscrepancies: string[] = []
-    ): Stage1BlSummaryRowModel => {
-      const rowId = `stage1_bl_summary_${idx + 1}`;
+    const computePairAggregation = (sourcePairs: typeof pairs) => {
       const coilVals = sourcePairs.map((p) =>
         p.inv.present && !isItemCellEmpty(p.inv.values.jumlahCoil)
           ? p.inv.values.jumlahCoil
@@ -1953,39 +1949,54 @@ export function buildStage1ItemComparison(
         ? "Invoice"
         : "-";
 
+      return { uniqueKoms, coilSum, gwSum, nwSum, gwSource };
+    };
+
+    const compareAggAgainstBl = (
+      idx: number,
+      mode: "TOTAL" | "BY_COMMODITY",
+      sourcePairs: typeof pairs,
+      blSide: Stage1ItemDocSide,
+      extraDiscrepancies: string[] = []
+    ): Stage1BlSummaryRowModel => {
+      const rowId = `stage1_bl_summary_${idx + 1}`;
+      const { uniqueKoms, coilSum, gwSum, nwSum, gwSource } = computePairAggregation(sourcePairs);
+
       const discrepancies: string[] = [...extraDiscrepancies];
       const bv = blSide.values;
 
-      if (isItemCellEmpty(bv.jumlahCoil)) {
-        discrepancies.push("Qty Coil (BL): wajib ada di B/L");
-      } else if (!coilSum.sum) {
-        discrepancies.push(coilSum.invalidReason || "Qty Coil total tidak dapat dihitung");
-      } else if (!isEquivalentMatch(coilSum.sum, bv.jumlahCoil, "Jumlah_Coil_Table", equivalencyGroups).isMatch) {
-        discrepancies.push(`Qty Coil (BL): "${bv.jumlahCoil}" vs total "${coilSum.sum}"`);
-      }
-
-      if (isItemCellEmpty(bv.grossWeight)) {
-        discrepancies.push("Gross Weight (BL): wajib ada di B/L");
-      } else if (!gwSum.sum) {
-        discrepancies.push(gwSum.invalidReason || "Gross Weight total tidak dapat dihitung");
-      } else if (!isEquivalentMatch(gwSum.sum, bv.grossWeight, "Gross_Weight", equivalencyGroups).isMatch) {
-        discrepancies.push(`Gross Weight (BL): "${bv.grossWeight}" vs total "${gwSum.sum}"`);
-      }
-
-      if (blHasNetWeightCol) {
-        if (isItemCellEmpty(bv.netWeight)) {
-          discrepancies.push("Net Weight (BL): kosong di salah satu baris B/L");
-        } else if (!nwSum.sum) {
-          discrepancies.push(nwSum.invalidReason || "Net Weight total tidak dapat dihitung");
-        } else if (!isEquivalentMatch(nwSum.sum, bv.netWeight, "Net_Weight", equivalencyGroups).isMatch) {
-          discrepancies.push(`Net Weight (BL): "${bv.netWeight}" vs total "${nwSum.sum}"`);
+      if (blSide.present) {
+        if (isItemCellEmpty(bv.jumlahCoil)) {
+          discrepancies.push("Qty Coil (BL): wajib ada di B/L");
+        } else if (!coilSum.sum) {
+          discrepancies.push(coilSum.invalidReason || "Qty Coil total tidak dapat dihitung");
+        } else if (!isEquivalentMatch(coilSum.sum, bv.jumlahCoil, "Jumlah_Coil_Table", equivalencyGroups).isMatch) {
+          discrepancies.push(`Qty Coil (BL): "${bv.jumlahCoil}" vs total "${coilSum.sum}"`);
         }
-      }
 
-      if (isItemCellEmpty(bv.namaKomoditi)) {
-        discrepancies.push("Komoditi (BL): wajib ada di B/L");
-      } else if (!compareStage1SummaryKomoditi(uniqueKoms, bv.namaKomoditi, equivalencyGroups)) {
-        discrepancies.push(`Komoditi (BL): "${bv.namaKomoditi}" vs "${uniqueKoms.join(" / ") || "-"}"`);
+        if (isItemCellEmpty(bv.grossWeight)) {
+          discrepancies.push("Gross Weight (BL): wajib ada di B/L");
+        } else if (!gwSum.sum) {
+          discrepancies.push(gwSum.invalidReason || "Gross Weight total tidak dapat dihitung");
+        } else if (!isEquivalentMatch(gwSum.sum, bv.grossWeight, "Gross_Weight", equivalencyGroups).isMatch) {
+          discrepancies.push(`Gross Weight (BL): "${bv.grossWeight}" vs total "${gwSum.sum}"`);
+        }
+
+        if (blHasNetWeightCol) {
+          if (isItemCellEmpty(bv.netWeight)) {
+            discrepancies.push("Net Weight (BL): kosong di salah satu baris B/L");
+          } else if (!nwSum.sum) {
+            discrepancies.push(nwSum.invalidReason || "Net Weight total tidak dapat dihitung");
+          } else if (!isEquivalentMatch(nwSum.sum, bv.netWeight, "Net_Weight", equivalencyGroups).isMatch) {
+            discrepancies.push(`Net Weight (BL): "${bv.netWeight}" vs total "${nwSum.sum}"`);
+          }
+        }
+
+        if (isItemCellEmpty(bv.namaKomoditi)) {
+          discrepancies.push("Komoditi (BL): wajib ada di B/L");
+        } else if (!compareStage1SummaryKomoditi(uniqueKoms, bv.namaKomoditi, equivalencyGroups)) {
+          discrepancies.push(`Komoditi (BL): "${bv.namaKomoditi}" vs "${uniqueKoms.join(" / ") || "-"}"`);
+        }
       }
 
       const manualConfirm =
@@ -2032,7 +2043,17 @@ export function buildStage1ItemComparison(
       };
     };
 
-    if (blSides.length === 1) {
+    if (blSides.length === 0) {
+      blSummaryRows.push(
+        compareAggAgainstBl(
+          0,
+          "TOTAL",
+          pairs,
+          { ...makeEmptyItemDocSide(), detailId: docByCode.BL?.id || 0 },
+          ["Tabel B/L kosong (0 baris terekstrak — wajib Jumlah_Coil_Table, Gross_Weight, Nama_Komoditi)"]
+        )
+      );
+    } else if (blSides.length === 1) {
       blSummaryRows.push(compareAggAgainstBl(0, "TOTAL", pairs, blSides[0]!));
     } else {
       // Group Invoice/PL rows by Nama_Komoditi cleanly and align with multi-row B/L commodity summary
@@ -2092,7 +2113,195 @@ export function buildStage1ItemComparison(
     }
   }
 
-  return { itemRows, blSummaryRows };
+  // 4. Build the canonical 10-column Table summary matrix (`STAGE1_TABLE_DEFS`)
+  const colSampleForDoc = (vals: string[], docReady: boolean, applicable: boolean): string => {
+    if (!applicable) return "-";
+    if (!docReady) return "Dokumen belum diunggah";
+    const nonEmpty = vals.filter((v) => !isItemCellEmpty(v));
+    if (nonEmpty.length === 0) return "Tidak ada di tabel ini";
+    return nonEmpty.length === 1
+      ? nonEmpty[0]!
+      : `${nonEmpty[0]!} (${nonEmpty.length} baris)`;
+  };
+
+  const getColValFromSide = (vals: Stage1ItemCellValues, colName: string): string => {
+    switch (colName) {
+      case "Spesifikasi":
+        return vals.spesifikasi;
+      case "Ukuran_Barang":
+        return vals.ukuranBarang;
+      case "Harga_Satuan":
+        return vals.hargaSatuan || "-";
+      case "Jumlah_Coil_Table":
+        return vals.jumlahCoil;
+      case "Gross_Weight":
+        return vals.grossWeight;
+      case "Net_Weight":
+        return vals.netWeight;
+      case "No_SC":
+        return vals.noSc || "-";
+      case "PO_Number":
+        return vals.poNumber || "-";
+      case "Nama_Komoditi":
+        return vals.namaKomoditi;
+      case "Nilai_Barang":
+        return vals.nilaiBarang || "-";
+      default:
+        return "-";
+    }
+  };
+
+  const invDocReady = Boolean(docByCode.Invoice && docByCode.Invoice.id > 0 && !docByCode.Invoice.ocrPending);
+  const plDocReady = Boolean(docByCode.PL && docByCode.PL.id > 0 && !docByCode.PL.ocrPending);
+
+  const tableColumnSummaries: Stage1TableColumnSummaryModel[] = STAGE1_TABLE_DEFS.map((colDef, idx) => {
+    const colName = colDef.fieldName;
+    const invVals = invSides.map((s) => getColValFromSide(s.values, colName));
+    const plVals = plSides.map((s) => getColValFromSide(s.values, colName));
+    const blVals = blSides.map((s) => getColValFromSide(s.values, colName));
+
+    const sampleValues = {
+      Invoice: colSampleForDoc(invVals, invDocReady, colDef.docs.includes("Invoice")),
+      PL: colSampleForDoc(plVals, plDocReady, colDef.docs.includes("PL")),
+      BL: colSampleForDoc(blVals, blDocReady, colDef.docs.includes("BL")),
+    };
+
+    if (colDef.docs.length === 1) {
+      const filledCount = invVals.filter((v) => !isItemCellEmpty(v)).length;
+      return {
+        id: `stage1_tbl_col_${colName}`,
+        number: String(idx + 1),
+        fieldName: colName,
+        label: colDef.label,
+        applicableDocs: [...colDef.docs],
+        optionalDocs: [...(colDef.optionalDocs || [])],
+        status: "NEUTRAL",
+        totalRows: pairs.length,
+        matchedCount: 0,
+        mismatchedCount: 0,
+        sampleValues,
+        matchReason:
+          filledCount > 0
+            ? `Field khusus Invoice (${filledCount} baris terisi)`
+            : "Belum terisi di tabel Invoice",
+      };
+    }
+
+    let matchedCount = 0;
+    let mismatchedCount = 0;
+    let comparableRowCount = 0;
+
+    if (colName === "Gross_Weight" && !invHasGrossWeightCol) {
+      // Invoice optional & absent: check PL presence vs B/L
+      for (const ir of itemRows) {
+        if (!ir.pl.present) continue;
+        comparableRowCount++;
+        const hasBlErr = ir.discrepancies.some((d) => d.startsWith("Gross Weight (BL)"));
+        if (isItemCellEmpty(ir.pl.values.grossWeight) || hasBlErr) {
+          mismatchedCount++;
+        } else {
+          matchedCount++;
+        }
+      }
+      if (blSummaryRows.length > 0) {
+        for (const sr of blSummaryRows) {
+          const hasBlGwErr =
+            sr.discrepancies.some((d) => d.includes("Gross Weight")) ||
+            (!sr.bl.present && sr.status === "MISMATCH");
+          if (hasBlGwErr) mismatchedCount++;
+          else if (matchedCount > 0) matchedCount++;
+        }
+      }
+    } else {
+      for (const ir of itemRows) {
+        const iv = getColValFromSide(ir.invoice.values, colName);
+        const pv = getColValFromSide(ir.pl.values, colName);
+        const bv = getColValFromSide(ir.bl.values, colName);
+        const checkInv = colDef.docs.includes("Invoice") && ir.invoice.present;
+        const checkPl = colDef.docs.includes("PL") && ir.pl.present;
+        const checkBl1to1 =
+          !useBlSummaryMode &&
+          colDef.docs.includes("BL") &&
+          ir.blApplicable &&
+          (!isStage1DocOptional(colDef, "BL") || blHasNetWeightCol);
+
+        const activeVals: string[] = [];
+        if (checkInv) activeVals.push(iv);
+        if (checkPl) activeVals.push(pv);
+        if (checkBl1to1) activeVals.push(bv);
+
+        const hasAny = activeVals.some((v) => !isItemCellEmpty(v));
+        if (!hasAny) continue;
+        comparableRowCount++;
+
+        let rowHasMismatch = false;
+        if (checkInv && checkPl && isItemCellMismatch(iv, pv, colName, equivalencyGroups)) {
+          rowHasMismatch = true;
+        }
+        if (checkBl1to1) {
+          const ref = !isItemCellEmpty(iv) ? iv : pv;
+          if (isItemCellMismatch(ref, bv, colName, equivalencyGroups) || (!isStage1DocOptional(colDef, "BL") && isItemCellEmpty(bv))) {
+            rowHasMismatch = true;
+          }
+        }
+        if (rowHasMismatch) mismatchedCount++;
+        else matchedCount++;
+      }
+
+      if (
+        useBlSummaryMode &&
+        colDef.docs.includes("BL") &&
+        (!isStage1DocOptional(colDef, "BL") || blHasNetWeightCol)
+      ) {
+        for (const sr of blSummaryRows) {
+          const keyToken =
+            colName === "Jumlah_Coil_Table"
+              ? "Qty Coil"
+              : colName === "Net_Weight"
+              ? "Net Weight"
+              : "Komoditi";
+          const hasBlErr =
+            !sr.bl.present ||
+            sr.discrepancies.some((d) => d.includes(keyToken));
+          if (hasBlErr) mismatchedCount++;
+          else if (matchedCount === 0 && comparableRowCount === 0) matchedCount++;
+        }
+      }
+    }
+
+    let colStatus: FieldMatchStatus = "NEUTRAL";
+    let colReason = "Belum terisi di dokumen yang dibandingkan";
+    if (mismatchedCount > 0) {
+      colStatus = "MISMATCH";
+      colReason = `${mismatchedCount} perbedaan / data kosong ditemukan`;
+    } else if (matchedCount > 0) {
+      colStatus = "MATCH";
+      if (colName === "Gross_Weight" && !invHasGrossWeightCol) {
+        colReason = "Sesuai (Invoice opsional tidak mencantumkan Gross Weight)";
+      } else if (colName === "Net_Weight" && !blHasNetWeightCol) {
+        colReason = "Sesuai antara Invoice & PL (B/L opsional kosong)";
+      } else {
+        colReason = `Sesuai (${matchedCount} baris cocok)`;
+      }
+    }
+
+    return {
+      id: `stage1_tbl_col_${colName}`,
+      number: String(idx + 1),
+      fieldName: colName,
+      label: colDef.label,
+      applicableDocs: [...colDef.docs],
+      optionalDocs: [...(colDef.optionalDocs || [])],
+      status: colStatus,
+      totalRows: comparableRowCount || pairs.length,
+      matchedCount,
+      mismatchedCount,
+      sampleValues,
+      matchReason: colReason,
+    };
+  });
+
+  return { itemRows, blSummaryRows, tableColumnSummaries };
 }
 
 /**
@@ -2135,6 +2344,7 @@ export interface BatchComparisonEvaluationResult {
   stage1Rows?: Stage1AlignedRowModel[];
   stage1ItemRows?: Stage1AlignedItemRowModel[];
   stage1BlSummaryRows?: Stage1BlSummaryRowModel[];
+  stage1TableColumnSummaries?: Stage1TableColumnSummaryModel[];
   stage1Kuncian?: Stage1KuncianResolutionResult;
   isStage1Mode?: boolean;
 }
@@ -2189,8 +2399,11 @@ export function evaluateBatchComparison(
 
   if (isStage1Mode) {
     const stage1Rows = buildStage1ComparisonRows(model, equivalencyGroups, dataActions);
-    const { itemRows: stage1ItemRows, blSummaryRows: stage1BlSummaryRows } =
-      buildStage1ItemComparison(model, equivalencyGroups);
+    const {
+      itemRows: stage1ItemRows,
+      blSummaryRows: stage1BlSummaryRows,
+      tableColumnSummaries: stage1TableColumnSummaries,
+    } = buildStage1ItemComparison(model, equivalencyGroups);
     const mismatchCountByDoc: Record<Stage1DocCode, number> = {
       Invoice: 0,
       PL: 0,
@@ -2385,6 +2598,7 @@ export function evaluateBatchComparison(
       stage1Rows,
       stage1ItemRows,
       stage1BlSummaryRows,
+      stage1TableColumnSummaries,
       stage1Kuncian,
       isStage1Mode: true,
     };

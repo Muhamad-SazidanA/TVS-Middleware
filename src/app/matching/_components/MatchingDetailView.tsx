@@ -41,6 +41,7 @@ import type {
   Stage1AlignedItemRowModel,
   Stage1AlignedRowModel,
   Stage1BlSummaryRowModel,
+  Stage1TableColumnSummaryModel,
 } from "./detailTypes";
 import { buildBatchChangeLogs } from "~/utils/changeLogBuilder";
 import type { DbEquivalencyGroup } from "~/utils/valueEquivalency";
@@ -486,11 +487,15 @@ export default function MatchingDetailView({
   const {
     itemRows: stage1ItemRows,
     blSummaryRows: stage1BlSummaryRows,
+    tableColumnSummaries: stage1TableColumns,
   }: {
     itemRows: Stage1AlignedItemRowModel[];
     blSummaryRows: Stage1BlSummaryRowModel[];
+    tableColumnSummaries: Stage1TableColumnSummaryModel[];
   } = useMemo(() => {
-    if (!batchModel || !isStage1Mode) return { itemRows: [], blSummaryRows: [] };
+    if (!batchModel || !isStage1Mode) {
+      return { itemRows: [], blSummaryRows: [], tableColumnSummaries: [] };
+    }
     return buildStage1ItemComparison(batchModel, equivalencyGroups);
   }, [batchModel, isStage1Mode, equivalencyGroups]);
 
@@ -1302,6 +1307,7 @@ export default function MatchingDetailView({
               stage1Rows={stage1Rows}
               stage1ItemRows={stage1ItemRows}
               stage1BlSummaryRows={stage1BlSummaryRows}
+              stage1TableColumns={stage1TableColumns}
               stage1Kuncian={stage1Kuncian}
               onSelectKuncianSource={handleSelectKuncianSource}
               updatingKuncianKey={updatingKuncianKey}
