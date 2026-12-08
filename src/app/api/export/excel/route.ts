@@ -849,6 +849,63 @@ async function handleExcelExport(opts: ExportQueryOptions) {
             });
           });
         }
+
+        const stage1BlSummaries = item.evalResult.stage1BlSummaryRows || [];
+        if (stage1BlSummaries.length > 0) {
+          const sumHeaderRow = detailSheet.addRow([
+            `RINGKASAN TABEL B/L VS AKUMULASI INVOICE/PL (${stage1BlSummaries.length} baris)`,
+          ]);
+          sumHeaderRow.height = 22;
+          detailSheet.mergeCells(`A${sumHeaderRow.number}:${sheetLastCol}${sumHeaderRow.number}`);
+          const sumHeaderCell = detailSheet.getCell(`A${sumHeaderRow.number}`);
+          sumHeaderCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF1F5F9" } };
+          sumHeaderCell.font = { name: "Calibri", size: 10, bold: true, color: { argb: "FF0F172A" } };
+          sumHeaderCell.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
+          sumHeaderCell.border = thinBorder;
+
+          stage1BlSummaries.forEach((sr) => {
+            const isSumMatch = sr.status === "MATCH";
+            const isSumMismatch = sr.status === "MISMATCH";
+            const bvRaw = sr.bl.rawValues;
+            const aggText = `${sr.aggregated.namaKomoditi} | Coil: ${sr.aggregated.jumlahCoil} | GW: ${sr.aggregated.grossWeight}${sr.blHasNetWeight ? ` | NW: ${sr.aggregated.netWeight}` : ""}`;
+            const blText = `${bvRaw.namaKomoditi} | Coil: ${bvRaw.jumlahCoil} | NW: ${bvRaw.netWeight} | GW: ${bvRaw.grossWeight}`;
+            const sumCells: Array<string | number> = [
+              `BL#${sr.number}`,
+              `Ringkasan B/L #${sr.number} (${sr.sourceRowCount} baris Inv/PL)`,
+              aggText,
+              "-",
+              blText,
+              isSumMatch ? "Match" : "Mismatch",
+              `${sr.aggregated.jumlahCoil} coil | GW ${sr.aggregated.grossWeight}`,
+              sr.mode === "TOTAL" ? "Akumulasi Total Inv/PL" : "Akumulasi Per Komoditi",
+            ];
+            if (!isCleanMode) {
+              sumCells.push(sr.matchReason || (isSumMatch ? "Ringkasan B/L sesuai" : "Ringkasan B/L berbeda"));
+            }
+            const rSum = detailSheet.addRow(sumCells);
+            rSum.height = 24;
+            rSum.getCell(1).alignment = { vertical: "middle", horizontal: "center" };
+            rSum.getCell(2).font = { name: "Calibri", size: 9.5, bold: true, color: { argb: "FF1E293B" } };
+            rSum.getCell(2).alignment = { vertical: "middle", horizontal: "left", indent: 1 };
+            [3, 4, 5].forEach((cIdx) => {
+              const cell = rSum.getCell(cIdx);
+              cell.font = {
+                name: "Consolas",
+                size: 9,
+                bold: isSumMismatch && String(cell.value) !== "-",
+                color: { argb: String(cell.value) === "-" ? "FF94A3B8" : isSumMismatch ? "FFB91C1C" : "FF0F172A" },
+              };
+              cell.alignment = { vertical: "middle", horizontal: String(cell.value) === "-" ? "center" : "left", indent: 1, wrapText: true };
+            });
+            const cStat = rSum.getCell(6);
+            cStat.font = { name: "Calibri", size: 10, bold: true, color: { argb: isSumMatch ? "FF166534" : "FF991B1B" } };
+            cStat.fill = { type: "pattern", pattern: "solid", fgColor: { argb: isSumMatch ? "FFF0FDF4" : "FFFEF2F2" } };
+            cStat.alignment = { vertical: "middle", horizontal: "center" };
+            rSum.eachCell({ includeEmpty: true }, (c) => {
+              c.border = thinBorder;
+            });
+          });
+        }
       } else if (item.evalResult.allFields.length === 0) {
         const emptyRowCells: Array<string | number> = [
           1,

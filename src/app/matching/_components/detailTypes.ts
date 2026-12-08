@@ -207,6 +207,30 @@ export interface Stage1AlignedItemRowModel {
   manualNotes?: ManualNote[];
 }
 
+export interface Stage1BlSummaryRowModel {
+  id: string;
+  number: string;
+  mode: "TOTAL" | "BY_COMMODITY";
+  sourceRowCount: number;
+  status: FieldMatchStatus;
+  isManualConfirmed?: boolean;
+  manualConfirmedBy?: string;
+  manualConfirmedAt?: string;
+  matchReason?: string;
+  discrepancies: string[];
+  primaryDetailId?: number;
+  primaryDocCode?: "Invoice" | "PL" | "BL";
+  aggregated: {
+    namaKomoditi: string;
+    jumlahCoil: string;
+    grossWeight: string;
+    netWeight: string;
+    grossWeightSource: "PL" | "Invoice" | "-";
+  };
+  bl: Stage1ItemDocSide;
+  blHasNetWeight: boolean;
+}
+
 export interface BatchComparisonModel {
   id: string;
   nama: string;

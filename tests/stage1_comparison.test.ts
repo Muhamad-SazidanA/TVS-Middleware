@@ -1009,3 +1009,93 @@ test("Stage 1 SUPPLIER TERTENTU optional rules & per-doc Table scoping work accu
   assert.equal(evalMissingGwBl.stage1ItemRows?.[0]?.status, "MISMATCH");
   assert.ok(evalMissingGwBl.stage1ItemRows?.[0]?.discrepancies.some((d) => d.includes("Gross Weight (BL)")));
 });
+
+test("Stage 1 B/L summary & commodity-grouped table comparison aggregates multiple Invoice/PL rows accurately", () => {
+  const invRows = [
+    { Spesifikasi: "JSC270C", Ukuran_Barang: "1.0x821", Jumlah_Coil_Table: "2", Net_Weight: "18.360", No_SC: "SC-1", PO_Number: "PO-1", Nama_Komoditi: "COLD ROLLED COIL" },
+    { Spesifikasi: "JSC270D", Ukuran_Barang: "0.7x1455", Jumlah_Coil_Table: "3", Net_Weight: "21.730", No_SC: "SC-1", PO_Number: "PO-2", Nama_Komoditi: "COLD ROLLED COIL" },
+    { Spesifikasi: "JAC270C", Ukuran_Barang: "0.8x725", Jumlah_Coil_Table: "2", Net_Weight: "19.620", No_SC: "SC-2", PO_Number: "PO-3", Nama_Komoditi: "GALVANNEALED COIL" },
+  ];
+  const plRows = [
+    { Spesifikasi: "JSC270C", Ukuran_Barang: "1.0x821", Jumlah_Coil_Table: "2", Gross_Weight: "18.504", Net_Weight: "18.360", No_SC: "SC-1", PO_Number: "PO-1", Nama_Komoditi: "COLD ROLLED COIL" },
+    { Spesifikasi: "JSC270D", Ukuran_Barang: "0.7x1455", Jumlah_Coil_Table: "3", Gross_Weight: "21.961", Net_Weight: "21.730", No_SC: "SC-1", PO_Number: "PO-2", Nama_Komoditi: "COLD ROLLED COIL" },
+    { Spesifikasi: "JAC270C", Ukuran_Barang: "0.8x725", Jumlah_Coil_Table: "2", Gross_Weight: "19.772", Net_Weight: "19.620", No_SC: "SC-2", PO_Number: "PO-3", Nama_Komoditi: "GALVANNEALED COIL" },
+  ];
+
+  // 1. TOTAL summary (3 Inv/PL rows vs 1 B/L summary row, Invoice omits Gross_Weight, B/L omits Net_Weight)
+  const batchBlTotal = {
+    id: "5001",
+    totalFile: 3,
+    details: [
+      { id: 51, fileType: "Invoice", isi: JSON.stringify({ ocrPending: false, fields: { No_Invoice: "INV-5001" }, table: invRows }) },
+      { id: 52, fileType: "Packing List", isi: JSON.stringify({ ocrPending: false, fields: { No_Invoice: "INV-5001" }, table: plRows }) },
+      {
+        id: 53,
+        fileType: "Bill of Lading",
+        isi: JSON.stringify({
+          ocrPending: false,
+          fields: { No_BL: "BL-5001" },
+          table: [
+            {
+              Jumlah_Coil_Table: "7",
+              Gross_Weight: "60.237",
+              Nama_Komoditi: "COLD ROLLED COIL\nGALVANNEALED COIL",
+            },
+          ],
+        }),
+      },
+    ],
+  };
+
+  const evalTotal = evaluateBatchComparison(batchBlTotal);
+  assert.equal(evalTotal.status, "Matching");
+  assert.equal(evalTotal.stage1ItemRows?.length, 3);
+  assert.ok(evalTotal.stage1ItemRows?.every((r) => r.status === "MATCH" && !r.blApplicable));
+  assert.equal(evalTotal.stage1BlSummaryRows?.length, 1);
+  assert.equal(evalTotal.stage1BlSummaryRows?.[0]?.mode, "TOTAL");
+  assert.equal(evalTotal.stage1BlSummaryRows?.[0]?.sourceRowCount, 3);
+  assert.equal(evalTotal.stage1BlSummaryRows?.[0]?.status, "MATCH");
+  assert.equal(evalTotal.stage1BlSummaryRows?.[0]?.aggregated.jumlahCoil, "7");
+  assert.equal(evalTotal.stage1BlSummaryRows?.[0]?.aggregated.grossWeight, "60.237");
+  assert.equal(evalTotal.docStatuses.Bill_of_Lading?.status, "Match");
+
+  // Uncleaned OCR noise ("18. 504") is rejected honestly (requires UI Data Action) rather than silently summed
+  const dirtyPlBatch = structuredClone(batchBlTotal);
+  const plDirty = JSON.parse(dirtyPlBatch.details[1]!.isi);
+  plDirty.table[0].Gross_Weight = "18. 504";
+  dirtyPlBatch.details[1]!.isi = JSON.stringify(plDirty);
+  const evalDirty = evaluateBatchComparison(dirtyPlBatch);
+  assert.equal(evalDirty.stage1BlSummaryRows?.[0]?.status, "MISMATCH");
+  assert.ok(evalDirty.stage1BlSummaryRows?.[0]?.matchReason?.includes("belum angka murni"));
+  assert.equal(evalDirty.docStatuses.Bill_of_Lading?.status, "Mismatch");
+
+  // 2. BY_COMMODITY summary (3 Inv/PL rows across 2 commodities vs 2 B/L commodity summary rows WITH Net_Weight)
+  const batchBlByCommodity = structuredClone(batchBlTotal);
+  batchBlByCommodity.details[2]!.isi = JSON.stringify({
+    ocrPending: false,
+    fields: { No_BL: "BL-5001" },
+    table: [
+      {
+        Nama_Komoditi: "COLD ROLLED COIL",
+        Jumlah_Coil_Table: "5",
+        Gross_Weight: "40.465",
+        Net_Weight: "40.090",
+      },
+      {
+        Nama_Komoditi: "GALVANNEALED COIL",
+        Jumlah_Coil_Table: "2",
+        Gross_Weight: "19.772",
+        Net_Weight: "19.620",
+      },
+    ],
+  });
+
+  const evalByKom = evaluateBatchComparison(batchBlByCommodity);
+  assert.equal(evalByKom.status, "Matching");
+  assert.equal(evalByKom.stage1BlSummaryRows?.length, 2);
+  assert.equal(evalByKom.stage1BlSummaryRows?.[0]?.mode, "BY_COMMODITY");
+  assert.equal(evalByKom.stage1BlSummaryRows?.[0]?.sourceRowCount, 2);
+  assert.equal(evalByKom.stage1BlSummaryRows?.[0]?.status, "MATCH");
+  assert.equal(evalByKom.stage1BlSummaryRows?.[1]?.sourceRowCount, 1);
+  assert.equal(evalByKom.stage1BlSummaryRows?.[1]?.status, "MATCH");
+});

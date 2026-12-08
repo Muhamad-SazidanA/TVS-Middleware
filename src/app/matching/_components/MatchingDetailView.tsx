@@ -31,7 +31,7 @@ import {
   adaptBatchToModel,
   buildAllComparisonGroups,
   buildStage1ComparisonRows,
-  buildStage1ItemRows,
+  buildStage1ItemComparison,
 } from "./detailAdapter";
 import type {
   BatchComparisonModel,
@@ -40,6 +40,7 @@ import type {
   DocumentComparisonGroup,
   Stage1AlignedItemRowModel,
   Stage1AlignedRowModel,
+  Stage1BlSummaryRowModel,
 } from "./detailTypes";
 import { buildBatchChangeLogs } from "~/utils/changeLogBuilder";
 import type { DbEquivalencyGroup } from "~/utils/valueEquivalency";
@@ -481,10 +482,16 @@ export default function MatchingDetailView({
     return buildStage1ComparisonRows(batchModel, equivalencyGroups, dataActionSteps);
   }, [batchModel, isStage1Mode, equivalencyGroups, dataActionSteps]);
 
-  // Stage 1 line-item comparison rows (Invoice table vs Packing List table)
-  const stage1ItemRows: Stage1AlignedItemRowModel[] = useMemo(() => {
-    if (!batchModel || !isStage1Mode) return [];
-    return buildStage1ItemRows(batchModel, equivalencyGroups);
+  // Stage 1 line-item rows (Invoice vs PL) & B/L summary/grouped comparison when B/L summarizes Inv/PL
+  const {
+    itemRows: stage1ItemRows,
+    blSummaryRows: stage1BlSummaryRows,
+  }: {
+    itemRows: Stage1AlignedItemRowModel[];
+    blSummaryRows: Stage1BlSummaryRowModel[];
+  } = useMemo(() => {
+    if (!batchModel || !isStage1Mode) return { itemRows: [], blSummaryRows: [] };
+    return buildStage1ItemComparison(batchModel, equivalencyGroups);
   }, [batchModel, isStage1Mode, equivalencyGroups]);
 
   // Canonical Data Kuncian Stage 1 (respects user sourceOverrides, Edit Manual, then Invoice > PL > B/L)
@@ -624,10 +631,30 @@ export default function MatchingDetailView({
         }
         return list;
       });
-      return [...headerFields, ...itemFields];
+      const blSummaryFields: ComparisonFieldModel[] = stage1BlSummaryRows.flatMap((sr) => {
+        if (!sr.bl.present || !sr.bl.bbox) return [];
+        return [
+          {
+            id: sr.id,
+            number: `BL#${sr.number}`,
+            label: `Ringkasan B/L #${sr.number}`,
+            fieldName: sr.id,
+            docCode: "BL",
+            status: sr.status,
+            isManualConfirmed: sr.isManualConfirmed,
+            pibValue: "",
+            supportingValue: sr.bl.values.grossWeight,
+            supportingPage: sr.bl.page,
+            supportingBbox: sr.bl.bbox,
+            supportingDetailId: sr.bl.detailId,
+            matchReason: sr.matchReason,
+          },
+        ];
+      });
+      return [...headerFields, ...itemFields, ...blSummaryFields];
     }
     return comparisonGroups.flatMap((g) => g.fields);
-  }, [isStage1Mode, stage1Rows, stage1ItemRows, comparisonGroups]);
+  }, [isStage1Mode, stage1Rows, stage1ItemRows, stage1BlSummaryRows, comparisonGroups]);
 
   // Complete chronological batch change logs (Data Action, Kamus, Edit, Setujui Satuan/All/Berkas)
   const batchChangeLogs = useMemo(() => {
@@ -707,7 +734,20 @@ export default function MatchingDetailView({
               pibDetailId: ir.primaryDetailId,
             }))
         : [];
-      return [...headerTargets, ...itemTargets];
+      const includeBlSummary = isAllSelected || activeStage1DocCode === "BL";
+      const blSummaryTargets = includeBlSummary
+        ? stage1BlSummaryRows
+            .filter((sr) => sr.status === "MISMATCH" && !sr.isManualConfirmed)
+            .map((sr) => ({
+              id: sr.id,
+              fieldName: sr.id,
+              label: `Ringkasan Tabel B/L #${sr.number}`,
+              docCode: sr.primaryDocCode as string | undefined,
+              supportingDetailId: sr.primaryDetailId,
+              pibDetailId: sr.primaryDetailId,
+            }))
+        : [];
+      return [...headerTargets, ...itemTargets, ...blSummaryTargets];
     }
     const pool =
       isAllSelected || !activeGroup
@@ -722,6 +762,7 @@ export default function MatchingDetailView({
     activeStage1DocCode,
     stage1Rows,
     stage1ItemRows,
+    stage1BlSummaryRows,
     activeGroup,
     comparisonGroups,
   ]);
@@ -744,19 +785,23 @@ export default function MatchingDetailView({
     if (isStage1Mode) {
       const matchedCount =
         stage1Rows.filter((r) => r.status === "MATCH").length +
-        stage1ItemRows.filter((ir) => ir.status === "MATCH").length;
+        stage1ItemRows.filter((ir) => ir.status === "MATCH").length +
+        stage1BlSummaryRows.filter((sr) => sr.status === "MATCH").length;
       const mismatchedCount =
         stage1Rows.filter((r) => r.status === "MISMATCH").length +
-        stage1ItemRows.filter((ir) => ir.status === "MISMATCH").length;
+        stage1ItemRows.filter((ir) => ir.status === "MISMATCH").length +
+        stage1BlSummaryRows.filter((sr) => sr.status === "MISMATCH").length;
       if (matchedCount + mismatchedCount > 0) return matchedCount + mismatchedCount;
       return (
         stage1Rows.filter(
           (r) => r.cells.Invoice.docPresent || r.cells.PL.docPresent || r.cells.BL.docPresent
-        ).length + stage1ItemRows.length
+        ).length +
+        stage1ItemRows.length +
+        stage1BlSummaryRows.length
       );
     }
     return allFields.length;
-  }, [isStage1Mode, stage1Rows, stage1ItemRows, allFields.length]);
+  }, [isStage1Mode, stage1Rows, stage1ItemRows, stage1BlSummaryRows, allFields.length]);
 
   const totalBatchMismatchRemaining = useMemo(() => {
     if (isStage1Mode) {
@@ -766,11 +811,14 @@ export default function MatchingDetailView({
       const itemRem = stage1ItemRows.filter(
         (ir) => ir.status === "MISMATCH" && !ir.isManualConfirmed
       ).length;
-      return headerRem + itemRem;
+      const blSummaryRem = stage1BlSummaryRows.filter(
+        (sr) => sr.status === "MISMATCH" && !sr.isManualConfirmed
+      ).length;
+      return headerRem + itemRem + blSummaryRem;
     }
     return allFields.filter((f) => f.status === "MISMATCH" && !f.isManualConfirmed)
       .length;
-  }, [isStage1Mode, stage1Rows, stage1ItemRows, allFields]);
+  }, [isStage1Mode, stage1Rows, stage1ItemRows, stage1BlSummaryRows, allFields]);
   const canApproveBatch = canApproveBatchEvaluation({
     totalFields: totalBatchFields,
     mismatchedFields: totalBatchMismatchRemaining,
@@ -783,7 +831,8 @@ export default function MatchingDetailView({
       if (stage1Rows.length > 0) {
         const exists =
           stage1Rows.some((r) => r.id === activeFieldId) ||
-          stage1ItemRows.some((ir) => ir.id === activeFieldId);
+          stage1ItemRows.some((ir) => ir.id === activeFieldId) ||
+          stage1BlSummaryRows.some((sr) => sr.id === activeFieldId);
         if (!exists && !activeFieldId?.startsWith("item-")) {
           const firstMismatch = stage1Rows.find((r) => r.status === "MISMATCH");
           if (firstMismatch) {
@@ -807,7 +856,7 @@ export default function MatchingDetailView({
         }
       }
     }
-  }, [isStage1Mode, stage1Rows, stage1ItemRows, allFields, activeFieldId]);
+  }, [isStage1Mode, stage1Rows, stage1ItemRows, stage1BlSummaryRows, allFields, activeFieldId]);
 
   const [viewerTargetPage, setViewerTargetPage] = useState<{ page: number; timestamp: number } | null>(null);
 
@@ -1252,6 +1301,7 @@ export default function MatchingDetailView({
               groups={comparisonGroups}
               stage1Rows={stage1Rows}
               stage1ItemRows={stage1ItemRows}
+              stage1BlSummaryRows={stage1BlSummaryRows}
               stage1Kuncian={stage1Kuncian}
               onSelectKuncianSource={handleSelectKuncianSource}
               updatingKuncianKey={updatingKuncianKey}

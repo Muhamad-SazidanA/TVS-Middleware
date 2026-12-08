@@ -13,6 +13,7 @@ import type {
   ManualNote,
   Stage1AlignedRowModel,
   Stage1AlignedItemRowModel,
+  Stage1BlSummaryRowModel,
   Stage1ItemCellValues,
   Stage1ItemDocSide,
   Stage1CellData,
@@ -1500,19 +1501,108 @@ function isItemCellMismatch(
   return !isEquivalentMatch(a, b, fieldName, equivalencyGroups).isMatch;
 }
 
+function parseStrictNumericParts(raw?: string | null): { scaled: bigint; scale: number } | null {
+  if (!raw) return null;
+  const s = String(raw);
+  if (!/^-?\d+(?:\.\d+)?$/.test(s)) return null;
+  const neg = s.startsWith("-");
+  const unsigned = neg ? s.slice(1) : s;
+  const dotIdx = unsigned.indexOf(".");
+  const intPart = dotIdx === -1 ? unsigned : unsigned.slice(0, dotIdx);
+  const fracPart = dotIdx === -1 ? "" : unsigned.slice(dotIdx + 1);
+  const scale = fracPart.length;
+  const digits = BigInt(`${intPart}${fracPart}`);
+  return { scaled: neg ? -digits : digits, scale };
+}
+
+function sumStage1NumericStrings(
+  values: string[],
+  colLabel: string
+): { sum: string | null; invalidReason?: string } {
+  if (values.length === 0) {
+    return { sum: null, invalidReason: `${colLabel}: tidak ada baris sumber` };
+  }
+  const parsed: Array<{ scaled: bigint; scale: number }> = [];
+  let maxScale = 0;
+  for (let i = 0; i < values.length; i++) {
+    const raw = values[i] ?? "";
+    if (isItemCellEmpty(raw)) {
+      return { sum: null, invalidReason: `${colLabel}: baris #${i + 1} kosong` };
+    }
+    const p = parseStrictNumericParts(raw);
+    if (!p) {
+      return {
+        sum: null,
+        invalidReason: `${colLabel}: baris #${i + 1} ("${raw}") belum angka murni (bersihkan via Data Action)`,
+      };
+    }
+    if (p.scale > maxScale) maxScale = p.scale;
+    parsed.push(p);
+  }
+
+  let total = BigInt(0);
+  const ten = BigInt(10);
+  for (const p of parsed) {
+    const factor = ten ** BigInt(maxScale - p.scale);
+    total += p.scaled * factor;
+  }
+
+  const neg = total < BigInt(0);
+  const absTotal = neg ? -total : total;
+  if (maxScale === 0) {
+    return { sum: `${neg ? "-" : ""}${absTotal.toString()}` };
+  }
+  const padded = absTotal.toString().padStart(maxScale + 1, "0");
+  const intStr = padded.slice(0, -maxScale);
+  const fracStr = padded.slice(-maxScale);
+  return { sum: `${neg ? "-" : ""}${intStr}.${fracStr}` };
+}
+
+function compareStage1SummaryKomoditi(
+  uniqueKoms: string[],
+  blKomRaw: string,
+  equivalencyGroups: DbEquivalencyGroup[]
+): boolean {
+  if (uniqueKoms.length === 0 || isItemCellEmpty(blKomRaw)) return false;
+  const joined = uniqueKoms.join("\n");
+  if (isEquivalentMatch(joined, blKomRaw, "Nama_Komoditi", equivalencyGroups).isMatch) {
+    return true;
+  }
+  const blLines = blKomRaw.split(/\r?\n/).filter((l) => l.length > 0 && l.trim() !== "");
+  if (blLines.length !== uniqueKoms.length) return false;
+  const usedBlLines = new Set<number>();
+  for (const k of uniqueKoms) {
+    const matchIdx = blLines.findIndex(
+      (line, idx) =>
+        !usedBlLines.has(idx) &&
+        isEquivalentMatch(k, line, "Nama_Komoditi", equivalencyGroups).isMatch
+    );
+    if (matchIdx === -1) return false;
+    usedBlLines.add(matchIdx);
+  }
+  return true;
+}
+
 /**
  * Aligns and compares Invoice, Packing List, and B/L line items strictly using exact values and UI rules.
+ * When B/L contains summary/grouped table row(s) fewer than Invoice/PL rows (e.g. 1 total row vs 37 coils),
+ * compares Invoice vs PL per row and compares B/L against the aggregated Invoice/PL totals (`blSummaryRows`).
  */
-export function buildStage1ItemRows(
+export function buildStage1ItemComparison(
   batchModel: BatchComparisonModel,
   equivalencyGroups: DbEquivalencyGroup[] = []
-): Stage1AlignedItemRowModel[] {
+): {
+  itemRows: Stage1AlignedItemRowModel[];
+  blSummaryRows: Stage1BlSummaryRowModel[];
+} {
   const docByCode = resolveStage1Docs(batchModel);
   const invSides = extractStage1DocItemSides(docByCode.Invoice, "Invoice");
   const plSides = extractStage1DocItemSides(docByCode.PL, "PL");
   const blSides = extractStage1DocItemSides(docByCode.BL, "BL");
 
-  if (invSides.length === 0 && plSides.length === 0 && blSides.length === 0) return [];
+  if (invSides.length === 0 && plSides.length === 0 && blSides.length === 0) {
+    return { itemRows: [], blSummaryRows: [] };
+  }
 
   const invIsi = docByCode.Invoice?.rawIsi as ParsedIsi | undefined;
   const plIsi = docByCode.PL?.rawIsi as ParsedIsi | undefined;
@@ -1581,15 +1671,18 @@ export function buildStage1ItemRows(
     }
   }
 
-  // 2. Always track B/L table presence honestly without threshold hiding
+  // 2. Always track B/L table presence honestly; use Summary/Aggregate mode when B/L summarizes multi-row Inv/PL
   const blDocReady = Boolean(docByCode.BL && docByCode.BL.id > 0 && !docByCode.BL.ocrPending);
   const blApplicable = blDocReady || blSides.length > 0;
   const hasBlTable = blSides.length > 0;
+  const invPlPairCount = pairs.length;
+  const useBlSummaryMode = blApplicable && hasBlTable && invPlPairCount > blSides.length;
+
   // Document-level presence for supplier-optional Table columns (`SUPPLIER TERTENTU`)
   const invHasGrossWeightCol = invSides.some((s) => !isItemCellEmpty(s.values.grossWeight));
   const blHasNetWeightCol = blSides.some((s) => !isItemCellEmpty(s.values.netWeight));
 
-  if (hasBlTable) {
+  if (hasBlTable && !useBlSummaryMode) {
     const usedBl = new Set<number>();
     const assignedPairsForBl = new Set<number>();
     const blCandidates: Array<{ pairIdx: number; blIdx: number; score: number }> = [];
@@ -1643,8 +1736,9 @@ export function buildStage1ItemRows(
   }
 
   const invPlActive = invSides.length > 0 || plSides.length > 0;
+  const itemRowsBlApplicable = !useBlSummaryMode && blApplicable;
 
-  return pairs.map((pair, idx) => {
+  const itemRows: Stage1AlignedItemRowModel[] = pairs.map((pair, idx) => {
     const rowId = `stage1_item_${idx + 1}`;
     const discrepancies: string[] = [];
 
@@ -1697,10 +1791,10 @@ export function buildStage1ItemRows(
       }
     }
 
-    // Check B/L Table columns:
+    // Check 1-to-1 B/L Table columns when not in Summary/Aggregate mode:
     // - Mandatory on B/L: Jumlah_Coil_Table, Gross_Weight, Nama_Komoditi
     // - Optional on B/L (`SUPPLIER TERTENTU NET WEIGHT ADA DI BL`): Net_Weight (checked only when B/L table includes Net_Weight)
-    if (blApplicable && pair.bl.present) {
+    if (itemRowsBlApplicable && pair.bl.present) {
       if (pair.inv.present || pair.pl.present) {
         const iv = pair.inv.values;
         const pv = pair.pl.values;
@@ -1748,7 +1842,7 @@ export function buildStage1ItemRows(
           discrepancies.push("Komoditi (BL): wajib ada di B/L");
         }
       }
-    } else if (blApplicable && !pair.bl.present && (pair.inv.present || pair.pl.present)) {
+    } else if (itemRowsBlApplicable && !pair.bl.present && (pair.inv.present || pair.pl.present)) {
       discrepancies.push("Item tidak ditemukan di tabel B/L");
     }
 
@@ -1761,7 +1855,7 @@ export function buildStage1ItemRows(
     let status: FieldMatchStatus = discrepancies.length === 0 ? "MATCH" : "MISMATCH";
     let matchReason =
       discrepancies.length === 0
-        ? blApplicable && pair.bl.present
+        ? itemRowsBlApplicable && pair.bl.present
           ? "Item sesuai antar Invoice, Packing List & B/L"
           : "Item sesuai antara Invoice & Packing List"
         : discrepancies.join(" • ");
@@ -1799,13 +1893,216 @@ export function buildStage1ItemRows(
       discrepancies,
       primaryDetailId,
       primaryDocCode,
-      blApplicable,
+      blApplicable: itemRowsBlApplicable,
       invoice: pair.inv,
       pl: pair.pl,
       bl: pair.bl,
       manualNotes: notes.length > 0 ? notes : undefined,
     };
   });
+
+  // 3. Build B/L Summary / Grouped Comparison rows when B/L table summarizes multiple Inv/PL rows
+  const blSummaryRows: Stage1BlSummaryRowModel[] = [];
+  if (useBlSummaryMode) {
+    const compareAggAgainstBl = (
+      idx: number,
+      mode: "TOTAL" | "BY_COMMODITY",
+      sourcePairs: typeof pairs,
+      blSide: Stage1ItemDocSide,
+      extraDiscrepancies: string[] = []
+    ): Stage1BlSummaryRowModel => {
+      const rowId = `stage1_bl_summary_${idx + 1}`;
+      const coilVals = sourcePairs.map((p) =>
+        p.inv.present && !isItemCellEmpty(p.inv.values.jumlahCoil)
+          ? p.inv.values.jumlahCoil
+          : p.pl.values.jumlahCoil
+      );
+      const gwVals = sourcePairs.map((p) =>
+        p.pl.present && !isItemCellEmpty(p.pl.values.grossWeight)
+          ? p.pl.values.grossWeight
+          : invHasGrossWeightCol && p.inv.present
+          ? p.inv.values.grossWeight
+          : "-"
+      );
+      const nwVals = sourcePairs.map((p) =>
+        p.inv.present && !isItemCellEmpty(p.inv.values.netWeight)
+          ? p.inv.values.netWeight
+          : p.pl.values.netWeight
+      );
+      const rawKoms = sourcePairs
+        .map((p) =>
+          p.inv.present && !isItemCellEmpty(p.inv.values.namaKomoditi)
+            ? p.inv.values.namaKomoditi
+            : p.pl.values.namaKomoditi
+        )
+        .filter((k) => !isItemCellEmpty(k));
+      const uniqueKoms: string[] = [];
+      for (const k of rawKoms) {
+        if (!uniqueKoms.includes(k)) uniqueKoms.push(k);
+      }
+
+      const coilSum = sumStage1NumericStrings(coilVals, "Qty Coil");
+      const gwSum = sumStage1NumericStrings(gwVals, "Gross Weight");
+      const nwSum = blHasNetWeightCol ? sumStage1NumericStrings(nwVals, "Net Weight") : { sum: "-" };
+
+      const gwSource: "PL" | "Invoice" | "-" = sourcePairs.some(
+        (p) => p.pl.present && !isItemCellEmpty(p.pl.values.grossWeight)
+      )
+        ? "PL"
+        : invHasGrossWeightCol
+        ? "Invoice"
+        : "-";
+
+      const discrepancies: string[] = [...extraDiscrepancies];
+      const bv = blSide.values;
+
+      if (isItemCellEmpty(bv.jumlahCoil)) {
+        discrepancies.push("Qty Coil (BL): wajib ada di B/L");
+      } else if (!coilSum.sum) {
+        discrepancies.push(coilSum.invalidReason || "Qty Coil total tidak dapat dihitung");
+      } else if (!isEquivalentMatch(coilSum.sum, bv.jumlahCoil, "Jumlah_Coil_Table", equivalencyGroups).isMatch) {
+        discrepancies.push(`Qty Coil (BL): "${bv.jumlahCoil}" vs total "${coilSum.sum}"`);
+      }
+
+      if (isItemCellEmpty(bv.grossWeight)) {
+        discrepancies.push("Gross Weight (BL): wajib ada di B/L");
+      } else if (!gwSum.sum) {
+        discrepancies.push(gwSum.invalidReason || "Gross Weight total tidak dapat dihitung");
+      } else if (!isEquivalentMatch(gwSum.sum, bv.grossWeight, "Gross_Weight", equivalencyGroups).isMatch) {
+        discrepancies.push(`Gross Weight (BL): "${bv.grossWeight}" vs total "${gwSum.sum}"`);
+      }
+
+      if (blHasNetWeightCol) {
+        if (isItemCellEmpty(bv.netWeight)) {
+          discrepancies.push("Net Weight (BL): kosong di salah satu baris B/L");
+        } else if (!nwSum.sum) {
+          discrepancies.push(nwSum.invalidReason || "Net Weight total tidak dapat dihitung");
+        } else if (!isEquivalentMatch(nwSum.sum, bv.netWeight, "Net_Weight", equivalencyGroups).isMatch) {
+          discrepancies.push(`Net Weight (BL): "${bv.netWeight}" vs total "${nwSum.sum}"`);
+        }
+      }
+
+      if (isItemCellEmpty(bv.namaKomoditi)) {
+        discrepancies.push("Komoditi (BL): wajib ada di B/L");
+      } else if (!compareStage1SummaryKomoditi(uniqueKoms, bv.namaKomoditi, equivalencyGroups)) {
+        discrepancies.push(`Komoditi (BL): "${bv.namaKomoditi}" vs "${uniqueKoms.join(" / ") || "-"}"`);
+      }
+
+      const manualConfirm =
+        blIsi?.manualMatches?.[rowId] ||
+        invIsi?.manualMatches?.[rowId] ||
+        plIsi?.manualMatches?.[rowId];
+      const isManualConfirmed = Boolean(manualConfirm?.confirmed);
+
+      let status: FieldMatchStatus = discrepancies.length === 0 ? "MATCH" : "MISMATCH";
+      let matchReason =
+        discrepancies.length === 0
+          ? mode === "TOTAL"
+            ? `Ringkasan B/L sesuai akumulasi ${sourcePairs.length} baris Invoice/PL`
+            : `Ringkasan komoditi B/L sesuai ${sourcePairs.length} baris Invoice/PL`
+          : discrepancies.join(" • ");
+
+      if (isManualConfirmed) {
+        status = "MATCH";
+        matchReason = "Dikonfirmasi manual (Batch ini)";
+      }
+
+      return {
+        id: rowId,
+        number: String(idx + 1),
+        mode,
+        sourceRowCount: sourcePairs.length,
+        status,
+        isManualConfirmed,
+        manualConfirmedBy: manualConfirm?.confirmedBy,
+        manualConfirmedAt: manualConfirm?.confirmedAt,
+        matchReason,
+        discrepancies,
+        primaryDetailId: blSide.detailId || docByCode.BL?.id,
+        primaryDocCode: "BL",
+        aggregated: {
+          namaKomoditi: uniqueKoms.join("\n") || "-",
+          jumlahCoil: coilSum.sum ?? "-",
+          grossWeight: gwSum.sum ?? "-",
+          netWeight: nwSum.sum ?? "-",
+          grossWeightSource: gwSource,
+        },
+        bl: blSide,
+        blHasNetWeight: blHasNetWeightCol,
+      };
+    };
+
+    if (blSides.length === 1) {
+      blSummaryRows.push(compareAggAgainstBl(0, "TOTAL", pairs, blSides[0]!));
+    } else {
+      // Group Invoice/PL rows by Nama_Komoditi cleanly and align with multi-row B/L commodity summary
+      const groups: Array<{ komoditi: string; rows: typeof pairs }> = [];
+      for (const p of pairs) {
+        const k =
+          p.inv.present && !isItemCellEmpty(p.inv.values.namaKomoditi)
+            ? p.inv.values.namaKomoditi
+            : p.pl.values.namaKomoditi;
+        const existingGroup = groups.find(
+          (g) =>
+            k === g.komoditi ||
+            isEquivalentMatch(g.komoditi, k, "Nama_Komoditi", equivalencyGroups).isMatch
+        );
+        if (existingGroup) {
+          existingGroup.rows.push(p);
+        } else {
+          groups.push({ komoditi: k, rows: [p] });
+        }
+      }
+
+      const usedGroups = new Set<number>();
+      blSides.forEach((blSide, bIdx) => {
+        let gIdx = groups.findIndex(
+          (g, idx) =>
+            !usedGroups.has(idx) &&
+            isEquivalentMatch(g.komoditi, blSide.values.namaKomoditi, "Nama_Komoditi", equivalencyGroups).isMatch
+        );
+        if (gIdx === -1) {
+          gIdx = groups.findIndex((_, idx) => !usedGroups.has(idx));
+        }
+        if (gIdx !== -1) {
+          usedGroups.add(gIdx);
+          blSummaryRows.push(
+            compareAggAgainstBl(bIdx, "BY_COMMODITY", groups[gIdx]!.rows, blSide)
+          );
+        } else {
+          blSummaryRows.push(
+            compareAggAgainstBl(bIdx, "BY_COMMODITY", [], blSide, [
+              `Baris B/L #${bIdx + 1} tidak memiliki kelompok komoditi padanan di Invoice/PL`,
+            ])
+          );
+        }
+      });
+
+      const unmappedGroups = groups.filter((_, idx) => !usedGroups.has(idx));
+      if (unmappedGroups.length > 0 && blSummaryRows[0]) {
+        const missingKomMsg = `Komoditi ${unmappedGroups
+          .map((g) => `"${g.komoditi}"`)
+          .join(", ")} belum tercantum di tabel B/L`;
+        blSummaryRows[0].discrepancies.push(missingKomMsg);
+        if (!blSummaryRows[0].isManualConfirmed) {
+          blSummaryRows[0].status = "MISMATCH";
+          blSummaryRows[0].matchReason = blSummaryRows[0].discrepancies.join(" • ");
+        }
+      }
+    }
+  }
+
+  return { itemRows, blSummaryRows };
+}
+
+/**
+ * Backwards-compatible wrapper returning Stage 1 line-item rows.
+ */
+export function buildStage1ItemRows(
+  batchModel: BatchComparisonModel,
+  equivalencyGroups: DbEquivalencyGroup[] = []
+): Stage1AlignedItemRowModel[] {
+  return buildStage1ItemComparison(batchModel, equivalencyGroups).itemRows;
 }
 
 export interface BatchComparisonEvaluationResult {
@@ -1837,6 +2134,7 @@ export interface BatchComparisonEvaluationResult {
   evaluatedFieldModels?: ComparisonFieldModel[];
   stage1Rows?: Stage1AlignedRowModel[];
   stage1ItemRows?: Stage1AlignedItemRowModel[];
+  stage1BlSummaryRows?: Stage1BlSummaryRowModel[];
   stage1Kuncian?: Stage1KuncianResolutionResult;
   isStage1Mode?: boolean;
 }
@@ -1891,7 +2189,8 @@ export function evaluateBatchComparison(
 
   if (isStage1Mode) {
     const stage1Rows = buildStage1ComparisonRows(model, equivalencyGroups, dataActions);
-    const stage1ItemRows = buildStage1ItemRows(model, equivalencyGroups);
+    const { itemRows: stage1ItemRows, blSummaryRows: stage1BlSummaryRows } =
+      buildStage1ItemComparison(model, equivalencyGroups);
     const mismatchCountByDoc: Record<Stage1DocCode, number> = {
       Invoice: 0,
       PL: 0,
@@ -1963,6 +2262,24 @@ export function evaluateBatchComparison(
       });
     }
 
+    for (const sr of stage1BlSummaryRows) {
+      if (sr.status === "MISMATCH") {
+        mismatchCountByDoc.BL += 1;
+      }
+      const aggSummary = `Coil: ${sr.aggregated.jumlahCoil} | GW: ${sr.aggregated.grossWeight}${sr.blHasNetWeight ? ` | NW: ${sr.aggregated.netWeight}` : ""}`;
+      const blSummary = `Coil: ${sr.bl.values.jumlahCoil} | GW: ${sr.bl.values.grossWeight}${sr.blHasNetWeight ? ` | NW: ${sr.bl.values.netWeight}` : ""}`;
+      allFields.push({
+        documentType: "Akumulasi Inv/PL vs Tabel B/L",
+        fieldName: `Ringkasan B/L #${sr.number}`,
+        pibValue: aggSummary,
+        targetValue: blSummary,
+        rawPibValue: aggSummary,
+        rawTargetValue: blSummary,
+        status: sr.status === "MATCH" ? "MATCH" : "MISMATCH",
+        notes: sr.matchReason || "-",
+      });
+    }
+
     let hasAnySupporting = false;
     let hasAnyProses = hasIncomplete;
     let hasAnyMismatch = false;
@@ -2002,8 +2319,12 @@ export function evaluateBatchComparison(
       const itemCountForDoc =
         docCode === "Invoice" || docCode === "PL"
           ? stage1ItemRows.length
-          : docCode === "BL" && stage1ItemRows.some((r) => r.blApplicable)
-          ? stage1ItemRows.length
+          : docCode === "BL"
+          ? stage1BlSummaryRows.length > 0
+            ? stage1BlSummaryRows.length
+            : stage1ItemRows.some((r) => r.blApplicable)
+            ? stage1ItemRows.length
+            : 0
           : 0;
       const misCount = mismatchCountByDoc[docCode];
       const totalForDoc = comparableForDoc.length + itemCountForDoc;
@@ -2022,8 +2343,12 @@ export function evaluateBatchComparison(
 
     const headerMatched = stage1Rows.filter((r) => r.status === "MATCH").length;
     const headerMismatched = stage1Rows.filter((r) => r.status === "MISMATCH").length;
-    const itemMatched = stage1ItemRows.filter((r) => r.status === "MATCH").length;
-    const itemMismatched = stage1ItemRows.filter((r) => r.status === "MISMATCH").length;
+    const itemMatched =
+      stage1ItemRows.filter((r) => r.status === "MATCH").length +
+      stage1BlSummaryRows.filter((sr) => sr.status === "MATCH").length;
+    const itemMismatched =
+      stage1ItemRows.filter((r) => r.status === "MISMATCH").length +
+      stage1BlSummaryRows.filter((sr) => sr.status === "MISMATCH").length;
     const matchedFields = headerMatched + itemMatched;
     const mismatchedFields = headerMismatched + itemMismatched;
     if (mismatchedFields > 0) {
@@ -2036,7 +2361,7 @@ export function evaluateBatchComparison(
     const totalFields =
       matchedFields + mismatchedFields > 0
         ? matchedFields + mismatchedFields
-        : activeRowCount + stage1ItemRows.length;
+        : activeRowCount + stage1ItemRows.length + stage1BlSummaryRows.length;
 
     let overallStatus: "Matching" | "Mismatching" | "Proses" = "Matching";
     if (!hasAnySupporting || hasAnyProses) {
@@ -2059,6 +2384,7 @@ export function evaluateBatchComparison(
       allFields,
       stage1Rows,
       stage1ItemRows,
+      stage1BlSummaryRows,
       stage1Kuncian,
       isStage1Mode: true,
     };
