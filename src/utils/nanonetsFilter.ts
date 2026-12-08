@@ -40,45 +40,6 @@ export function extractNanonetsId(payload: any): string | null {
   return null;
 }
 
-const PIB_TABLE = new Set([
-  "pos tarif", "kode barang", "uraian", "uraian barang", "ukuran barang",
-  "spesifikasi grade", "negara asal country of origin", "tarif", "pph", "ppn",
-  "jumlah barang", "jumlah satuan barang", "jumlah satuan coil", "jenis satuan barang",
-  "harga satuan",
-]);
-
-const AK_TABLE = new Set([
-  "no item", "hs code", "deskripsi barang", "kriteria asal barang", "berat kuantitas",
-  "no part", "part no", "kode barang", "desc", "part desc", "uraian", "uraian barang", "qty", "sat"
-]);
-
-const WL_TABLE = new Set(["no coil", "coil no", "weight", "net weight", "gross weight"]);
-
-const MS_TABLE = new Set(["ukuran", "no heat", "komposisi kimia", "size", "heat no"]);
-
-const BL_TABLE = new Set([
-  "jumlah coil table", "jumlah coil item", "jumlah satuan coil", "jumlah coil", "qty", "qty coil", "coils",
-  "gross weight", "net weight", "weight", "berat kotor", "berat bersih",
-  "nama komoditi", "deskripsi barang", "uraian barang", "description",
-]);
-
-const PACKING_TABLE = new Set([
-  "spesifikasi", "spesifikasi grade", "spek material", "spec", "grade",
-  "ukuran barang", "size",
-  "jumlah coil table", "jumlah coil item", "jumlah satuan coil", "qty", "qty coil", "jumlah coil", "jumlah", "coils",
-  "gross weight", "net weight", "weight", "berat kotor", "berat bersih",
-  "no sc", "sc no", "po number", "po no", "order no",
-  "nama komoditi", "deskripsi barang", "uraian barang", "description",
-]);
-
-const INVOICE_TABLE = new Set([
-  "spesifikasi", "spesifikasi grade", "spek material", "ukuran barang", "harga satuan", "size", "spec", "grade", "price", "unit price",
-  "nilai barang", "total price", "amount",
-  "no sc", "sc no", "po number", "po no", "order no",
-  "nama komoditi", "uraian barang", "deskripsi barang", "description", "jumlah satuan barang", "berat coil",
-  "jumlah coil table", "jumlah coil item", "jumlah satuan coil", "qty coil", "qty", "weight", "net weight", "gross weight", "coils"
-]);
-
 function norm(s: string) {
   return s.toLowerCase().replace(/_/g, " ").replace(/\./g, "").trim();
 }
@@ -125,8 +86,9 @@ function extractPredictions(webhookBody: any): any[] {
 }
 
 /**
- * Filters OCR predictions, merges split fields (e.g. multi-block No_SC_Order_No),
- * infers multi-page table page indices, and normalizes bounding box coordinates.
+ * Extracts raw OCR predictions without dropping table columns or mutating values,
+ * merges split field blocks (e.g. multi-block No_SC_Order_No), infers multi-page table
+ * page indices, and normalizes bounding box coordinates.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function filterCategoryData(webhookBody: any, categoryTitle?: string): {
@@ -136,24 +98,6 @@ export function filterCategoryData(webhookBody: any, categoryTitle?: string): {
   tableCoordinates?: Array<Record<string, { xmin: number; ymin: number; xmax: number; ymax: number; page?: number }>>;
 } {
   const cat = norm(categoryTitle ?? "");
-
-  let targetTable = new Set<string>();
-  if (cat === "ms" || cat === "mtc" || cat.startsWith("ms ") || cat.startsWith("mtc ") || cat.endsWith(" ms") || cat.endsWith(" mtc") || cat.includes("mill") || cat.includes("sheet")) {
-    targetTable = MS_TABLE;
-  } else if (cat === "wl" || cat.startsWith("wl ") || cat.endsWith(" wl") || cat.includes("weight")) {
-    targetTable = WL_TABLE;
-  } else if (cat === "ak" || cat.startsWith("ak ") || cat.endsWith(" ak") || cat.includes("coo") || cat.includes("origin")) {
-    targetTable = AK_TABLE;
-  } else if (cat.includes("ladding") || cat.includes("lading") || cat === "bl" || cat.includes("bl")) {
-    targetTable = BL_TABLE;
-  } else if (cat.includes("packing") || cat.includes("paking") || cat === "pl") {
-    targetTable = PACKING_TABLE;
-  } else if (cat.includes("invoice") || cat === "ci") {
-    targetTable = INVOICE_TABLE;
-  } else {
-    targetTable = PIB_TABLE;
-  }
-
   const docCodeUpper = (categoryTitle ?? "").toUpperCase().trim();
   const isLandscapeDoc =
     docCodeUpper === "WL" ||
@@ -229,16 +173,13 @@ export function filterCategoryData(webhookBody: any, categoryTitle?: string): {
     const type: string = pred.type ?? (Array.isArray(pred.cells) ? "table" : "field");
 
     if (type === "field") {
-      const textVal = (pred.ocr_text ?? pred.text ?? "").toString().trim();
+      if (!label.trim()) continue;
+      const textVal = (pred.ocr_text ?? pred.text ?? "").toString();
       const existing = fields[label];
       if (!existing) {
         fields[label] = textVal;
-      } else if (textVal) {
-        const normExisting = existing.replace(/\s+/g, " ").trim().toLowerCase();
-        const normIncoming = textVal.replace(/\s+/g, " ").trim().toLowerCase();
-        if (normExisting !== normIncoming && !normExisting.includes(normIncoming)) {
-          fields[label] = `${existing}\n${textVal}`;
-        }
+      } else if (textVal.trim() !== "" && existing !== textVal && !existing.split("\n").includes(textVal)) {
+        fields[label] = `${existing}\n${textVal}`;
       }
       if (
         !coordinates[label] &&
@@ -258,7 +199,7 @@ export function filterCategoryData(webhookBody: any, categoryTitle?: string): {
           coordinates[label] = coord;
         }
       }
-    } else if (type === "table" && targetTable.size > 0 && Array.isArray(pred.cells)) {
+    } else if (type === "table" && Array.isArray(pred.cells)) {
       const hasExplicitPredPage = pred.page !== undefined;
       if (!hasExplicitPredPage) {
         const predMinY = pred.ymin !== undefined ? Number(pred.ymin) : 0;
@@ -278,11 +219,11 @@ export function filterCategoryData(webhookBody: any, categoryTitle?: string): {
       for (const cell of pred.cells) {
         if (!cell) continue;
         const cellLabel = (cell.label ?? cell.name ?? "").toString();
-        if (!targetTable.has(norm(cellLabel))) continue;
+        if (!cellLabel.trim()) continue;
         const rowIdx: number = cell.row ?? 0;
         if (!rowMap[rowIdx]) rowMap[rowIdx] = {};
         if (!rowCoordsMap[rowIdx]) rowCoordsMap[rowIdx] = {};
-        rowMap[rowIdx]![cellLabel] = (cell.text ?? "").toString().trim();
+        rowMap[rowIdx]![cellLabel] = (cell.text ?? cell.ocr_text ?? "").toString();
         if (cell.xmin !== undefined && cell.ymin !== undefined && cell.xmax !== undefined && cell.ymax !== undefined) {
           const cellPage =
             cell.page !== undefined
@@ -307,7 +248,7 @@ export function filterCategoryData(webhookBody: any, categoryTitle?: string): {
         .sort((a, b) => a - b);
       for (const rIdx of sortedRowIndices) {
         const row = rowMap[rIdx];
-        if (row && Object.values(row).some(Boolean)) {
+        if (row && Object.values(row).some((v) => String(v).trim() !== "")) {
           tableRows.push(row);
           tableCoordinates.push(rowCoordsMap[rIdx] || {});
         }

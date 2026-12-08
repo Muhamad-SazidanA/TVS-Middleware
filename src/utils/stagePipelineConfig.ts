@@ -108,7 +108,7 @@ export const STAGE2_PREVIEW_DOCS: readonly Stage2PreviewDocSpec[] = [
       "Incoterms_Lokasi & Nilai_Total_Invoice",
       "Net_Weight & Gross_Weight",
       "Pelabuhan_Asal & Tujuan",
-      "Vessel / Moda",
+      "Vessel / Nama Kapal",
     ],
   },
 ];

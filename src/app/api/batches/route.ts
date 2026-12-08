@@ -36,11 +36,11 @@ function getVal(fields: Record<string, any>, ...keys: string[]): string {
     const actionKey = `${k}_action`;
     if (fields[actionKey] !== undefined && fields[actionKey] !== null && fields[actionKey] !== "") {
       const v = typeof fields[actionKey] === "object" ? fields[actionKey]?.value : fields[actionKey];
-      if (v !== undefined && v !== null && v !== "") return String(v).trim();
+      if (v !== undefined && v !== null && String(v).trim() !== "") return String(v);
     }
     if (fields[k] !== undefined && fields[k] !== null && fields[k] !== "") {
       const v = typeof fields[k] === "object" ? fields[k]?.value : fields[k];
-      if (v !== undefined && v !== null && v !== "") return String(v).trim();
+      if (v !== undefined && v !== null && String(v).trim() !== "") return String(v);
     }
   }
 
@@ -54,11 +54,11 @@ function getVal(fields: Record<string, any>, ...keys: string[]): string {
     const actionCleanK = `${cleanK}action`;
     if (normMap[actionCleanK] !== undefined && normMap[actionCleanK] !== null && normMap[actionCleanK] !== "") {
       const v = typeof normMap[actionCleanK] === "object" ? normMap[actionCleanK]?.value : normMap[actionCleanK];
-      if (v !== undefined && v !== null && v !== "") return String(v).trim();
+      if (v !== undefined && v !== null && String(v).trim() !== "") return String(v);
     }
     if (normMap[cleanK] !== undefined && normMap[cleanK] !== null && normMap[cleanK] !== "") {
       const v = typeof normMap[cleanK] === "object" ? normMap[cleanK]?.value : normMap[cleanK];
-      if (v !== undefined && v !== null && v !== "") return String(v).trim();
+      if (v !== undefined && v !== null && String(v).trim() !== "") return String(v);
     }
   }
 

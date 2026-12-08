@@ -1,11 +1,7 @@
 import {
   isEquivalentMatch,
-  parseFlexibleNumber,
-  parseStandardDate,
   type DbEquivalencyGroup,
 } from "~/utils/valueEquivalency";
-import { cleanDimension } from "~/utils/canonicalMatcher";
-import { cleanVal } from "~/utils/itemMatcher";
 import type {
   NormalizedBbox,
   DocumentFieldData,
@@ -40,6 +36,7 @@ import {
   STAGE1_DOC_STATUS_KEYS,
   STAGE1_FIELD_DEFS,
   getStage1AliasesForDoc,
+  isStage1DocOptional,
   type Stage1DocCode,
   type Stage1FieldDef,
 } from "~/utils/stage1Config";
@@ -340,11 +337,41 @@ function extractFieldValueRaw(
   if (docIsi.fields) {
     for (const k of keys) {
       const actionKey = `${k}_action`;
-      if (docIsi.fields[actionKey] !== undefined && docIsi.fields[actionKey] !== "") {
+      if (docIsi.fields[actionKey] !== undefined && String(docIsi.fields[actionKey]).trim() !== "") {
         const coord = resolveFieldCoord(docIsi, actionKey, keys);
-        const transVal = String(docIsi.fields[actionKey]).trim();
-        const rawOrig = docIsi.fields[k] !== undefined && docIsi.fields[k] !== null ? String(docIsi.fields[k]).trim() : undefined;
-        const isDataAction = rawOrig !== undefined && rawOrig !== "" && rawOrig !== transVal;
+        const transVal = String(docIsi.fields[actionKey]);
+        const rawOrig =
+          docIsi.fields[k] !== undefined && docIsi.fields[k] !== null && String(docIsi.fields[k]).trim() !== ""
+            ? String(docIsi.fields[k])
+            : undefined;
+        const isDataAction = rawOrig !== undefined && rawOrig !== transVal;
+        const dataActionNote = isDataAction ? `Data Action: "${rawOrig}" -> "${transVal}"` : undefined;
+        return {
+          value: transVal,
+          originalValue: rawOrig,
+          isManual: false,
+          isDataAction,
+          dataActionNote,
+          page: resolveHeaderPage(coord, pageDefault, docCode),
+          bbox: normalizeBbox(coord, pageDefault, docCode),
+        };
+      }
+    }
+    const normActionTarget = new Set(keys.map((k) => `${k.toLowerCase().replace(/[^a-z0-9]/g, "")}action`));
+    for (const [fk, fv] of Object.entries(docIsi.fields)) {
+      if (!fk.toLowerCase().endsWith("_action") && !fk.toLowerCase().endsWith(" action")) continue;
+      if (fv === undefined || fv === null || String(fv).trim() === "") continue;
+      const normFk = fk.toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (normActionTarget.has(normFk)) {
+        const baseKey = fk.replace(/_action$/i, "").replace(/ action$/i, "");
+        const origVal = docIsi.fields[baseKey];
+        const coord = resolveFieldCoord(docIsi, fk, keys);
+        const transVal = String(fv);
+        const rawOrig =
+          origVal !== undefined && origVal !== null && String(origVal).trim() !== ""
+            ? String(origVal)
+            : undefined;
+        const isDataAction = rawOrig !== undefined && rawOrig !== transVal;
         const dataActionNote = isDataAction ? `Data Action: "${rawOrig}" -> "${transVal}"` : undefined;
         return {
           value: transVal,
@@ -362,7 +389,7 @@ function extractFieldValueRaw(
   // 3. Original fields
   if (docIsi.fields) {
     for (const k of keys) {
-      if (docIsi.fields[k] !== undefined && docIsi.fields[k] !== "") {
+      if (docIsi.fields[k] !== undefined && String(docIsi.fields[k]).trim() !== "") {
         const coord = resolveFieldCoord(docIsi, k, keys);
         return {
           value: String(docIsi.fields[k]),
@@ -373,10 +400,15 @@ function extractFieldValueRaw(
       }
     }
 
-    // Normalized lookup
+    // Case/separator-normalized key lookup (never modifies field value)
     const normMap: Record<string, { val: string; key: string }> = {};
     for (const [fk, fv] of Object.entries(docIsi.fields)) {
-      normMap[fk.toLowerCase().replace(/[^a-z0-9]/g, "")] = { val: String(fv), key: fk };
+      if (fk.toLowerCase().endsWith("_action") || fk.toLowerCase().endsWith(" action")) continue;
+      if (fv === undefined || fv === null || String(fv).trim() === "") continue;
+      const normFk = fk.toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (normMap[normFk] === undefined) {
+        normMap[normFk] = { val: String(fv), key: fk };
+      }
     }
     for (const k of keys) {
       const cleanK = k.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -389,58 +421,6 @@ function extractFieldValueRaw(
           page: resolveHeaderPage(coord, pageDefault, docCode),
           bbox: normalizeBbox(coord, pageDefault, docCode),
         };
-      }
-    }
-  }
-
-  // 4. Table row 0
-  if (docIsi.table && docIsi.table.length > 0) {
-    const row = docIsi.table[0];
-    const rowCoords = docIsi.tableCoordinates?.[0];
-    if (row) {
-      for (const k of keys) {
-        const actionKey = `${k}_action`;
-        if (row[actionKey] !== undefined && row[actionKey] !== "") {
-          const coord = rowCoords?.[actionKey] || rowCoords?.[k] || resolveFieldCoord(docIsi, actionKey, keys);
-          const transVal = String(row[actionKey]).trim();
-          const rawOrig = row[k] !== undefined && row[k] !== null ? String(row[k]).trim() : undefined;
-          const isDataAction = rawOrig !== undefined && rawOrig !== "" && rawOrig !== transVal;
-          const dataActionNote = isDataAction ? `Data Action: "${rawOrig}" -> "${transVal}"` : undefined;
-          return {
-            value: transVal,
-            originalValue: rawOrig,
-            isManual: false,
-            isDataAction,
-            dataActionNote,
-            page: resolveHeaderPage(coord, pageDefault, docCode),
-            bbox: normalizeBbox(coord, pageDefault, docCode),
-          };
-        }
-      }
-      for (const k of keys) {
-        if (row[k] !== undefined && row[k] !== "") {
-          const coord = rowCoords?.[k] || resolveFieldCoord(docIsi, k, keys);
-          return {
-            value: String(row[k]),
-            isManual: false,
-            page: resolveHeaderPage(coord, pageDefault, docCode),
-            bbox: normalizeBbox(coord, pageDefault, docCode),
-          };
-        }
-      }
-      for (const [rk, rv] of Object.entries(row)) {
-        const cleanRk = rk.toLowerCase().replace(/[^a-z0-9]/g, "");
-        for (const k of keys) {
-          if (cleanRk === k.toLowerCase().replace(/[^a-z0-9]/g, "")) {
-            const coord = rowCoords?.[rk] || resolveFieldCoord(docIsi, rk, keys);
-            return {
-              value: String(rv),
-              isManual: false,
-              page: resolveHeaderPage(coord, pageDefault, docCode),
-              bbox: normalizeBbox(coord, pageDefault, docCode),
-            };
-          }
-        }
       }
     }
   }
@@ -473,7 +453,7 @@ export function extractRawWebhookValue(docIsi: ParsedIsi, keys: string[]): strin
       if (isActionKey(k)) continue;
       const v = rec[k];
       if (v !== undefined && v !== null && String(v).trim() !== "") {
-        return String(v).trim();
+        return String(v);
       }
     }
 
@@ -491,17 +471,13 @@ export function extractRawWebhookValue(docIsi: ParsedIsi, keys: string[]): strin
       if (isActionKey(k)) continue;
       const matchVal = normMap[norm(k)];
       if (matchVal !== undefined && matchVal !== null && String(matchVal).trim() !== "") {
-        return String(matchVal).trim();
+        return String(matchVal);
       }
     }
     return null;
   };
 
-  return (
-    pickFromRecord(docIsi?.fields) ??
-    pickFromRecord(docIsi?.table?.[0]) ??
-    "-"
-  );
+  return pickFromRecord(docIsi?.fields) ?? "-";
 }
 
 export function checkFieldMatch(
@@ -615,73 +591,6 @@ export function adaptBatchToModel(
 
   const parsedPibIsi = parseDocumentIsi(rawPib?.isi, "PIB", dataActions);
 
-  // Auto-enrich composite and item-level PIB fields:
-  // 1. Negara_Asal: (Kotak D.1 Hal. 1 / Table Row 0)
-  if (!parsedPibIsi.fields.Negara_Asal && !parsedPibIsi.fields.Country_of_Origin) {
-    const tableOrigin = parsedPibIsi.table?.[0]?.Negara_Asal_Country_Of_Origin || parsedPibIsi.table?.[0]?.Country_of_Origin;
-    if (tableOrigin) {
-      parsedPibIsi.fields.Negara_Asal = String(tableOrigin);
-      if (parsedPibIsi.tableCoordinates?.[0]?.Negara_Asal_Country_Of_Origin) {
-        parsedPibIsi.coordinates["Negara_Asal"] = parsedPibIsi.tableCoordinates[0].Negara_Asal_Country_Of_Origin;
-      }
-    } else if (parsedPibIsi.fields.Negara_Pemasok) {
-      parsedPibIsi.fields.Negara_Asal = String(parsedPibIsi.fields.Negara_Pemasok);
-    }
-  }
-
-
-
-
-
-  // 4. No_Dan_Tanggal_Invoice: Gabungan Nomor & Tanggal Invoice (Hal. 1 Kotak D.15)
-  if (!parsedPibIsi.fields.No_Dan_Tanggal_Invoice) {
-    const invNo = parsedPibIsi.fields.No_Invoice || parsedPibIsi.fields.Invoice_Number || "";
-    const invDate = parsedPibIsi.fields.Tanggal_Invoice || parsedPibIsi.fields.Invoice_Date || "";
-    if (invNo && invDate) {
-      parsedPibIsi.fields.No_Dan_Tanggal_Invoice = `${invNo} / ${invDate}`;
-    } else if (invNo) {
-      parsedPibIsi.fields.No_Dan_Tanggal_Invoice = String(invNo);
-    }
-  }
-
-  // 5. Ukuran_Barang on PIB: Per pos barang (Pos 1: Hal. 2 Kol. 35)
-  if (!parsedPibIsi.fields.Ukuran_Barang && parsedPibIsi.table?.[0]) {
-    const row0 = parsedPibIsi.table[0];
-    const sizeVal = row0.Ukuran_Barang || row0.Ukuran_Barang_action || row0.Ukuran || row0.Size;
-    if (sizeVal) {
-      parsedPibIsi.fields.Ukuran_Barang = String(sizeVal);
-      if (parsedPibIsi.tableCoordinates?.[0]?.Ukuran_Barang) {
-        parsedPibIsi.coordinates["Ukuran_Barang"] = parsedPibIsi.tableCoordinates[0].Ukuran_Barang;
-      }
-    }
-  }
-
-  // 6. Uraian_Barang on PIB: Per pos barang (Pos 1: Hal. 2 Kol. 35)
-  if (!parsedPibIsi.fields.Uraian_Barang && parsedPibIsi.table?.[0]) {
-    const row0 = parsedPibIsi.table[0];
-    const descVal = row0.Uraian_Barang || row0.Uraian_Barang_action || row0.Deskripsi_Barang || row0.Description;
-    if (descVal) {
-      parsedPibIsi.fields.Uraian_Barang = String(descVal);
-      if (parsedPibIsi.tableCoordinates?.[0]?.Uraian_Barang) {
-        parsedPibIsi.coordinates["Uraian_Barang"] = parsedPibIsi.tableCoordinates[0].Uraian_Barang;
-      }
-    }
-  }
-
-  // 7. Spesifikasi_Grade on PIB: Per pos barang (Pos 1: Hal. 2 Kol. 35)
-  if (!parsedPibIsi.fields.Spesifikasi_Grade && parsedPibIsi.table?.[0]) {
-    const row0 = parsedPibIsi.table[0];
-    const specVal = row0.Spesifikasi_Grade || row0.Spesifikasi_Grade_action || row0.Spek_Material || row0.Spesifikasi;
-    if (specVal) {
-      parsedPibIsi.fields.Spesifikasi_Grade = String(specVal);
-      if (parsedPibIsi.tableCoordinates?.[0]?.Spesifikasi_Grade) {
-        parsedPibIsi.coordinates["Spesifikasi_Grade"] = parsedPibIsi.tableCoordinates[0].Spesifikasi_Grade;
-      }
-    }
-  }
-
-
-
   const pibDisplay = resolveDocumentDisplayMeta(
     rawPib,
     parsedPibIsi,
@@ -790,68 +699,68 @@ export function buildComparisonFields(
 
   if (code === "INVOICE" || code === "CI") {
     defs = [
-      { id: "inv-1", number: "1", label: "Identitas penjual / supplier", pibKeys: ["Identitas_Penjual", "Nama_Penjual", "Nama_Pengirim", "Pengirim", "Supplier"], supportingKeys: ["Identitas_Penjual", "Exporter", "Seller", "Shipper", "Supplier", "Nama_Penjual", "Identitas_Supplier"], fieldName: "Identitas_Penjual", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "inv-2", number: "2", label: "Nomor invoice", pibKeys: ["No_Invoice", "Invoice_Number", "Nomor_Invoice", "No Invoice"], supportingKeys: ["No_Invoice", "Invoice_Number", "Invoice Number", "Nomor_Invoice"], fieldName: "No_Invoice", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "inv-3", number: "3", label: "Tanggal invoice", pibKeys: ["Tanggal_Invoice", "Invoice_Date", "Tanggal Invoice"], supportingKeys: ["Tanggal_Invoice", "Invoice_Date", "Invoice Date", "Tanggal"], fieldName: "Tanggal_Invoice", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "inv-4", number: "4", label: "Valuta", pibKeys: ["Valuta", "Mata_Uang", "Currency", "Jenis_Valuta"], supportingKeys: ["Mata_Uang", "Valuta", "Currency", "Curr"], fieldName: "Valuta", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "inv-5", number: "5", label: "Incoterms dan lokasi", pibKeys: ["Incoterms_Lokasi", "Incoterms", "Ket_FOB", "Cara_Penyerahan", "Terms_of_Delivery"], supportingKeys: ["Incoterms_Lokasi", "Incoterms", "Terms_of_Delivery", "Delivery_Terms", "Cara_Penyerahan"], fieldName: "Incoterms_Lokasi", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "inv-6", number: "6", label: "Jumlah coil", pibKeys: ["Jumlah_Coil", "Jumlah", "Jumlah_Kemasan", "Total_Packages"], supportingKeys: ["Jumlah_Coil", "Total_Coils", "Jumlah", "QTY", "Total_Packages", "Coils"], fieldName: "Jumlah_Coil", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "inv-7", number: "7", label: "Berat Bersih", pibKeys: ["Berat_Bersih", "Net_Weight", "Total_Net_Weight"], supportingKeys: ["Net_Weight", "Total_Net_Weight", "Berat_Bersih", "Net Weight", "N.W.", "Total_Jumlah_Berat"], fieldName: "Berat_Bersih", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "inv-8", number: "8", label: "Berat Kotor", pibKeys: ["Berat_Kotor", "Gross_Weight", "Total_Gross_Weight"], supportingKeys: ["Gross_Weight", "Total_Gross_Weight", "Berat_Kotor", "Gross Weight", "G.W."], fieldName: "Berat_Kotor", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "inv-9", number: "9", label: "Uraian barang", pibKeys: ["Uraian_Barang", "Deskripsi_Barang", "Description", "Description_of_Goods"], supportingKeys: ["Deskripsi_Barang", "Uraian_Barang", "Description", "Commodity", "Item_Description", "Description_of_Goods"], fieldName: "Uraian_Barang", pibPageDefault: 2, supPageDefault: 1 },
-      { id: "inv-10", number: "10", label: "Ukuran barang", pibKeys: ["Ukuran_Barang", "Ukuran", "Size", "Dimension", "Dimensions", "Ukuran_Dimensi"], supportingKeys: ["Ukuran_Barang", "Size", "Dimension", "Dimensions", "Ukuran", "Thickness", "Ukuran_Dimensi"], fieldName: "Ukuran_Barang", pibPageDefault: 2, supPageDefault: 2 },
-      { id: "inv-11", number: "11", label: "Spesifikasi / grade", pibKeys: ["Spesifikasi_Grade", "Spek_Material", "Spesifikasi", "Grade", "Specification"], supportingKeys: ["Spesifikasi_Grade", "Spek_Material", "Spesifikasi", "Grade", "Specification", "Steel_Grade"], fieldName: "Spesifikasi_Grade", pibPageDefault: 2, supPageDefault: 2 },
+      { id: "inv-1", number: "1", label: "Identitas penjual / supplier", pibKeys: ["Identitas_Penjual", "Nama_Penjual"], supportingKeys: ["Identitas_Penjual"], fieldName: "Identitas_Penjual", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "inv-2", number: "2", label: "Nomor invoice", pibKeys: ["No_Invoice"], supportingKeys: ["No_Invoice"], fieldName: "No_Invoice", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "inv-3", number: "3", label: "Tanggal invoice", pibKeys: ["Tanggal_Invoice"], supportingKeys: ["Tanggal_Invoice"], fieldName: "Tanggal_Invoice", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "inv-4", number: "4", label: "Valuta", pibKeys: ["Valuta"], supportingKeys: ["Mata_Uang", "Valuta"], fieldName: "Valuta", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "inv-5", number: "5", label: "Incoterms dan lokasi", pibKeys: ["Incoterms_Lokasi", "Incoterms", "Terms_of_Delivery", "Cara_Penyerahan"], supportingKeys: ["Incoterms_Lokasi"], fieldName: "Incoterms_Lokasi", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "inv-6", number: "6", label: "Jumlah coil", pibKeys: ["Jumlah_Coil"], supportingKeys: ["Jumlah_Coil"], fieldName: "Jumlah_Coil", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "inv-7", number: "7", label: "Berat Bersih", pibKeys: ["Berat_Bersih"], supportingKeys: ["Net_Weight"], fieldName: "Berat_Bersih", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "inv-8", number: "8", label: "Berat Kotor", pibKeys: ["Berat_Kotor"], supportingKeys: ["Gross_Weight"], fieldName: "Berat_Kotor", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "inv-9", number: "9", label: "Uraian barang", pibKeys: ["Uraian_Barang"], supportingKeys: ["Deskripsi_Barang"], fieldName: "Uraian_Barang", pibPageDefault: 2, supPageDefault: 1 },
+      { id: "inv-10", number: "10", label: "Ukuran barang", pibKeys: ["Ukuran_Barang"], supportingKeys: ["Ukuran_Barang"], fieldName: "Ukuran_Barang", pibPageDefault: 2, supPageDefault: 2 },
+      { id: "inv-11", number: "11", label: "Spesifikasi / grade", pibKeys: ["Spesifikasi_Grade"], supportingKeys: ["Spesifikasi"], fieldName: "Spesifikasi_Grade", pibPageDefault: 2, supPageDefault: 2 },
     ];
   } else if (code === "PL" || code.includes("PACKING")) {
     defs = [
-      { id: "pl-1", number: "1", label: "Deskripsi barang", pibKeys: ["Uraian_Barang", "Deskripsi_Barang", "Description"], supportingKeys: ["Deskripsi_Barang", "Description", "Description_of_Goods"], fieldName: "Deskripsi_Barang", pibPageDefault: 2, supPageDefault: 1 },
-      { id: "pl-2", number: "2", label: "Gross weight", pibKeys: ["Berat_Kotor", "Gross_Weight", "Total_Gross_Weight"], supportingKeys: ["Gross_Weight", "Total_Gross_Weight", "G.W.", "Gross Weight"], fieldName: "Gross_Weight", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "pl-3", number: "3", label: "Identitas buyer", pibKeys: ["Pemilik_Barang", "Nama_Importir", "Importir", "Identitas_Pembeli"], supportingKeys: ["Identitas_Buyer", "Buyer", "Consignee", "Identitas_Pembeli"], fieldName: "Identitas_Buyer", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "pl-4", number: "4", label: "Identitas supplier", pibKeys: ["Identitas_Penjual", "Nama_Penjual", "Nama_Pengirim", "Pengirim", "Supplier"], supportingKeys: ["Identitas_Supplier", "Supplier", "Exporter", "Shipper", "Seller", "Identitas_Penjual"], fieldName: "Identitas_Supplier", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "pl-5", number: "5", label: "Jumlah coil", pibKeys: ["Jumlah_Coil", "Jumlah", "Jumlah_Kemasan"], supportingKeys: ["Jumlah_Coil", "Total_Coils", "Coils", "Qty_Coil", "Jumlah"], fieldName: "Jumlah_Coil", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "pl-6", number: "6", label: "Moda", pibKeys: ["Moda", "Nama_Sarana_Pengangkutan", "Nama_Sarana_Pengangkut", "Nama_Kapal"], supportingKeys: ["Moda", "Shipped_Per", "Vessel", "Vessel_Name"], fieldName: "Moda", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "pl-7", number: "7", label: "Negara asal", pibKeys: ["Negara_Asal", "Country_of_Origin", "Origin_Country", "Negara_Asal_Country_Of_Origin"], supportingKeys: ["Negara_asal", "Negara_Asal", "Country_of_Origin", "Origin"], fieldName: "Negara_Asal", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "pl-8", number: "8", label: "Net weight", pibKeys: ["Berat_Bersih", "Net_Weight", "Total_Net_Weight"], supportingKeys: ["Net_Weight", "Total_Net_Weight", "N.W.", "Net Weight"], fieldName: "Net_Weight", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "pl-9", number: "9", label: "No invoice", pibKeys: ["No_Invoice", "Invoice_Number", "Nomor_Invoice"], supportingKeys: ["No_Invoice", "Invoice_Number", "Invoice Number"], fieldName: "No_Invoice", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "pl-10", number: "10", label: "Pelabuhan asal", pibKeys: ["Pelabuhan_Muat", "Pelabuhan_Asal", "Port_of_Loading"], supportingKeys: ["Pelabuhan_Asal", "Port_of_Loading", "Pelabuhan_Muat"], fieldName: "Pelabuhan_Asal", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "pl-11", number: "11", label: "Pelabuhan tujuan", pibKeys: ["Pelabuhan_Tujuan", "Destination", "Pelabuhan_Bongkar"], supportingKeys: ["Pelabuhan_Tujuan", "Destination", "Port_of_Discharge"], fieldName: "Pelabuhan_Tujuan", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "pl-12", number: "12", label: "Tanggal invoice", pibKeys: ["Tanggal_Invoice", "Invoice_Date", "Tanggal Invoice"], supportingKeys: ["Tanggal_Invoice", "Invoice_Date", "Invoice Date"], fieldName: "Tanggal_Invoice", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "pl-1", number: "1", label: "Deskripsi barang", pibKeys: ["Uraian_Barang"], supportingKeys: ["Deskripsi_Barang"], fieldName: "Deskripsi_Barang", pibPageDefault: 2, supPageDefault: 1 },
+      { id: "pl-2", number: "2", label: "Gross weight", pibKeys: ["Berat_Kotor"], supportingKeys: ["Gross_Weight"], fieldName: "Gross_Weight", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "pl-3", number: "3", label: "Identitas buyer", pibKeys: ["Pemilik_Barang", "Nama_Importir"], supportingKeys: ["Identitas_Pembeli", "Identitas_Buyer"], fieldName: "Identitas_Buyer", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "pl-4", number: "4", label: "Identitas supplier", pibKeys: ["Identitas_Penjual", "Nama_Penjual"], supportingKeys: ["Identitas_Penjual", "Identitas_Supplier"], fieldName: "Identitas_Supplier", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "pl-5", number: "5", label: "Jumlah coil", pibKeys: ["Jumlah_Coil"], supportingKeys: ["Jumlah_Coil"], fieldName: "Jumlah_Coil", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "pl-6", number: "6", label: "Moda", pibKeys: ["Moda", "Nama_Sarana_Pengangkut", "Nama_Sarana_Pengangkutan"], supportingKeys: ["Moda"], fieldName: "Moda", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "pl-7", number: "7", label: "Negara asal", pibKeys: ["Negara_Asal"], supportingKeys: ["Negara_Asal"], fieldName: "Negara_Asal", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "pl-8", number: "8", label: "Net weight", pibKeys: ["Berat_Bersih"], supportingKeys: ["Net_Weight"], fieldName: "Net_Weight", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "pl-9", number: "9", label: "No invoice", pibKeys: ["No_Invoice"], supportingKeys: ["No_Invoice"], fieldName: "No_Invoice", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "pl-10", number: "10", label: "Pelabuhan asal", pibKeys: ["Pelabuhan_Muat", "Pelabuhan_Asal"], supportingKeys: ["Pelabuhan_Asal"], fieldName: "Pelabuhan_Asal", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "pl-11", number: "11", label: "Pelabuhan tujuan", pibKeys: ["Pelabuhan_Tujuan"], supportingKeys: ["Pelabuhan_Tujuan"], fieldName: "Pelabuhan_Tujuan", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "pl-12", number: "12", label: "Tanggal invoice", pibKeys: ["Tanggal_Invoice"], supportingKeys: ["Tanggal_Invoice"], fieldName: "Tanggal_Invoice", pibPageDefault: 1, supPageDefault: 1 },
     ];
   } else if (code === "BL" || code.includes("LADING")) {
     defs = [
-      { id: "bl-1", number: "1", label: "Identitas PENGIRIM", pibKeys: ["Identitas_Pengirim", "Nama_Pengirim", "Pengirim", "Identitas_Penjual", "Nama_Penjual", "Shipper"], supportingKeys: ["Shipper", "Identitas_Pengirim", "Shipping_Marks", "Exporter", "Nama_Pengirim", "Nama_Penjual", "Pengirim"], fieldName: "Identitas_Pengirim", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "bl-2", number: "2", label: "Pemilik Barang", pibKeys: ["Pemilik_Barang", "Nama_Importir", "Importir", "Identitas_Pembeli"], supportingKeys: ["Notify_Party", "Consignee", "Pemilik_Barang", "Nama_Consignee", "Buyer", "Importir", "Customer"], fieldName: "Pemilik_Barang", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "bl-3", number: "3", label: "Moda / nama kapal (Shipped Per)", pibKeys: ["Moda", "Nama_Sarana_Pengangkut", "Nama_Sarana_Pengangkutan", "Nama_Kapal", "Vessel_Name"], supportingKeys: ["Vessel_Name", "Moda", "Vessel", "Nama_Kapal", "Shipped_Per", "Shipped Per"], fieldName: "Moda", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "bl-4", number: "4", label: "Pelabuhan asal (From)", pibKeys: ["Pelabuhan_Muat", "Pelabuhan_Asal", "Port_of_Loading"], supportingKeys: ["Port_of_Loading", "Pelabuhan_Asal", "Pelabuhan_Muat", "Loading_Port", "From"], fieldName: "Pelabuhan_Asal", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "bl-5", number: "5", label: "Pelabuhan tujuan (To)", pibKeys: ["Pelabuhan_Tujuan", "Destination", "Pelabuhan_Bongkar"], supportingKeys: ["Port_of_Discharge", "Pelabuhan_Tujuan", "Destination", "Pelabuhan_Bongkar", "To"], fieldName: "Pelabuhan_Tujuan", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "bl-6", number: "6", label: "Nomor B/L", pibKeys: ["No_BL", "Nomor_BL", "BL_Number", "Nomor_B/L", "No_B/L", "House_BL_No", "B/L_No", "No_Dokumen", "No_Dokumen_BL", "No_House_BL", "House_BL"], supportingKeys: ["No_BL", "BL_Number", "Nomor_BL", "No_B/L", "Sea_Waybill_Number", "Waybill_Number", "House_BL", "No_House_BL", "B/L_No", "Nomor_B/L"], fieldName: "No_BL", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "bl-7", number: "7", label: "Tanggal B/L", pibKeys: ["Tanggal_BL", "Tanggal BL", "House_BL_Date", "Date_of_Issue", "Tanggal_B/L", "Master_BL_Date"], supportingKeys: ["Tanggal_BL", "Date_of_Issue", "BL_Date", "Shipped_on_Board_Date", "Date", "Tanggal_B/L", "Tanggal", "House_BL_Date"], fieldName: "Tanggal_BL", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "bl-1", number: "1", label: "Identitas PENGIRIM", pibKeys: ["Identitas_Pengirim", "Nama_Pengirim"], supportingKeys: ["Shipper"], fieldName: "Identitas_Pengirim", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "bl-2", number: "2", label: "Pemilik Barang", pibKeys: ["Pemilik_Barang", "Nama_Importir"], supportingKeys: ["Consignee"], fieldName: "Pemilik_Barang", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "bl-3", number: "3", label: "Moda / nama kapal (Shipped Per)", pibKeys: ["Moda", "Nama_Sarana_Pengangkut", "Nama_Sarana_Pengangkutan"], supportingKeys: ["Vessel_Name"], fieldName: "Moda", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "bl-4", number: "4", label: "Pelabuhan asal (From)", pibKeys: ["Pelabuhan_Muat", "Pelabuhan_Asal"], supportingKeys: ["Pelabuhan_Asal", "Port_of_Loading"], fieldName: "Pelabuhan_Asal", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "bl-5", number: "5", label: "Pelabuhan tujuan (To)", pibKeys: ["Pelabuhan_Tujuan"], supportingKeys: ["Pelabuhan_Tujuan", "Port_of_Discharge"], fieldName: "Pelabuhan_Tujuan", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "bl-6", number: "6", label: "Nomor B/L", pibKeys: ["No_BL"], supportingKeys: ["No_BL"], fieldName: "No_BL", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "bl-7", number: "7", label: "Tanggal B/L", pibKeys: ["Tanggal_BL"], supportingKeys: ["Tanggal_BL"], fieldName: "Tanggal_BL", pibPageDefault: 1, supPageDefault: 1 },
     ];
   } else if (code === "AK") {
     defs = [
-      { id: "ak-1", number: "1", label: "No referensi (ECO)", pibKeys: ["Electronic_Certificate_Of_Origin_ECO", "Pengecualian_Perijinan2", "No_Referensi", "ECO"], supportingKeys: ["No_Referensi", "Reference_No", "Certificate_No"], fieldName: "No_Referensi", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "ak-2", number: "2", label: "Nama exporter / shipper", pibKeys: ["Identitas_Pengirim", "Nama_Pengirim", "Pengirim", "Identitas_Penjual"], supportingKeys: ["Nama_Exporter_Shipper", "Exporter", "Producer", "Shipper"], fieldName: "Nama_Exporter_Shipper", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "ak-3", number: "3", label: "Nama consignee", pibKeys: ["Pemilik_Barang", "Nama_Importir", "Importir", "Identitas_Pembeli"], supportingKeys: ["Nama_Consignee", "Consignee", "Buyer", "Nama_Importir"], fieldName: "Nama_Consignee", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "ak-4", number: "4", label: "Nama vessel", pibKeys: ["Moda", "Nama_Sarana_Pengangkut", "Nama_Sarana_Pengangkutan"], supportingKeys: ["Nama_Vessel", "Vessel_Name", "Vessel", "Moda"], fieldName: "Nama_Vessel", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "ak-5", number: "5", label: "Nama pelabuhan bongkar", pibKeys: ["Pelabuhan_Tujuan", "Destination", "Pelabuhan_Bongkar"], supportingKeys: ["Nama_Pelabuhan_Bongkar", "Port_of_Discharge", "Destination"], fieldName: "Nama_Pelabuhan_Bongkar", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "ak-6", number: "6", label: "Jumlah coil", pibKeys: ["Jumlah_Coil", "Jumlah", "Jumlah_Kemasan"], supportingKeys: ["Jumlah_Coil", "Total_Packages", "Jumlah_Dan_Jenis_Kemasan", "Number_and_Type_of_Packages", "Jumlah_Kemasan"], fieldName: "Jumlah_Coil", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "ak-7", number: "7", label: "Deskripsi barang", pibKeys: ["Uraian_Barang", "Deskripsi_Barang", "Description"], supportingKeys: ["Deskripsi_Barang", "Description_of_Goods", "Description", "Commodity"], fieldName: "Deskripsi_Barang", pibPageDefault: 2, supPageDefault: 1 },
-      { id: "ak-8", number: "8", label: "Tanggal keberangkatan", pibKeys: ["Tanggal_BL", "Tanggal BL", "House_BL_Date", "Date_of_Issue"], supportingKeys: ["Tanggal_Keberangkatan", "Departure_Date", "Date_of_Departure", "Tanggal_BL"], fieldName: "Tanggal_Keberangkatan", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "ak-9", number: "9", label: "Total gross weight", pibKeys: ["Berat_Kotor", "Gross_Weight", "Total_Gross_Weight"], supportingKeys: ["Total_Gross_Weight", "Gross_Weight", "Berat_Kuantitas", "Total_Weight"], fieldName: "Total_Gross_Weight", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "ak-1", number: "1", label: "No referensi (ECO)", pibKeys: ["Electronic_Certificate_Of_Origin_ECO", "No_Referensi"], supportingKeys: ["No_Referensi"], fieldName: "No_Referensi", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "ak-2", number: "2", label: "Nama exporter / shipper", pibKeys: ["Identitas_Pengirim", "Nama_Pengirim"], supportingKeys: ["Nama_Exporter_Shipper"], fieldName: "Nama_Exporter_Shipper", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "ak-3", number: "3", label: "Nama consignee", pibKeys: ["Pemilik_Barang", "Nama_Importir"], supportingKeys: ["Nama_Consignee"], fieldName: "Nama_Consignee", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "ak-4", number: "4", label: "Nama vessel", pibKeys: ["Moda", "Nama_Sarana_Pengangkut", "Nama_Sarana_Pengangkutan"], supportingKeys: ["Nama_Vessel"], fieldName: "Nama_Vessel", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "ak-5", number: "5", label: "Nama pelabuhan bongkar", pibKeys: ["Pelabuhan_Tujuan"], supportingKeys: ["Nama_Pelabuhan_Bongkar"], fieldName: "Nama_Pelabuhan_Bongkar", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "ak-6", number: "6", label: "Jumlah coil", pibKeys: ["Jumlah_Coil"], supportingKeys: ["Jumlah_Coil"], fieldName: "Jumlah_Coil", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "ak-7", number: "7", label: "Deskripsi barang", pibKeys: ["Uraian_Barang"], supportingKeys: ["Deskripsi_Barang"], fieldName: "Deskripsi_Barang", pibPageDefault: 2, supPageDefault: 1 },
+      { id: "ak-8", number: "8", label: "Tanggal keberangkatan", pibKeys: ["Tanggal_BL"], supportingKeys: ["Tanggal_Keberangkatan"], fieldName: "Tanggal_Keberangkatan", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "ak-9", number: "9", label: "Total gross weight", pibKeys: ["Berat_Kotor"], supportingKeys: ["Total_Gross_Weight"], fieldName: "Total_Gross_Weight", pibPageDefault: 1, supPageDefault: 1 },
     ];
   } else if (code === "WL") {
     defs = [
-      { id: "wl-1", number: "1", label: "Deskripsi barang", pibKeys: ["Uraian_Barang", "Deskripsi_Barang", "Description", "Description_of_Goods"], supportingKeys: ["Deskripsi_Barang", "Description", "Description_of_Goods", "Item_Description"], fieldName: "Deskripsi_Barang", pibPageDefault: 2, supPageDefault: 1 },
-      { id: "wl-2", number: "2", label: "Jumlah coil", pibKeys: ["Jumlah_Satuan_Coil", "Jumlah_Coil_Item"], supportingKeys: ["Jumlah_Coil", "Total_Coils", "Coils", "Qty_Coil", "Jumlah"], fieldName: "Jumlah_Coil", pibPageDefault: 2, supPageDefault: 1 },
-      { id: "wl-3", number: "3", label: "Net weight", pibKeys: ["Berat_Bersih_Item", "Jumlah_Satuan_Barang"], supportingKeys: ["Net_Weight", "Total_Net_Weight", "Berat_Bersih", "N.W.", "NW"], fieldName: "Net_Weight", pibPageDefault: 2, supPageDefault: 1 },
-      { id: "wl-4", number: "4", label: "Spesifikasi grade", pibKeys: ["Spesifikasi_Grade", "Spek_Material", "Spesifikasi", "Grade"], supportingKeys: ["Spesifikasi", "Spesifikasi_Grade", "Spek_Material", "Grade", "Specification"], fieldName: "Spesifikasi_Grade", pibPageDefault: 2, supPageDefault: 1 },
+      { id: "wl-1", number: "1", label: "Deskripsi barang", pibKeys: ["Uraian_Barang"], supportingKeys: ["Deskripsi_Barang"], fieldName: "Deskripsi_Barang", pibPageDefault: 2, supPageDefault: 1 },
+      { id: "wl-2", number: "2", label: "Jumlah coil", pibKeys: ["Jumlah_Coil"], supportingKeys: ["Jumlah_Coil"], fieldName: "Jumlah_Coil", pibPageDefault: 2, supPageDefault: 1 },
+      { id: "wl-3", number: "3", label: "Net weight", pibKeys: ["Berat_Bersih"], supportingKeys: ["Net_Weight"], fieldName: "Net_Weight", pibPageDefault: 2, supPageDefault: 1 },
+      { id: "wl-4", number: "4", label: "Spesifikasi grade", pibKeys: ["Spesifikasi_Grade"], supportingKeys: ["Spesifikasi"], fieldName: "Spesifikasi_Grade", pibPageDefault: 2, supPageDefault: 1 },
     ];
   } else if (code === "MS") {
     defs = [
-      { id: "ms-1", number: "1", label: "Deskripsi barang", pibKeys: ["Uraian_Barang", "Deskripsi_Barang", "Description", "Description_of_Goods"], supportingKeys: ["Deskripsi_Barang", "Description", "Description_of_Goods", "Item_Description"], fieldName: "Deskripsi_Barang", pibPageDefault: 2, supPageDefault: 1 },
-      { id: "ms-2", number: "2", label: "Jumlah berat material", pibKeys: ["Jumlah_Satuan_Barang", "Berat_Bersih_Item"], supportingKeys: ["Jumlah_Berat_Material", "Berat_Material", "Total_Weight", "Weight", "Net_Weight"], fieldName: "Jumlah_Berat_Material", pibPageDefault: 2, supPageDefault: 1 },
-      { id: "ms-3", number: "3", label: "Nama supplier", pibKeys: ["Identitas_Pengirim", "Nama_Pengirim", "Pengirim", "Identitas_Penjual", "Supplier"], supportingKeys: ["Nama_Supplier", "Nama_Produsen", "Producer", "Supplier", "Manufacturer"], fieldName: "Nama_Supplier", pibPageDefault: 1, supPageDefault: 1 },
-      { id: "ms-4", number: "4", label: "Spek material", pibKeys: ["Spesifikasi_Grade", "Spek_Material", "Spesifikasi", "Grade"], supportingKeys: ["Spek_Material", "Spesifikasi_Grade", "Spesifikasi", "Grade", "Specification"], fieldName: "Spek_Material", pibPageDefault: 2, supPageDefault: 1 },
+      { id: "ms-1", number: "1", label: "Deskripsi barang", pibKeys: ["Uraian_Barang"], supportingKeys: ["Deskripsi_Barang"], fieldName: "Deskripsi_Barang", pibPageDefault: 2, supPageDefault: 1 },
+      { id: "ms-2", number: "2", label: "Jumlah berat material", pibKeys: ["Berat_Bersih"], supportingKeys: ["Jumlah_Berat_Material"], fieldName: "Jumlah_Berat_Material", pibPageDefault: 2, supPageDefault: 1 },
+      { id: "ms-3", number: "3", label: "Nama supplier", pibKeys: ["Identitas_Pengirim", "Nama_Pengirim"], supportingKeys: ["Nama_Supplier", "Nama_Produsen"], fieldName: "Nama_Supplier", pibPageDefault: 1, supPageDefault: 1 },
+      { id: "ms-4", number: "4", label: "Spek material", pibKeys: ["Spesifikasi_Grade"], supportingKeys: ["Spek_Material"], fieldName: "Spek_Material", pibPageDefault: 2, supPageDefault: 1 },
     ];
   } else {
     // Dynamic fallback for any other supporting document type
@@ -1092,51 +1001,14 @@ function buildStage1Cell(
   };
 }
 
-const STRICT_STAGE1_CODE_FIELDS = new Set([
-  "No_Invoice",
-  "No_BL",
-  "Section_Code",
-  "Mata_Uang",
-]);
-
-function normalizeStage1OcrText(raw: string): string {
-  return String(raw || "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/\(\s+/g, "(")
-    .replace(/\s+\)/g, ")")
-    .replace(/\s*\/\s*/g, "/")
-    .replace(/\s*-\s*/g, "-")
-    .replace(/\s*[,.;:]\s*/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function normalizeStage1ScSequence(raw: string): string {
-  return String(raw || "")
-    .trim()
-    .toUpperCase()
-    .split(/[\s,;]+/)
-    .filter(Boolean)
-    .join(" ");
-}
-
-function extractExplicitWeightUnit(raw: string): "kg" | "mt" | null {
-  const s = String(raw || "").toLowerCase();
-  if (/\b(kg|kgs|kgm)\b/.test(s)) return "kg";
-  if (/\b(mt|m\/t|tne|ton)\b/.test(s)) return "mt";
-  return null;
-}
-
 export function checkStage1FieldMatch(
   v1: string,
   v2: string,
   def: Stage1FieldDef,
   equivalencyGroups: DbEquivalencyGroup[] = []
 ): { status: FieldMatchStatus; reason?: string } {
-  const isV1Empty = !v1 || v1 === "-" || v1 === "Tidak ada di dokumen ini";
-  const isV2Empty = !v2 || v2 === "-" || v2 === "Tidak ada di dokumen ini";
+  const isV1Empty = !v1 || v1 === "-" || v1 === "Tidak ada di dokumen ini" || !v1.trim();
+  const isV2Empty = !v2 || v2 === "-" || v2 === "Tidak ada di dokumen ini" || !v2.trim();
 
   if (isV1Empty && isV2Empty) {
     return { status: "NEUTRAL", reason: undefined };
@@ -1145,86 +1017,13 @@ export function checkStage1FieldMatch(
     return { status: "MISMATCH", reason: "Field tidak ditemukan di salah satu dokumen" };
   }
 
-  // 1. Exact lowercase or Kamus Ekuivalensi lookup first
+  // Exact match or UI Kamus Ekuivalensi lookup only (no implicit unit/date/OCR auto-rewrites)
   const directOrKamus = isEquivalentMatch(v1, v2, def.fieldName, equivalencyGroups);
   if (directOrKamus.isMatch) {
     return {
       status: "MATCH",
       reason: directOrKamus.reason ? `(${directOrKamus.reason})` : undefined,
     };
-  }
-  if (def.fieldName === "Deskripsi_Barang") {
-    const komoditiKamus = isEquivalentMatch(v1, v2, "Nama_Komoditi", equivalencyGroups);
-    if (komoditiKamus.isMatch) {
-      return {
-        status: "MATCH",
-        reason: komoditiKamus.reason ? `(${komoditiKamus.reason})` : undefined,
-      };
-    }
-  }
-
-  // 2. Numeric equality (handles unit suffixes like "1,053.689 MT" vs "1,053.689" and "919, 989. 49")
-  if (def.isNumeric) {
-    const n1 = parseFlexibleNumber(v1);
-    const n2 = parseFlexibleNumber(v2);
-    if (n1 !== null && n2 !== null) {
-      const u1 = extractExplicitWeightUnit(v1);
-      const u2 = extractExplicitWeightUnit(v2);
-      if (u1 && u2 && u1 !== u2) {
-        const kg1 = u1 === "mt" ? n1 * 1000 : n1;
-        const kg2 = u2 === "mt" ? n2 * 1000 : n2;
-        if (Math.abs(kg1 - kg2) <= 0.5) {
-          return { status: "MATCH", reason: "Sesuai numerik (konversi unit)" };
-        }
-      } else if (Math.abs(n1 - n2) <= 0.005) {
-        return { status: "MATCH", reason: "Sesuai numerik" };
-      }
-    }
-    return { status: "MISMATCH", reason: undefined };
-  }
-
-  // 3. Date normalization ("Mar. 18, 2025" vs "2025-03-18" vs "MAR.18.2025")
-  if (def.isDate) {
-    const d1 = parseStandardDate(v1);
-    const d2 = parseStandardDate(v2);
-    if (d1 && d2 && d1 === d2) {
-      return { status: "MATCH", reason: "Tanggal sesuai" };
-    }
-    return { status: "MISMATCH", reason: undefined };
-  }
-
-  // 4. Strict document identifier codes keep hyphen/separator checks exact
-  if (STRICT_STAGE1_CODE_FIELDS.has(def.fieldName)) {
-    return { status: "MISMATCH", reason: undefined };
-  }
-
-  // 5. Split-block Sales Contract / PO codes: compare ordered sequence regardless of block line breaks
-  if (def.fieldName === "No_SC_Order_No") {
-    if (normalizeStage1ScSequence(v1) === normalizeStage1ScSequence(v2)) {
-      return { status: "MATCH", reason: "Sesuai antar dokumen Stage 1" };
-    }
-    return { status: "MISMATCH", reason: undefined };
-  }
-
-  // 6. Descriptive OCR text (port names, commodities, addresses, vessel names)
-  if (normalizeStage1OcrText(v1) === normalizeStage1OcrText(v2)) {
-    return { status: "MATCH", reason: "Sesuai (normalisasi spasi/tanda baca OCR)" };
-  }
-
-  // 7. Identitas_Pembeli (Invoice/PL with Tax ID) vs Consignee (B/L without Tax ID & trailing "**")
-  if (def.fieldName === "Identitas_Pembeli") {
-    const hasTax1 = /\b(?:tax\s*id|npwp)\b/i.test(v1);
-    const hasTax2 = /\b(?:tax\s*id|npwp)\b/i.test(v2);
-    if (hasTax1 !== hasTax2) {
-      const stripTaxAndStars = (raw: string) =>
-        raw
-          .replace(/(?:tax\s*id|npwp)\s*[:.]?[\s\S]*$/i, "")
-          .replace(/\*+/g, "")
-          .trim();
-      if (normalizeStage1OcrText(stripTaxAndStars(v1)) === normalizeStage1OcrText(stripTaxAndStars(v2))) {
-        return { status: "MATCH", reason: "Sesuai identitas & alamat (tanpa Tax ID di B/L)" };
-      }
-    }
   }
 
   return { status: "MISMATCH", reason: undefined };
@@ -1239,7 +1038,10 @@ function findDisagreeingStage1Docs(
   if (!row.isComparable || row.status !== "MISMATCH") return result;
 
   const pCells = STAGE1_DOC_ORDER.map((c) => row.cells[c]).filter(
-    (c) => c.applicable && c.docPresent
+    (c) =>
+      c.applicable &&
+      c.docPresent &&
+      (isStage1CellValuePresent(c.value) || !isStage1DocOptional(def, c.docCode))
   );
   if (pCells.length < 2) return result;
 
@@ -1311,6 +1113,12 @@ export function buildStage1ComparisonRows(
     const participatingCells = STAGE1_DOC_ORDER.map((c) => cells[c]).filter(
       (c) => c.applicable && c.docPresent
     );
+    const activeCompareCells = participatingCells.filter(
+      (c) => isStage1CellValuePresent(c.value) || !isStage1DocOptional(def, c.docCode)
+    );
+    const skippedOptionalLabels = participatingCells
+      .filter((c) => isStage1DocOptional(def, c.docCode) && !isStage1CellValuePresent(c.value))
+      .map((c) => c.docLabel);
 
     const seenNoteIds = new Set<string>();
     const allFieldNotes: ManualNote[] = [];
@@ -1342,20 +1150,27 @@ export function buildStage1ComparisonRows(
     const manualConfirmedBy = manualConfirmEntry?.confirmedBy;
     const manualConfirmedAt = manualConfirmEntry?.confirmedAt;
 
-    const isComparable = participatingCells.length >= 2;
+    const isComparable = activeCompareCells.length >= 2;
     let status: FieldMatchStatus = "NEUTRAL";
     let matchReason: string | undefined;
     let kamusReason: string | undefined;
 
     if (!isComparable) {
       status = "NEUTRAL";
-      matchReason =
-        def.docs.length === 1
-          ? `Field khusus ${STAGE1_DOC_LABELS[def.docs[0]!]} (Info)`
-          : "Hanya 1 dokumen tersedia untuk dibandingkan";
+      if (def.docs.length === 1) {
+        matchReason = `Field khusus ${STAGE1_DOC_LABELS[def.docs[0]!]} (Info)`;
+      } else if (skippedOptionalLabels.length > 0) {
+        const populatedCount = activeCompareCells.filter((c) => isStage1CellValuePresent(c.value)).length;
+        matchReason =
+          populatedCount === 0
+            ? "Field belum terisi di dokumen yang dibandingkan"
+            : `Opsional supplier tertentu (${skippedOptionalLabels.join(", ")} tidak mencantumkan)`;
+      } else {
+        matchReason = "Hanya 1 dokumen tersedia untuk dibandingkan";
+      }
     } else {
-      const presentCells = participatingCells.filter((c) => isStage1CellValuePresent(c.value));
-      const missingCells = participatingCells.filter((c) => !isStage1CellValuePresent(c.value));
+      const presentCells = activeCompareCells.filter((c) => isStage1CellValuePresent(c.value));
+      const missingCells = activeCompareCells.filter((c) => !isStage1CellValuePresent(c.value));
 
       if (presentCells.length === 0) {
         status = "NEUTRAL";
@@ -1366,11 +1181,11 @@ export function buildStage1ComparisonRows(
       } else {
         let allPairsMatch = true;
         const kamusReasons: string[] = [];
-        for (let i = 0; i < participatingCells.length; i++) {
-          for (let j = i + 1; j < participatingCells.length; j++) {
+        for (let i = 0; i < activeCompareCells.length; i++) {
+          for (let j = i + 1; j < activeCompareCells.length; j++) {
             const pairRes = checkStage1FieldMatch(
-              participatingCells[i]!.value,
-              participatingCells[j]!.value,
+              activeCompareCells[i]!.value,
+              activeCompareCells[j]!.value,
               def,
               equivalencyGroups
             );
@@ -1384,10 +1199,16 @@ export function buildStage1ComparisonRows(
         if (allPairsMatch) {
           status = "MATCH";
           kamusReason = kamusReasons[0];
-          matchReason = kamusReason || "Sesuai antar dokumen Stage 1";
+          if (kamusReason) {
+            matchReason = kamusReason;
+          } else if (skippedOptionalLabels.length > 0) {
+            matchReason = `Sesuai antara ${activeCompareCells.map((c) => c.docLabel).join(", ")} (${skippedOptionalLabels.join(", ")} opsional kosong)`;
+          } else {
+            matchReason = "Sesuai antar dokumen Stage 1";
+          }
         } else {
           status = "MISMATCH";
-          matchReason = `Nilai berbeda antara ${participatingCells.map((c) => c.docLabel).join(", ")}`;
+          matchReason = `Nilai berbeda antara ${activeCompareCells.map((c) => c.docLabel).join(", ")}`;
         }
       }
 
@@ -1422,14 +1243,14 @@ export function buildStage1ComparisonRows(
     const rowHistory = Array.from(rowEventsMap.values());
     if (kamusReason && status === "MATCH") {
       const distinctVals = Array.from(
-        new Set(participatingCells.map((c) => c.value).filter((v) => isStage1CellValuePresent(v)))
+        new Set(activeCompareCells.map((c) => c.value).filter((v) => isStage1CellValuePresent(v)))
       );
       const canonicalMatch = /"([^"]+)"/.exec(kamusReason);
       rowHistory.unshift({
         id: `kamus-stage1-${def.fieldName}`,
         category: "KAMUS",
         categoryLabel: "Kamus Ekuivalensi",
-        docType: participatingCells.map((c) => c.docCode).join("/"),
+        docType: activeCompareCells.map((c) => c.docCode).join("/"),
         fieldName: def.fieldName,
         fieldLabel: def.label,
         oldValue: distinctVals.join("  <->  "),
@@ -1473,7 +1294,7 @@ function pickRowCellVal(
   for (const k of keys) {
     const v = row[k];
     if (v !== undefined && v !== null && String(v).trim() !== "") {
-      rawFound = String(v).trim();
+      rawFound = String(v);
       break;
     }
   }
@@ -1482,7 +1303,7 @@ function pickRowCellVal(
     for (const [rk, rv] of Object.entries(row)) {
       if (isAct(rk) || rv === undefined || rv === null || String(rv).trim() === "") continue;
       const nk = normKey(rk);
-      if (map[nk] === undefined) map[nk] = String(rv).trim();
+      if (map[nk] === undefined) map[nk] = String(rv);
     }
     for (const k of keys) {
       const m = map[normKey(k)];
@@ -1497,8 +1318,23 @@ function pickRowCellVal(
   for (const k of keys) {
     const v = row[`${k}_action`];
     if (v !== undefined && v !== null && String(v).trim() !== "") {
-      actFound = String(v).trim();
+      actFound = String(v);
       break;
+    }
+  }
+  if (!actFound) {
+    const actMap: Record<string, string> = {};
+    for (const [rk, rv] of Object.entries(row)) {
+      if (!isAct(rk) || rv === undefined || rv === null || String(rv).trim() === "") continue;
+      const nk = normKey(rk.replace(/_action$/i, "").replace(/ action$/i, ""));
+      if (actMap[nk] === undefined) actMap[nk] = String(rv);
+    }
+    for (const k of keys) {
+      const m = actMap[normKey(k)];
+      if (m) {
+        actFound = m;
+        break;
+      }
     }
   }
   const finalVal = actFound || rawFound;
@@ -1579,26 +1415,19 @@ function extractStage1DocItemSides(
   const docIsi = doc.rawIsi as ParsedIsi | undefined;
   const tableRows = Array.isArray(docIsi?.table) ? docIsi.table : [];
   const coordsList = Array.isArray(docIsi?.tableCoordinates) ? docIsi.tableCoordinates : [];
+  const emptyCell = { val: "-", raw: "-" };
 
   return tableRows.map((row, idx) => {
-    const kom = pickRowCellVal(row, ["Nama_Komoditi", "Uraian_Barang", "Deskripsi_Barang", "Description"]);
-    const spec = pickRowCellVal(row, ["Spesifikasi", "Spesifikasi_Grade", "Spek_Material", "Spec", "Grade"]);
-    const size = pickRowCellVal(row, ["Ukuran_Barang", "Size", "Ukuran", "Dimension"]);
-    const coil = pickRowCellVal(row, [
-      "Jumlah_Coil_Table",
-      "Jumlah_Coil_Item",
-      "Jumlah_Satuan_Coil",
-      "Qty_Coil",
-      "Jumlah_Coil",
-      "Qty",
-      "QTY",
-    ]);
-    const nw = pickRowCellVal(row, ["Net_Weight", "Berat_Bersih_Item", "Weight", "Berat_Bersih"]);
-    const gw = pickRowCellVal(row, ["Gross_Weight", "Total_Gross_Weight", "Berat_Kotor"]);
-    const noSc = pickRowCellVal(row, ["No_SC", "SC_No", "Contract_No"]);
-    const poNum = pickRowCellVal(row, ["PO_Number", "PO_No", "P_O_No", "Order_No"]);
-    const unitPrice = pickRowCellVal(row, ["Harga_Satuan", "Unit_Price", "Price"]);
-    const amount = pickRowCellVal(row, ["Nilai_Barang", "Total_Price", "Amount"]);
+    const kom = pickRowCellVal(row, ["Nama_Komoditi"]);
+    const spec = docCode !== "BL" ? pickRowCellVal(row, ["Spesifikasi"]) : emptyCell;
+    const size = docCode !== "BL" ? pickRowCellVal(row, ["Ukuran_Barang"]) : emptyCell;
+    const coil = pickRowCellVal(row, ["Jumlah_Coil_Table"]);
+    const nw = pickRowCellVal(row, ["Net_Weight"]);
+    const gw = pickRowCellVal(row, ["Gross_Weight"]);
+    const noSc = docCode !== "BL" ? pickRowCellVal(row, ["No_SC"]) : emptyCell;
+    const poNum = docCode !== "BL" ? pickRowCellVal(row, ["PO_Number"]) : emptyCell;
+    const unitPrice = docCode === "Invoice" ? pickRowCellVal(row, ["Harga_Satuan"]) : emptyCell;
+    const amount = docCode === "Invoice" ? pickRowCellVal(row, ["Nilai_Barang"]) : emptyCell;
     const loc = buildTightItemRowBbox(coordsList[idx], docCode);
 
     const values: Stage1ItemCellValues = {
@@ -1654,17 +1483,25 @@ function makeEmptyItemDocSide(): Stage1ItemDocSide {
   };
 }
 
-function numsEqualStage1(a: string, b: string, tol = 0.005): boolean {
-  if ((!a || a === "-") && (!b || b === "-")) return true;
-  if (!a || a === "-" || !b || b === "-") return false;
-  const n1 = parseFlexibleNumber(a);
-  const n2 = parseFlexibleNumber(b);
-  if (n1 === null || n2 === null) return false;
-  return Math.abs(n1 - n2) <= tol;
+function isItemCellEmpty(val?: string | null): boolean {
+  return !val || val === "-" || !String(val).trim();
+}
+
+function isItemCellMismatch(
+  a: string | undefined,
+  b: string | undefined,
+  fieldName: string,
+  equivalencyGroups: DbEquivalencyGroup[]
+): boolean {
+  const emptyA = isItemCellEmpty(a);
+  const emptyB = isItemCellEmpty(b);
+  if (emptyA && emptyB) return false;
+  if (emptyA || emptyB) return true;
+  return !isEquivalentMatch(a, b, fieldName, equivalencyGroups).isMatch;
 }
 
 /**
- * Aligns and compares Invoice vs Packing List (and B/L table when present) line items for Stage 1.
+ * Aligns and compares Invoice, Packing List, and B/L line items strictly using exact values and UI rules.
  */
 export function buildStage1ItemRows(
   batchModel: BatchComparisonModel,
@@ -1682,33 +1519,25 @@ export function buildStage1ItemRows(
   const blIsi = docByCode.BL?.rawIsi as ParsedIsi | undefined;
 
   const pairs: Array<{ inv: Stage1ItemDocSide; pl: Stage1ItemDocSide; bl: Stage1ItemDocSide }> = [];
+  const usedInv = new Set<number>();
   const usedPl = new Set<number>();
 
-  // 1. Score candidate pairings between Invoice and Packing List rows
-  interface PairCandidate {
-    invIdx: number;
-    plIdx: number;
-    score: number;
-  }
-  const candidates: PairCandidate[] = [];
+  // 1a. Exact / Kamus score-based pairing between Invoice and Packing List rows
+  const candidates: Array<{ invIdx: number; plIdx: number; score: number }> = [];
   for (let i = 0; i < invSides.length; i++) {
     const iv = invSides[i]!.values;
-    const invDim = cleanDimension(iv.ukuranBarang);
-    const invSpec = cleanVal(iv.spesifikasi);
     for (let j = 0; j < plSides.length; j++) {
       const pv = plSides[j]!.values;
-      const plDim = cleanDimension(pv.ukuranBarang);
-      const plSpec = cleanVal(pv.spesifikasi);
-      if (invDim && plDim && invDim !== plDim) continue;
       let score = 0;
-      if (invDim && plDim && invDim === plDim) score += 100;
-      if (invSpec && plSpec && invSpec === plSpec) score += 40;
-      if (iv.noSc && pv.noSc && cleanVal(iv.noSc) === cleanVal(pv.noSc)) score += 25;
-      if (iv.poNumber && pv.poNumber && cleanVal(iv.poNumber) === cleanVal(pv.poNumber)) score += 25;
-      if (numsEqualStage1(iv.netWeight, pv.netWeight)) score += 30;
-      if (numsEqualStage1(iv.jumlahCoil, pv.jumlahCoil, 0.01)) score += 20;
-      if (numsEqualStage1(iv.grossWeight, pv.grossWeight)) score += 10;
-      if (score >= 40) {
+      if (!isItemCellEmpty(iv.ukuranBarang) && !isItemCellEmpty(pv.ukuranBarang) && isEquivalentMatch(iv.ukuranBarang, pv.ukuranBarang, "Ukuran_Barang", equivalencyGroups).isMatch) score += 100;
+      if (!isItemCellEmpty(iv.spesifikasi) && !isItemCellEmpty(pv.spesifikasi) && isEquivalentMatch(iv.spesifikasi, pv.spesifikasi, "Spesifikasi", equivalencyGroups).isMatch) score += 40;
+      if (!isItemCellEmpty(iv.noSc) && !isItemCellEmpty(pv.noSc) && isEquivalentMatch(iv.noSc, pv.noSc, "No_SC", equivalencyGroups).isMatch) score += 25;
+      if (!isItemCellEmpty(iv.poNumber) && !isItemCellEmpty(pv.poNumber) && isEquivalentMatch(iv.poNumber, pv.poNumber, "PO_Number", equivalencyGroups).isMatch) score += 25;
+      if (!isItemCellEmpty(iv.netWeight) && !isItemCellEmpty(pv.netWeight) && isEquivalentMatch(iv.netWeight, pv.netWeight, "Net_Weight", equivalencyGroups).isMatch) score += 30;
+      if (!isItemCellEmpty(iv.jumlahCoil) && !isItemCellEmpty(pv.jumlahCoil) && isEquivalentMatch(iv.jumlahCoil, pv.jumlahCoil, "Jumlah_Coil_Table", equivalencyGroups).isMatch) score += 20;
+      if (!isItemCellEmpty(iv.grossWeight) && !isItemCellEmpty(pv.grossWeight) && isEquivalentMatch(iv.grossWeight, pv.grossWeight, "Gross_Weight", equivalencyGroups).isMatch) score += 10;
+      if (!isItemCellEmpty(iv.namaKomoditi) && !isItemCellEmpty(pv.namaKomoditi) && isEquivalentMatch(iv.namaKomoditi, pv.namaKomoditi, "Nama_Komoditi", equivalencyGroups).isMatch) score += 15;
+      if (score > 0) {
         candidates.push({ invIdx: i, plIdx: j, score: score - Math.abs(i - j) * 0.01 });
       }
     }
@@ -1719,7 +1548,18 @@ export function buildStage1ItemRows(
   for (const cand of candidates) {
     if (matchedInvToPl.has(cand.invIdx) || usedPl.has(cand.plIdx)) continue;
     matchedInvToPl.set(cand.invIdx, cand.plIdx);
+    usedInv.add(cand.invIdx);
     usedPl.add(cand.plIdx);
+  }
+
+  // 1b. Pair remaining unmatched Invoice and PL rows positionally by order so format differences compare side-by-side
+  const remInv = invSides.map((_, idx) => idx).filter((idx) => !usedInv.has(idx));
+  const remPl = plSides.map((_, idx) => idx).filter((idx) => !usedPl.has(idx));
+  const positionalCount = Math.min(remInv.length, remPl.length);
+  for (let k = 0; k < positionalCount; k++) {
+    matchedInvToPl.set(remInv[k]!, remPl[k]!);
+    usedInv.add(remInv[k]!);
+    usedPl.add(remPl[k]!);
   }
 
   for (let i = 0; i < invSides.length; i++) {
@@ -1741,39 +1581,56 @@ export function buildStage1ItemRows(
     }
   }
 
-  // 2. Pair B/L table rows when B/L extracts table items (Jumlah_Coil_Table, Gross_Weight, Net_Weight, Nama_Komoditi)
+  // 2. Always track B/L table presence honestly without threshold hiding
+  const blDocReady = Boolean(docByCode.BL && docByCode.BL.id > 0 && !docByCode.BL.ocrPending);
+  const blApplicable = blDocReady || blSides.length > 0;
   const hasBlTable = blSides.length > 0;
-  const maxInvPlCount = Math.max(invSides.length, plSides.length);
-  const blIsOneToOne = hasBlTable && (maxInvPlCount === 0 || blSides.length >= maxInvPlCount * 0.6);
+  // Document-level presence for supplier-optional Table columns (`SUPPLIER TERTENTU`)
+  const invHasGrossWeightCol = invSides.some((s) => !isItemCellEmpty(s.values.grossWeight));
+  const blHasNetWeightCol = blSides.some((s) => !isItemCellEmpty(s.values.netWeight));
 
   if (hasBlTable) {
     const usedBl = new Set<number>();
+    const assignedPairsForBl = new Set<number>();
     const blCandidates: Array<{ pairIdx: number; blIdx: number; score: number }> = [];
 
     for (let pIdx = 0; pIdx < pairs.length; pIdx++) {
-      const refSide = pairs[pIdx]!.inv.present ? pairs[pIdx]!.inv.values : pairs[pIdx]!.pl.values;
-      const refKom = normalizeStage1OcrText(refSide.namaKomoditi);
+      const iv = pairs[pIdx]!.inv.values;
+      const pv = pairs[pIdx]!.pl.values;
+      const refNw = !isItemCellEmpty(iv.netWeight) ? iv.netWeight : pv.netWeight;
+      const refGw = !isItemCellEmpty(pv.grossWeight) ? pv.grossWeight : iv.grossWeight;
+      const refCoil = !isItemCellEmpty(iv.jumlahCoil) ? iv.jumlahCoil : pv.jumlahCoil;
+      const refKom = !isItemCellEmpty(iv.namaKomoditi) ? iv.namaKomoditi : pv.namaKomoditi;
       for (let bIdx = 0; bIdx < blSides.length; bIdx++) {
         const bv = blSides[bIdx]!.values;
         let score = 0;
-        if (numsEqualStage1(refSide.netWeight, bv.netWeight)) score += 50;
-        if (numsEqualStage1(refSide.grossWeight, bv.grossWeight)) score += 40;
-        if (numsEqualStage1(refSide.jumlahCoil, bv.jumlahCoil, 0.01)) score += 30;
-        if (refKom && bv.namaKomoditi !== "-" && normalizeStage1OcrText(bv.namaKomoditi) === refKom) score += 20;
-        if (score >= 40) {
+        if (!isItemCellEmpty(refNw) && !isItemCellEmpty(bv.netWeight) && isEquivalentMatch(refNw, bv.netWeight, "Net_Weight", equivalencyGroups).isMatch) score += 50;
+        if (!isItemCellEmpty(refGw) && !isItemCellEmpty(bv.grossWeight) && isEquivalentMatch(refGw, bv.grossWeight, "Gross_Weight", equivalencyGroups).isMatch) score += 40;
+        if (!isItemCellEmpty(refCoil) && !isItemCellEmpty(bv.jumlahCoil) && isEquivalentMatch(refCoil, bv.jumlahCoil, "Jumlah_Coil_Table", equivalencyGroups).isMatch) score += 30;
+        if (!isItemCellEmpty(refKom) && !isItemCellEmpty(bv.namaKomoditi) && isEquivalentMatch(refKom, bv.namaKomoditi, "Nama_Komoditi", equivalencyGroups).isMatch) score += 20;
+        if (score > 0) {
           blCandidates.push({ pairIdx: pIdx, blIdx: bIdx, score: score - Math.abs(pIdx - bIdx) * 0.01 });
         }
       }
     }
     blCandidates.sort((a, b) => b.score - a.score);
 
-    const assignedPairsForBl = new Set<number>();
     for (const c of blCandidates) {
       if (assignedPairsForBl.has(c.pairIdx) || usedBl.has(c.blIdx)) continue;
       assignedPairsForBl.add(c.pairIdx);
       usedBl.add(c.blIdx);
       pairs[c.pairIdx]!.bl = blSides[c.blIdx]!;
     }
+
+    const remPairs = pairs.map((_, idx) => idx).filter((idx) => !assignedPairsForBl.has(idx));
+    const remBl = blSides.map((_, idx) => idx).filter((idx) => !usedBl.has(idx));
+    const blPosCount = Math.min(remPairs.length, remBl.length);
+    for (let k = 0; k < blPosCount; k++) {
+      pairs[remPairs[k]!]!.bl = blSides[remBl[k]!]!;
+      assignedPairsForBl.add(remPairs[k]!);
+      usedBl.add(remBl[k]!);
+    }
+
     for (let bIdx = 0; bIdx < blSides.length; bIdx++) {
       if (!usedBl.has(bIdx)) {
         pairs.push({
@@ -1800,89 +1657,98 @@ export function buildStage1ItemRows(
       const pv = pair.pl.values;
 
       // Spec (Row 32)
-      const invSpecClean = cleanVal(iv.spesifikasi);
-      const plSpecClean = cleanVal(pv.spesifikasi);
-      if (
-        invSpecClean &&
-        plSpecClean &&
-        invSpecClean !== plSpecClean &&
-        !isEquivalentMatch(iv.spesifikasi, pv.spesifikasi, "Spesifikasi_Grade", equivalencyGroups).isMatch
-      ) {
+      if (isItemCellMismatch(iv.spesifikasi, pv.spesifikasi, "Spesifikasi", equivalencyGroups)) {
         discrepancies.push(`Spesifikasi: Inv "${iv.spesifikasi}" vs PL "${pv.spesifikasi}"`);
       }
 
       // Dimension (Row 33)
-      const invDim = cleanDimension(iv.ukuranBarang);
-      const plDim = cleanDimension(pv.ukuranBarang);
-      if (invDim && plDim && invDim !== plDim) {
+      if (isItemCellMismatch(iv.ukuranBarang, pv.ukuranBarang, "Ukuran_Barang", equivalencyGroups)) {
         discrepancies.push(`Ukuran: Inv "${iv.ukuranBarang}" vs PL "${pv.ukuranBarang}"`);
       }
 
       // Coil Table (Row 35)
-      if (!numsEqualStage1(iv.jumlahCoil, pv.jumlahCoil, 0.01)) {
+      if (isItemCellMismatch(iv.jumlahCoil, pv.jumlahCoil, "Jumlah_Coil_Table", equivalencyGroups)) {
         discrepancies.push(`Qty Coil: Inv "${iv.jumlahCoil}" vs PL "${pv.jumlahCoil}"`);
       }
 
-      // Gross Weight (Row 36)
-      if (!numsEqualStage1(iv.grossWeight, pv.grossWeight)) {
+      // Gross Weight (Row 36) - optional on Invoice (`SUPPLIER TERTENTU TIDAK ADA GROSS WEIGHT DI INVOICE`)
+      if (invHasGrossWeightCol && isItemCellMismatch(iv.grossWeight, pv.grossWeight, "Gross_Weight", equivalencyGroups)) {
         discrepancies.push(`Gross Weight: Inv "${iv.grossWeight}" vs PL "${pv.grossWeight}"`);
       }
 
       // Net Weight (Row 38)
-      if (!numsEqualStage1(iv.netWeight, pv.netWeight)) {
+      if (isItemCellMismatch(iv.netWeight, pv.netWeight, "Net_Weight", equivalencyGroups)) {
         discrepancies.push(`Net Weight: Inv "${iv.netWeight}" vs PL "${pv.netWeight}"`);
       }
 
-      // No_SC (Row 39, if extracted in table)
-      if (iv.noSc || pv.noSc) {
-        if (!iv.noSc || !pv.noSc || cleanVal(iv.noSc) !== cleanVal(pv.noSc)) {
-          discrepancies.push(`No SC: Inv "${iv.noSc || "-"}" vs PL "${pv.noSc || "-"}"`);
-        }
+      // No_SC (Row 39)
+      if (isItemCellMismatch(iv.noSc, pv.noSc, "No_SC", equivalencyGroups)) {
+        discrepancies.push(`No SC: Inv "${iv.noSc || "-"}" vs PL "${pv.noSc || "-"}"`);
       }
 
-      // PO_Number (Row 40, if extracted in table)
-      if (iv.poNumber || pv.poNumber) {
-        if (!iv.poNumber || !pv.poNumber || cleanVal(iv.poNumber) !== cleanVal(pv.poNumber)) {
-          discrepancies.push(`PO Number: Inv "${iv.poNumber || "-"}" vs PL "${pv.poNumber || "-"}"`);
-        }
+      // PO_Number (Row 40)
+      if (isItemCellMismatch(iv.poNumber, pv.poNumber, "PO_Number", equivalencyGroups)) {
+        discrepancies.push(`PO Number: Inv "${iv.poNumber || "-"}" vs PL "${pv.poNumber || "-"}"`);
       }
 
       // Nama_Komoditi (Row 41)
-      if (
-        iv.namaKomoditi !== "-" &&
-        pv.namaKomoditi !== "-" &&
-        normalizeStage1OcrText(iv.namaKomoditi) !== normalizeStage1OcrText(pv.namaKomoditi) &&
-        !isEquivalentMatch(iv.namaKomoditi, pv.namaKomoditi, "Deskripsi_Barang", equivalencyGroups).isMatch
-      ) {
+      if (isItemCellMismatch(iv.namaKomoditi, pv.namaKomoditi, "Nama_Komoditi", equivalencyGroups)) {
         discrepancies.push(`Komoditi: Inv "${iv.namaKomoditi}" vs PL "${pv.namaKomoditi}"`);
       }
     }
 
-    // Check 4 B/L Table columns (Jumlah_Coil_Table, Gross_Weight, Net_Weight, Nama_Komoditi) when BL table exists
-    if (hasBlTable && pair.bl.present) {
-      const refSide = pair.inv.present ? pair.inv : pair.pl;
-      if (refSide.present) {
-        const rv = refSide.values;
+    // Check B/L Table columns:
+    // - Mandatory on B/L: Jumlah_Coil_Table, Gross_Weight, Nama_Komoditi
+    // - Optional on B/L (`SUPPLIER TERTENTU NET WEIGHT ADA DI BL`): Net_Weight (checked only when B/L table includes Net_Weight)
+    if (blApplicable && pair.bl.present) {
+      if (pair.inv.present || pair.pl.present) {
+        const iv = pair.inv.values;
+        const pv = pair.pl.values;
         const bv = pair.bl.values;
-        if (!numsEqualStage1(rv.jumlahCoil, bv.jumlahCoil, 0.01)) {
-          discrepancies.push(`Qty Coil (BL): "${bv.jumlahCoil}" vs "${rv.jumlahCoil}"`);
+        const refCoil =
+          pair.inv.present && !isItemCellEmpty(iv.jumlahCoil)
+            ? iv.jumlahCoil
+            : pair.pl.present
+            ? pv.jumlahCoil
+            : iv.jumlahCoil;
+        const refGw = pair.pl.present
+          ? pv.grossWeight
+          : invHasGrossWeightCol && pair.inv.present
+          ? iv.grossWeight
+          : "-";
+        const refNw =
+          pair.inv.present && !isItemCellEmpty(iv.netWeight)
+            ? iv.netWeight
+            : pair.pl.present
+            ? pv.netWeight
+            : iv.netWeight;
+        const refKom =
+          pair.inv.present && !isItemCellEmpty(iv.namaKomoditi)
+            ? iv.namaKomoditi
+            : pair.pl.present
+            ? pv.namaKomoditi
+            : iv.namaKomoditi;
+
+        if (isItemCellMismatch(refCoil, bv.jumlahCoil, "Jumlah_Coil_Table", equivalencyGroups)) {
+          discrepancies.push(`Qty Coil (BL): "${bv.jumlahCoil}" vs "${refCoil}"`);
+        } else if (isItemCellEmpty(bv.jumlahCoil)) {
+          discrepancies.push("Qty Coil (BL): wajib ada di B/L");
         }
-        if (!numsEqualStage1(rv.grossWeight, bv.grossWeight)) {
-          discrepancies.push(`Gross Weight (BL): "${bv.grossWeight}" vs "${rv.grossWeight}"`);
+        if (isItemCellMismatch(refGw, bv.grossWeight, "Gross_Weight", equivalencyGroups)) {
+          discrepancies.push(`Gross Weight (BL): "${bv.grossWeight}" vs "${refGw}"`);
+        } else if (isItemCellEmpty(bv.grossWeight)) {
+          discrepancies.push("Gross Weight (BL): wajib ada di B/L");
         }
-        if (!numsEqualStage1(rv.netWeight, bv.netWeight)) {
-          discrepancies.push(`Net Weight (BL): "${bv.netWeight}" vs "${rv.netWeight}"`);
+        if (blHasNetWeightCol && isItemCellMismatch(refNw, bv.netWeight, "Net_Weight", equivalencyGroups)) {
+          discrepancies.push(`Net Weight (BL): "${bv.netWeight}" vs "${refNw}"`);
         }
-        if (
-          rv.namaKomoditi !== "-" &&
-          bv.namaKomoditi !== "-" &&
-          normalizeStage1OcrText(rv.namaKomoditi) !== normalizeStage1OcrText(bv.namaKomoditi) &&
-          !isEquivalentMatch(rv.namaKomoditi, bv.namaKomoditi, "Deskripsi_Barang", equivalencyGroups).isMatch
-        ) {
-          discrepancies.push(`Komoditi (BL): "${bv.namaKomoditi}" vs "${rv.namaKomoditi}"`);
+        if (isItemCellMismatch(refKom, bv.namaKomoditi, "Nama_Komoditi", equivalencyGroups)) {
+          discrepancies.push(`Komoditi (BL): "${bv.namaKomoditi}" vs "${refKom}"`);
+        } else if (isItemCellEmpty(bv.namaKomoditi)) {
+          discrepancies.push("Komoditi (BL): wajib ada di B/L");
         }
       }
-    } else if (blIsOneToOne && !pair.bl.present && (pair.inv.present || pair.pl.present)) {
+    } else if (blApplicable && !pair.bl.present && (pair.inv.present || pair.pl.present)) {
       discrepancies.push("Item tidak ditemukan di tabel B/L");
     }
 
@@ -1895,7 +1761,7 @@ export function buildStage1ItemRows(
     let status: FieldMatchStatus = discrepancies.length === 0 ? "MATCH" : "MISMATCH";
     let matchReason =
       discrepancies.length === 0
-        ? hasBlTable && pair.bl.present
+        ? blApplicable && pair.bl.present
           ? "Item sesuai antar Invoice, Packing List & B/L"
           : "Item sesuai antara Invoice & Packing List"
         : discrepancies.join(" • ");
@@ -1933,7 +1799,7 @@ export function buildStage1ItemRows(
       discrepancies,
       primaryDetailId,
       primaryDocCode,
-      blApplicable: hasBlTable,
+      blApplicable,
       invoice: pair.inv,
       pl: pair.pl,
       bl: pair.bl,
@@ -2065,9 +1931,21 @@ export function evaluateBatchComparison(
 
     for (const itemRow of stage1ItemRows) {
       if (itemRow.status === "MISMATCH") {
-        mismatchCountByDoc.Invoice += itemRow.invoice.present || itemRow.pl.present ? 1 : 0;
-        mismatchCountByDoc.PL += itemRow.pl.present || itemRow.invoice.present ? 1 : 0;
-        if (itemRow.blApplicable && itemRow.bl.present) {
+        const hasInvPlDiff =
+          !itemRow.invoice.present ||
+          !itemRow.pl.present ||
+          itemRow.discrepancies.some((d) => !d.includes("(BL)") && !d.includes("tabel B/L"));
+        const hasBlDiff =
+          itemRow.blApplicable &&
+          (!itemRow.bl.present ||
+            itemRow.discrepancies.some((d) => d.includes("(BL)") || d.includes("tabel B/L")));
+        if (hasInvPlDiff || (itemRow.invoice.present && hasBlDiff)) {
+          mismatchCountByDoc.Invoice += 1;
+        }
+        if (hasInvPlDiff || (!itemRow.invoice.present && itemRow.pl.present && hasBlDiff)) {
+          mismatchCountByDoc.PL += 1;
+        }
+        if (hasBlDiff) {
           mismatchCountByDoc.BL += 1;
         }
       }
@@ -2106,18 +1984,26 @@ export function evaluateBatchComparison(
         continue;
       }
 
-      const comparableForDoc = stage1Rows.filter(
-        (r) =>
-          r.isComparable &&
-          r.cells[docCode].applicable &&
-          r.cells[docCode].docPresent &&
-          (r.status === "MATCH" || r.status === "MISMATCH")
-      );
+      const comparableForDoc = stage1Rows.filter((r) => {
+        if (
+          !r.isComparable ||
+          !r.cells[docCode].applicable ||
+          !r.cells[docCode].docPresent ||
+          (r.status !== "MATCH" && r.status !== "MISMATCH")
+        ) {
+          return false;
+        }
+        const rowDef = STAGE1_FIELD_DEFS.find((d) => d.fieldName === r.fieldName);
+        if (rowDef && isStage1DocOptional(rowDef, docCode) && !isStage1CellValuePresent(r.cells[docCode].value)) {
+          return false;
+        }
+        return true;
+      });
       const itemCountForDoc =
         docCode === "Invoice" || docCode === "PL"
           ? stage1ItemRows.length
           : docCode === "BL" && stage1ItemRows.some((r) => r.blApplicable)
-          ? stage1ItemRows.filter((r) => r.blApplicable && r.bl.present).length
+          ? stage1ItemRows.length
           : 0;
       const misCount = mismatchCountByDoc[docCode];
       const totalForDoc = comparableForDoc.length + itemCountForDoc;

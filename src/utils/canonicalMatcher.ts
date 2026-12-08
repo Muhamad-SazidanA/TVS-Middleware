@@ -1,5 +1,4 @@
 import { isEquivalentMatch, type DbEquivalencyGroup } from "./valueEquivalency";
-import { cleanVal, cleanNum } from "./itemMatcher";
 import type { ManualNote } from "~/app/matching/_components/detailTypes";
 import { hasIncompleteBatchDetails } from "./workflowStatus";
 
@@ -99,7 +98,7 @@ export function getFieldVal(
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const strVal = typeof rawVal === "object" && rawVal !== null ? (rawVal as any).value : rawVal;
         if (strVal !== undefined && strVal !== null && String(strVal).trim() !== "") {
-          return String(strVal).trim();
+          return String(strVal);
         }
       }
     }
@@ -113,7 +112,7 @@ export function getFieldVal(
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const strVal = typeof fv === "object" && fv !== null ? (fv as any).value : fv;
             if (strVal !== undefined && strVal !== null && String(strVal).trim() !== "") {
-              return String(strVal).trim();
+              return String(strVal);
             }
           }
         }
@@ -130,7 +129,7 @@ export function getFieldVal(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const strVal = typeof rawVal === "object" && rawVal !== null ? (rawVal as any).value : rawVal;
       if (strVal !== undefined && strVal !== null && String(strVal).trim() !== "") {
-        const transVal = String(strVal).trim();
+        const transVal = String(strVal);
         const origVal = findRawVal();
         return { value: transVal, usedAction: true, originalValue: origVal };
       }
@@ -141,7 +140,7 @@ export function getFieldVal(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const strVal = typeof rawVal === "object" && rawVal !== null ? (rawVal as any).value : rawVal;
       if (strVal !== undefined && strVal !== null && String(strVal).trim() !== "") {
-        const transVal = String(strVal).trim();
+        const transVal = String(strVal);
         const origVal = findRawVal();
         return { value: transVal, usedAction: true, originalValue: origVal };
       }
@@ -160,7 +159,7 @@ export function getFieldVal(
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const strVal = typeof fv === "object" && fv !== null ? (fv as any).value : fv;
           if (strVal !== undefined && strVal !== null && String(strVal).trim() !== "") {
-            const transVal = String(strVal).trim();
+            const transVal = String(strVal);
             const origVal = findRawVal();
             return { value: transVal, usedAction: true, originalValue: origVal };
           }
@@ -176,7 +175,7 @@ export function getFieldVal(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const strVal = typeof rawVal === "object" && rawVal !== null ? (rawVal as any).value : rawVal;
       if (strVal !== undefined && strVal !== null && String(strVal).trim() !== "") {
-        return { value: String(strVal).trim(), usedAction: false };
+        return { value: String(strVal), usedAction: false };
       }
     }
   }
@@ -192,7 +191,7 @@ export function getFieldVal(
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const strVal = typeof fv === "object" && fv !== null ? (fv as any).value : fv;
           if (strVal !== undefined && strVal !== null && String(strVal).trim() !== "") {
-            return { value: String(strVal).trim(), usedAction: false };
+            return { value: String(strVal), usedAction: false };
           }
         }
       }
@@ -283,35 +282,19 @@ export function extractStandardLineItem(
   const desc = getF("desc", "Uraian_Barang", "Description", "Desc", "Part_Desc", "Uraian", "deskripsi barang");
   const qty = getF("qty", "Jumlah_Satuan_Barang", "Jumlah_Satuan_Coil", "Satuan_Coil", "Jumlah_Barang", "QTY", "Jumlah", "qty", "jumlah coil");
   const unit = getF("unit", "Jenis_Satuan", "Unit", "Satuan", "sat");
-  const netWeight = getF("netWeight", "Berat_Bersih_Item", "Jumlah_Satuan_Barang", "Net_Weight", "Total_Net_Weight", "Berat_Bersih", "weight", "net weight", "berat kuantitas", "berat_kuantitas");
-  const grossWeight = getF("grossWeight", "Gross_Weight", "Total_Gross_Weight", "Berat_Kotor", "Berat_Bersih_Item", "gross weight");
-  const price = getF("price", "Harga_Satuan", "Nilai_Pabean", "Price", "Unit_Price", "unit price", "nilai barang");
+  const netWeight = getF("netWeight", "Net_Weight", "Berat_Bersih_Item", "Total_Net_Weight", "Berat_Bersih", "weight", "net weight", "berat kuantitas", "berat_kuantitas");
+  const grossWeight = getF("grossWeight", "Gross_Weight", "Total_Gross_Weight", "Berat_Kotor", "gross weight");
+  const price = getF("price", "Harga_Satuan", "Price", "Unit_Price", "unit price");
   const coilNo = getF("coilNo", "No_Coil", "Coil_No", "Coil_Number", "Marks", "marks", "coil no");
   const heatNo = getF("heatNo", "No_Heat", "Heat_No", "Heat_Number", "heat no");
   const originCriterion = getF("originCriterion", "Kriteria_Asal_Barang", "Origin_Criterion", "kriteria asal barang");
 
-  // Fallback dimension and grade extraction from description text (e.g. Form AK)
-  let finalSize = size;
-  let finalSpec = spec;
-  if (!finalSize && desc) {
-    const dimMatch = desc.match(/(\d+(?:\.\s*[0-9oO]+)?\s*(?:mm)?\s*[xX*×]\s*\d+(?:\.\s*[0-9oO]+)?\s*(?:mm)?\s*[xX*×]\s*[a-zA-Z0-9]+)/i);
-    if (dimMatch && dimMatch[1]) {
-      finalSize = dimMatch[1];
-    }
-  }
-  if (!finalSpec && desc) {
-    const gradeMatch = desc.match(/\b(J[A-Z0-9]{4,10}|SP[A-Z0-9]{3,8})\b/i);
-    if (gradeMatch && gradeMatch[1]) {
-      finalSpec = gradeMatch[1];
-    }
-  }
-
   return {
     itemIndex: index,
     hsCode,
-    partNo: partNo || finalSpec || coilNo || heatNo,
-    spec: finalSpec,
-    size: finalSize,
+    partNo,
+    spec,
+    size,
     desc,
     qty,
     unit,
@@ -373,13 +356,13 @@ export function matchDocumentItemsStrict(
   const isBl = targetDocType.toLowerCase() === "bl" || targetDocType.toLowerCase().includes("lading");
 
   // For Weight List (WL), items represent individual coils.
-  // Verify each coil row has valid coil identifier (and net weight if present in line items).
+  // Verify each coil row has both coil identifier and weight without silent fallbacks.
   if (isWl) {
     for (let t = 0; t < targetItems.length; t++) {
       const tItem = targetItems[t]!;
-      const hasCoil = Boolean(tItem.coilNo || tItem.partNo);
-      const rowHasWeight = Boolean(cleanNum(tItem.netWeight) || cleanNum(tItem.grossWeight));
-      const isMatch = hasCoil;
+      const hasCoil = Boolean((tItem.coilNo && tItem.coilNo.trim()) || (tItem.partNo && tItem.partNo.trim()));
+      const rowHasWeight = Boolean((tItem.netWeight && tItem.netWeight.trim()) || (tItem.grossWeight && tItem.grossWeight.trim()));
+      const isMatch = hasCoil && rowHasWeight;
       results.push({
         pibItemIndex: Math.min(t, Math.max(0, pibItems.length - 1)),
         pibItem: pibItems[Math.min(t, Math.max(0, pibItems.length - 1))] || pibItems[0]!,
@@ -390,8 +373,8 @@ export function matchDocumentItemsStrict(
         hsCodeMatch: true,
         partMatch: hasCoil,
         qtyMatch: true,
-        weightMatch: !tItem.netWeight || rowHasWeight,
-        discrepancies: hasCoil ? [] : [`Nomor coil baris #${t + 1} tidak terdeteksi`],
+        weightMatch: rowHasWeight,
+        discrepancies: isMatch ? [] : [`Data coil baris #${t + 1} tidak lengkap`],
       });
     }
     return results;
@@ -401,7 +384,7 @@ export function matchDocumentItemsStrict(
   if (isBl) {
     for (let t = 0; t < targetItems.length; t++) {
       const tItem = targetItems[t]!;
-      const hasMarks = Boolean(tItem.coilNo || tItem.partNo || tItem.desc);
+      const hasMarks = Boolean((tItem.coilNo && tItem.coilNo.trim()) || (tItem.partNo && tItem.partNo.trim()) || (tItem.desc && tItem.desc.trim()));
       results.push({
         pibItemIndex: 0,
         pibItem: pibItems[0] || {
@@ -433,35 +416,31 @@ export function matchDocumentItemsStrict(
     return results;
   }
 
-  // Helper to determine if an item key matches between PIB and target document
+  const isBlank = (v?: string | null) => !v || v === "-" || !String(v).trim();
+  const isStrictFieldEqual = (a?: string | null, b?: string | null, fieldName?: string) => {
+    if (isBlank(a) || isBlank(b)) return false;
+    return isEquivalentMatch(a, b, fieldName, customRules).isMatch;
+  };
+
+  // Helper to determine if an item key matches between PIB and target document strictly via exact/Kamus matching
   const isKeyMatch = (p: StandardLineItem, t: StandardLineItem) => {
-    // 1. Size / Dimensions match (e.g. 1.0 MM X 821 MM X C vs 1.0x821xC)
-    const pDim = cleanDimension(p.size);
-    const tDim = cleanDimension(t.size);
-    if (pDim && tDim) {
-      if (pDim !== tDim) {
+    // 1. Size / Dimensions exact or Kamus match
+    if (!isBlank(p.size) && !isBlank(t.size)) {
+      if (!isStrictFieldEqual(p.size, t.size, "Ukuran_Barang")) {
         return false;
       }
-      // Sizes match! If both have grade/spec, verify compatibility (allow substring e.g. "JSC270C" in "JSC270C \nBK089112 001")
-      const pSpec = cleanVal(p.spec);
-      const tSpec = cleanVal(t.spec);
       if (
-        pSpec &&
-        tSpec &&
-        pSpec !== tSpec &&
-        !tSpec.includes(pSpec) &&
-        !pSpec.includes(tSpec) &&
-        !isEquivalentMatch(p.spec, t.spec, "GRADE", customRules).isMatch
+        !isBlank(p.spec) &&
+        !isBlank(t.spec) &&
+        !isStrictFieldEqual(p.spec, t.spec, "Spesifikasi_Grade")
       ) {
         return false;
       }
       return true;
     }
 
-    // 2. Part Number / Kode Barang match (exact match)
-    const pPart = cleanVal(p.partNo);
-    const tPart = cleanVal(t.partNo);
-    if (pPart && tPart && pPart === tPart) {
+    // 2. Part Number / Kode Barang exact or Kamus match
+    if (!isBlank(p.partNo) && !isBlank(t.partNo) && isStrictFieldEqual(p.partNo, t.partNo, "Kode_Barang")) {
       return true;
     }
 
@@ -475,7 +454,7 @@ export function matchDocumentItemsStrict(
     const tItem = targetItems[t]!;
     let bestPibIdx = -1;
 
-    // 1. Strict Key (Size / Part / Desc) Match
+    // 1. Strict Key (Size / Part) Match
     for (let p = 0; p < pibItems.length; p++) {
       if (matchedPibIndices.has(p)) continue;
       if (isKeyMatch(pibItems[p]!, tItem)) {
@@ -485,36 +464,29 @@ export function matchDocumentItemsStrict(
     }
 
     // 2. Material Specification / Grade Match
-    if (bestPibIdx === -1 && tItem.spec) {
+    if (bestPibIdx === -1 && !isBlank(tItem.spec)) {
       for (let p = 0; p < pibItems.length; p++) {
         if (matchedPibIndices.has(p)) continue;
-        if (pibItems[p]!.spec && isEquivalentMatch(pibItems[p]!.spec, tItem.spec, "GRADE", customRules).isMatch) {
+        if (!isBlank(pibItems[p]!.spec) && isStrictFieldEqual(pibItems[p]!.spec, tItem.spec, "Spesifikasi_Grade")) {
           bestPibIdx = p;
           break;
         }
       }
     }
 
-    // 3. HS Code + Quantity Match
-    if (bestPibIdx === -1) {
-      const tHsClean = cleanVal(tItem.hsCode);
-      const tQtyClean = cleanNum(tItem.qty);
-      if (tHsClean && tQtyClean) {
-        for (let p = 0; p < pibItems.length; p++) {
-          if (matchedPibIndices.has(p)) continue;
-          const pItem = pibItems[p]!;
-          const pHsClean = cleanVal(pItem.hsCode);
-          const pQtyClean = cleanNum(pItem.qty);
-          if (pHsClean === tHsClean && pQtyClean === tQtyClean) {
-            const pSizeClean = cleanVal(pItem.size);
-            const tSizeClean = cleanVal(tItem.size);
-            if (pSizeClean && tSizeClean && pSizeClean !== tSizeClean) continue;
-            const pPartClean = cleanVal(pItem.partNo);
-            const tPartClean = cleanVal(tItem.partNo);
-            if (pPartClean && tPartClean && pPartClean !== tPartClean) continue;
-            bestPibIdx = p;
-            break;
-          }
+    // 3. HS Code + Quantity Exact Match
+    if (bestPibIdx === -1 && !isBlank(tItem.hsCode) && !isBlank(tItem.qty)) {
+      for (let p = 0; p < pibItems.length; p++) {
+        if (matchedPibIndices.has(p)) continue;
+        const pItem = pibItems[p]!;
+        if (
+          isStrictFieldEqual(pItem.hsCode, tItem.hsCode, "Pos_Tarif") &&
+          isStrictFieldEqual(pItem.qty, tItem.qty, "Jumlah_Barang")
+        ) {
+          if (!isBlank(pItem.size) && !isBlank(tItem.size) && !isStrictFieldEqual(pItem.size, tItem.size, "Ukuran_Barang")) continue;
+          if (!isBlank(pItem.partNo) && !isBlank(tItem.partNo) && !isStrictFieldEqual(pItem.partNo, tItem.partNo, "Kode_Barang")) continue;
+          bestPibIdx = p;
+          break;
         }
       }
     }
@@ -524,65 +496,26 @@ export function matchDocumentItemsStrict(
       matchedTargetIndices.add(t);
       const pItem = pibItems[bestPibIdx]!;
 
-      const pQty = cleanNum(pItem.qty);
-      const tQty = cleanNum(tItem.qty);
-      const qtyMatched = !pQty || !tQty || pQty === tQty;
-
-      const pWeight = cleanNum(pItem.netWeight);
-      const tWeight = cleanNum(tItem.netWeight);
-      const pWNum = parseFloat(pWeight);
-      const tWNum = parseFloat(tWeight);
-      const isWeightConv = !isNaN(pWNum) && !isNaN(tWNum) && pWNum > 0 && tWNum > 0 && (Math.abs(pWNum * 1000 - tWNum) < 1 || Math.abs(tWNum * 1000 - pWNum) < 1);
-      const weightMatched = !pWeight || !tWeight || pWeight === tWeight || isWeightConv;
-
-      const pHsClean = cleanVal(pItem.hsCode);
-      const tHsClean = cleanVal(tItem.hsCode);
-      // HS code match: exact match OR 6-digit sub-heading prefix match (e.g. Form AK 7210.49 vs PIB 72104911)
-      const hsMatched =
-        !pHsClean ||
-        !tHsClean ||
-        pHsClean === tHsClean ||
-        (pHsClean.length >= 6 && tHsClean.length >= 6 && (pHsClean.startsWith(tHsClean.slice(0, 6)) || tHsClean.startsWith(pHsClean.slice(0, 6))));
-
-      const pPart = cleanVal(pItem.partNo);
-      const tPart = cleanVal(tItem.partNo);
-      const isMsDoc = targetDocType.toLowerCase() === "ms" || targetDocType.toLowerCase().includes("mill");
-      const isPartEquivalent =
-        !pPart ||
-        !tPart ||
-        pPart === tPart ||
-        pPart.includes(tPart) ||
-        tPart.includes(pPart) ||
-        (isMsDoc && Boolean(tItem.heatNo)) || // in MS, heatNo is furnace number, not partNo
-        isEquivalentMatch(pItem.partNo, tItem.partNo, "GRADE", customRules).isMatch;
-      const partMatched = isPartEquivalent;
-
-      const pPriceNum = parseFloat(cleanNum(pItem.price) || "0");
-      const tPriceNum = parseFloat(cleanNum(tItem.price) || "0");
-      const pQtyNum = parseFloat(cleanNum(pItem.qty) || "0");
-      // Direct price match OR unit price * qty equals total price (e.g. Invoice $885.61 * 18.36 MT = PIB $16,259.80)
-      const priceDirectMatch = !pPriceNum || !tPriceNum || pPriceNum === tPriceNum;
-      const priceCalcMatch =
-        pQtyNum > 0 &&
-        pPriceNum > 0 &&
-        tPriceNum > 0 &&
-        Math.abs(tPriceNum * pQtyNum - pPriceNum) / pPriceNum < 0.02;
-      const priceMatched = priceDirectMatch || priceCalcMatch;
+      const qtyMatched = isBlank(pItem.qty) || isBlank(tItem.qty) || isStrictFieldEqual(pItem.qty, tItem.qty, "Jumlah_Barang");
+      const weightMatched = isBlank(pItem.netWeight) || isBlank(tItem.netWeight) || isStrictFieldEqual(pItem.netWeight, tItem.netWeight, "Net_Weight");
+      const hsMatched = isBlank(pItem.hsCode) || isBlank(tItem.hsCode) || isStrictFieldEqual(pItem.hsCode, tItem.hsCode, "Pos_Tarif");
+      const partMatched = isBlank(pItem.partNo) || isBlank(tItem.partNo) || isStrictFieldEqual(pItem.partNo, tItem.partNo, "Kode_Barang");
+      const priceMatched = isBlank(pItem.price) || isBlank(tItem.price) || isStrictFieldEqual(pItem.price, tItem.price, "Harga_Satuan");
 
       const discrepancies: string[] = [];
-      if (pHsClean && tHsClean && !hsMatched) {
+      if (!isBlank(pItem.hsCode) && !isBlank(tItem.hsCode) && !hsMatched) {
         discrepancies.push(`HS Code berbeda: PIB "${pItem.hsCode}" ≠ ${targetDocType} "${tItem.hsCode}"`);
       }
-      if (pPart && tPart && !isPartEquivalent) {
+      if (!isBlank(pItem.partNo) && !isBlank(tItem.partNo) && !partMatched) {
         discrepancies.push(`Part No berbeda: PIB "${pItem.partNo}" ≠ ${targetDocType} "${tItem.partNo}"`);
       }
-      if (pQty && tQty && pQty !== tQty) {
+      if (!isBlank(pItem.qty) && !isBlank(tItem.qty) && !qtyMatched) {
         discrepancies.push(`Jumlah Qty berbeda: PIB "${pItem.qty}" ≠ ${targetDocType} "${tItem.qty}"`);
       }
-      if (pWeight && tWeight && pWeight !== tWeight) {
+      if (!isBlank(pItem.netWeight) && !isBlank(tItem.netWeight) && !weightMatched) {
         discrepancies.push(`Berat berbeda: PIB "${pItem.netWeight}" ≠ ${targetDocType} "${tItem.netWeight}"`);
       }
-      if (!priceMatched) {
+      if (!isBlank(pItem.price) && !isBlank(tItem.price) && !priceMatched) {
         discrepancies.push(`Harga satuan berbeda: PIB "${pItem.price}" ≠ ${targetDocType} "${tItem.price}"`);
       }
 
@@ -671,16 +604,18 @@ export function compareFieldStrict(
   customRules?: DbEquivalencyGroup[],
   _isCritical = false
 ): FieldComparisonResult {
-  const sPib = (pibVal || "-").trim();
-  const sComp = (compVal || "-").trim();
+  const rawPibStr = pibVal ?? "";
+  const rawCompStr = compVal ?? "";
+  const isPibBlank = !rawPibStr.trim() || rawPibStr.trim() === "-";
+  const isCompBlank = !rawCompStr.trim() || rawCompStr.trim() === "-";
 
   // Missing values: if both are missing, INFO. If one is present and the other missing, MISMATCH!
-  if (sPib === "-" && sComp === "-") {
+  if (isPibBlank && isCompBlank) {
     return {
       documentType: docType,
       fieldName,
-      pibValue: sPib,
-      targetValue: sComp,
+      pibValue: "-",
+      targetValue: "-",
       status: "INFO",
       isMatch: false,
       usedActionValue: usedAction,
@@ -688,22 +623,27 @@ export function compareFieldStrict(
     };
   }
 
-  if (sPib === "-" || sComp === "-") {
-    const note = sPib === "-"
+  if (isPibBlank || isCompBlank) {
+    const sPibDisp = isPibBlank ? "-" : rawPibStr;
+    const sCompDisp = isCompBlank ? "-" : rawCompStr;
+    const note = isPibBlank
       ? `Field ${fieldName} tidak tercantum pada dokumen PIB acuan`
       : `Field ${fieldName} tidak ditemukan pada ${docType}`;
 
     return {
       documentType: docType,
       fieldName,
-      pibValue: sPib,
-      targetValue: sComp,
+      pibValue: sPibDisp,
+      targetValue: sCompDisp,
       status: "MISMATCH",
       isMatch: false,
       usedActionValue: usedAction,
       notes: note,
     };
   }
+
+  const sPib = rawPibStr;
+  const sComp = rawCompStr;
 
   const eq = isEquivalentMatch(sPib, sComp, fieldName, customRules);
   if (eq.isMatch) {
@@ -791,17 +731,6 @@ export function evaluateCanonicalBatchMatching(
 
   const pibData = parseDocIsi(pibDet.isi);
 
-  // Enrich PIB fields with row 0 item values so single-item matching fields can compare accurately
-  if (Array.isArray(pibData.table) && pibData.table.length > 0) {
-    const row0 = pibData.table[0];
-    if (!pibData.fields.Spesifikasi_Grade && (row0.Spesifikasi_Grade || row0.Spesifikasi_Grade_action)) {
-      pibData.fields.Spesifikasi_Grade = row0.Spesifikasi_Grade_action || row0.Spesifikasi_Grade;
-    }
-    if (!pibData.fields.Ukuran_Barang && (row0.Ukuran_Barang || row0.Ukuran_Barang_action)) {
-      pibData.fields.Ukuran_Barang = row0.Ukuran_Barang_action || row0.Ukuran_Barang;
-    }
-  }
-
   const headerComparison: Record<string, FieldComparisonResult[]> = {};
   const itemComparison: Record<string, MatchedItemResult[]> = {};
   const allFields: FieldComparisonResult[] = [];
@@ -816,7 +745,7 @@ export function evaluateCanonicalBatchMatching(
     const data = parseDocIsi(det.isi);
     const docFields: FieldComparisonResult[] = [];
 
-    // Helper to evaluate and record a header field check
+    // Helper to evaluate and record a header field check strictly from header fields (no table[0] fallback)
     const checkH = (fieldName: string, pibKeys: string[], targetKeys: string[], isCritical = false) => {
       const cleanField = fieldName.toLowerCase().replace(/[^a-z0-9]/g, "");
       const isManualConfirmed = Boolean(
@@ -826,17 +755,11 @@ export function evaluateCanonicalBatchMatching(
         pibData.manualMatches?.[cleanField]?.confirmed
       );
 
-      let targetRes = getFieldVal(data.fields, ...targetKeys);
-      if ((!targetRes.value || targetRes.value === "-") && Array.isArray(data.table) && data.table.length > 0) {
-        targetRes = getFieldVal(data.table[0], ...targetKeys);
-      }
+      const targetRes = getFieldVal(data.fields, ...targetKeys);
 
       // If target field is missing from this supporting doc
       if (!targetRes.value || targetRes.value === "-") {
-        let pibRes = getFieldVal(pibData.fields, ...pibKeys);
-        if ((!pibRes.value || pibRes.value === "-") && Array.isArray(pibData.table) && pibData.table.length > 0) {
-          pibRes = getFieldVal(pibData.table[0], ...pibKeys);
-        }
+        const pibRes = getFieldVal(pibData.fields, ...pibKeys);
         let res = compareFieldStrict(ftRaw, fieldName, pibRes.value, "-", false, customRules, isCritical);
         if (isManualConfirmed) {
           res = {
@@ -854,10 +777,7 @@ export function evaluateCanonicalBatchMatching(
       // Check candidate pibKeys: pick the first one that MATCHES, or fallback to the first candidate that has a value
       let bestRes: FieldComparisonResult | null = null;
       for (const pk of pibKeys) {
-        let candPib = getFieldVal(pibData.fields, pk);
-        if ((!candPib.value || candPib.value === "-") && Array.isArray(pibData.table) && pibData.table.length > 0) {
-          candPib = getFieldVal(pibData.table[0], pk);
-        }
+        const candPib = getFieldVal(pibData.fields, pk);
         if (candPib.value && candPib.value !== "-") {
           const candComparison = compareFieldStrict(
             ftRaw,
@@ -899,45 +819,27 @@ export function evaluateCanonicalBatchMatching(
 
     // ─── Commercial Invoice (CI) ──────────────────────────────────────────────
     if (isInvoiceDoc(ft)) {
-      // 1. Identitas penjual / supplier (Page 1 No. 1)
-      checkH("Identitas_Penjual", ["Identitas_Penjual", "Nama_Penjual", "Nama_Pengirim", "Pengirim", "Supplier"], ["Identitas_Penjual", "Exporter", "Seller", "Shipper", "Supplier", "Nama_Penjual", "Identitas_Supplier"], false);
-      // 2. Nomor invoice (Page 1 No. 2)
-      checkH("No_Invoice", ["No_Invoice", "Invoice_Number", "Nomor_Invoice", "No Invoice"], ["No_Invoice", "Invoice_Number", "Invoice Number", "Nomor_Invoice"], false);
-      // 3. Tanggal invoice (Page 1 No. 3)
-      checkH("Tanggal_Invoice", ["Tanggal_Invoice", "Invoice_Date", "Tanggal Invoice"], ["Tanggal_Invoice", "Invoice_Date", "Invoice Date", "Tanggal"], false);
-      // 4. Valuta (Page 3 No. 22)
-      checkH("Valuta", ["Valuta", "Mata_Uang", "Currency", "Jenis_Valuta"], ["Valuta", "Mata_Uang", "Currency", "Curr"], false);
-      // 5. Incoterms dan lokasi (Page 3 No. 23)
-      checkH("Incoterms_Lokasi", ["Incoterms_Lokasi", "Incoterms", "Ket_FOB", "Cara_Penyerahan", "Terms_of_Delivery"], ["Incoterms_Lokasi", "Incoterms", "Terms_of_Delivery", "Delivery_Terms", "Cara_Penyerahan"], false);
-      // 7. Jumlah coil (Page 3 No. 17)
-      checkH("Jumlah_Coil", ["Jumlah_Coil", "Jumlah", "Jumlah_Kemasan", "Total_Packages"], ["Jumlah_Coil", "Total_Coils", "Jumlah", "QTY", "Total_Packages", "Coils"], true);
-      // 8. Berat Bersih (Page 3 No. 19)
-      checkH("Berat_Bersih", ["Berat_Bersih", "Net_Weight", "Total_Net_Weight"], ["Berat_Bersih", "Net_Weight", "Total_Net_Weight", "Net Weight", "N.W.", "Total_Jumlah_Berat"], true);
-      // 9. Berat Kotor (Page 3 No. 18)
-      checkH("Berat_Kotor", ["Berat_Kotor", "Gross_Weight", "Total_Gross_Weight"], ["Berat_Kotor", "Gross_Weight", "Total_Gross_Weight", "Gross Weight", "G.W."], true);
-      // 10. Uraian barang (Page 1 No. 14)
-      checkH("Uraian_Barang", ["Uraian_Barang", "Deskripsi_Barang", "Description", "Description_of_Goods"], ["Uraian_Barang", "Deskripsi_Barang", "Description", "Commodity", "Item_Description", "Description_of_Goods"], false);
-      // 11. Ukuran barang (Page 2 No. 16)
-      checkH("Ukuran_Barang", ["Ukuran_Barang", "Ukuran", "Size", "Dimension", "Dimensions", "Ukuran_Dimensi"], ["Ukuran_Barang", "Size", "Dimension", "Dimensions", "Ukuran", "Thickness", "Ukuran_Dimensi"], false);
-      // 12. Spesifikasi / grade (Page 2 No. 15)
-      checkH("Spesifikasi_Grade", ["Spesifikasi_Grade", "Spek_Material", "Spesifikasi", "Grade", "Specification"], ["Spesifikasi_Grade", "Spek_Material", "Spesifikasi", "Grade", "Specification", "Steel_Grade"], false);
+      checkH("Identitas_Penjual", ["Identitas_Penjual", "Nama_Penjual"], ["Identitas_Penjual"], false);
+      checkH("No_Invoice", ["No_Invoice"], ["No_Invoice"], false);
+      checkH("Tanggal_Invoice", ["Tanggal_Invoice"], ["Tanggal_Invoice"], false);
+      checkH("Valuta", ["Valuta"], ["Mata_Uang", "Valuta"], false);
+      checkH("Incoterms_Lokasi", ["Incoterms_Lokasi", "Incoterms", "Terms_of_Delivery", "Cara_Penyerahan"], ["Incoterms_Lokasi"], false);
+      checkH("Jumlah_Coil", ["Jumlah_Coil"], ["Jumlah_Coil"], true);
+      checkH("Berat_Bersih", ["Berat_Bersih"], ["Net_Weight"], true);
+      checkH("Berat_Kotor", ["Berat_Kotor"], ["Gross_Weight"], true);
+      checkH("Uraian_Barang", ["Uraian_Barang"], ["Deskripsi_Barang"], false);
+      checkH("Ukuran_Barang", ["Ukuran_Barang"], ["Ukuran_Barang"], false);
+      checkH("Spesifikasi_Grade", ["Spesifikasi_Grade"], ["Spesifikasi"], false);
     }
     // ─── Bill of Lading (BL) ─────────────────────────────────────────────────
     else if (isBlDoc(ft)) {
-      // 1. Identitas PENGIRIM (PIB Page 1 No.1 Identitas PENGIRIM, BL Page 7 No. 3)
-      checkH("Identitas_Pengirim", ["Identitas_Pengirim", "Nama_Pengirim", "Pengirim", "Identitas_Penjual", "Nama_Penjual", "Shipper"], ["Identitas_Pengirim", "Shipper", "Shipping_Marks", "Exporter", "Nama_Pengirim", "Nama_Penjual", "Pengirim"], false);
-      // 2. Pemilik Barang (PIB Page 1 No.3 Pemilik Barang, BL Page 7 No. 4)
-      checkH("Pemilik_Barang", ["Pemilik_Barang", "Nama_Importir", "Importir", "Identitas_Pembeli"], ["Pemilik_Barang", "Consignee", "Nama_Consignee", "Buyer", "Importir", "Customer"], false);
-      // 3. Moda / nama kapal (Shipped Per) (PIB Page 1 No.4 Moda / nama kapal, BL Page 7 No. 6)
-      checkH("Moda", ["Moda", "Nama_Sarana_Pengangkut", "Nama_Sarana_Pengangkutan", "Nama_Kapal", "Vessel_Name"], ["Moda", "Vessel_Name", "Vessel", "Nama_Kapal", "Shipped_Per", "Shipped Per"], false);
-      // 4. Pelabuhan asal (From) (PIB Page 1 No.5 Pelabuhan asal (From), BL Page 7 No. 8)
-      checkH("Pelabuhan_Asal", ["Pelabuhan_Muat", "Pelabuhan_Asal", "Port_of_Loading"], ["Pelabuhan_Asal", "Port_of_Loading", "Pelabuhan_Muat", "Loading_Port", "From"], false);
-      // 5. Pelabuhan tujuan (To) (PIB Page 1 No.6 Pelabuhan tujuan (To), BL Page 7 No. 9)
-      checkH("Pelabuhan_Tujuan", ["Pelabuhan_Tujuan", "Destination", "Pelabuhan_Bongkar"], ["Pelabuhan_Tujuan", "Port_of_Discharge", "Destination", "Pelabuhan_Bongkar", "To"], false);
-      // 6. Nomor B/L (PIB Page 1 No.10 Nomor B/L, BL Page 7 No. 2)
-      checkH("No_BL", ["No_BL", "Nomor_BL", "BL_Number", "Nomor_B/L", "No_B/L", "House_BL_No", "B/L_No", "No_Dokumen", "No_Dokumen_BL", "No_House_BL", "House_BL"], ["No_BL", "BL_Number", "Nomor_BL", "No_B/L", "Sea_Waybill_Number", "Waybill_Number", "House_BL", "No_House_BL", "B/L_No", "Nomor_B/L"], false);
-      // 7. Tanggal B/L (PIB Page 1 No.10 Tanggal B/L, BL Page 7 No. 12)
-      checkH("Tanggal_BL", ["Tanggal_BL", "Tanggal BL", "House_BL_Date", "Date_of_Issue", "Tanggal_B/L", "Master_BL_Date"], ["Tanggal_BL", "Date_of_Issue", "BL_Date", "Shipped_on_Board_Date", "Date", "Tanggal_B/L", "Tanggal", "House_BL_Date"], false);
+      checkH("Identitas_Pengirim", ["Identitas_Pengirim", "Nama_Pengirim"], ["Shipper"], false);
+      checkH("Pemilik_Barang", ["Pemilik_Barang", "Nama_Importir"], ["Consignee"], false);
+      checkH("Moda", ["Moda", "Nama_Sarana_Pengangkut", "Nama_Sarana_Pengangkutan"], ["Vessel_Name"], false);
+      checkH("Pelabuhan_Asal", ["Pelabuhan_Muat", "Pelabuhan_Asal"], ["Pelabuhan_Asal", "Port_of_Loading"], false);
+      checkH("Pelabuhan_Tujuan", ["Pelabuhan_Tujuan"], ["Pelabuhan_Tujuan", "Port_of_Discharge"], false);
+      checkH("No_BL", ["No_BL"], ["No_BL"], false);
+      checkH("Tanggal_BL", ["Tanggal_BL"], ["Tanggal_BL"], false);
     }
 
     headerComparison[ftRaw] = docFields;

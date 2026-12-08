@@ -392,15 +392,14 @@ export default function ComparisonPanel({
       .filter((g) => g.fields.length > 0);
   }, [isStage1Mode, isAllSelected, groups, currentGroup, searchQuery]);
 
-  // Filter Stage 1 item rows (Invoice vs Packing List, plus B/L when BL table exists) by active doc tab & search query
+  // Filter Stage 1 item rows (Invoice | Packing List | B/L) by active doc tab & search query
   const filteredStage1ItemRows = useMemo(() => {
     if (!isStage1Mode || stage1ItemRows.length === 0) return [];
-    const blHasItems = stage1ItemRows.some((ir) => ir.blApplicable);
     const showItemsInTab =
       isAllSelected ||
       activeStage1DocCode === "Invoice" ||
       activeStage1DocCode === "PL" ||
-      (activeStage1DocCode === "BL" && blHasItems);
+      activeStage1DocCode === "BL";
     if (!showItemsInTab) return [];
 
     const q = searchQuery.toLowerCase().trim();
@@ -1642,7 +1641,7 @@ export default function ComparisonPanel({
 
                 {/* Stage 1 Line-Item Table Comparison (Invoice | Packing List | B/L) */}
                 {filteredStage1ItemRows.length > 0 && (() => {
-                  const hasBlItemCol = filteredStage1ItemRows.some((r) => r.blApplicable || r.bl.present);
+                  const hasBlItemCol = true;
                   return (
                   <div className="space-y-3">
                     <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-xs py-2.5 -mx-3.5 px-3.5 border-y border-slate-200/80 shadow-2xs space-y-2">
@@ -1815,9 +1814,13 @@ export default function ComparisonPanel({
                                       )}
                                     </div>
                                     {!side.present ? (
-                                      <div className="text-slate-400 italic">Baris tidak ditemukan</div>
+                                      <div className="text-slate-400 italic">
+                                        {isBlSide && !itemRow.blApplicable
+                                          ? "Dokumen belum diunggah"
+                                          : "Baris tidak ditemukan"}
+                                      </div>
                                     ) : (
-                                      <div className="grid grid-cols-3 gap-x-2 gap-y-1 text-[10.5px]">
+                                      <div className="grid grid-cols-3 gap-x-2 gap-y-1.5 text-[10.5px]">
                                         <div>
                                           <span className="text-slate-400 block text-[9px]">Coil</span>
                                           <span className="font-mono font-semibold text-slate-800">{side.values.jumlahCoil}</span>
@@ -1830,14 +1833,16 @@ export default function ComparisonPanel({
                                           <span className="text-slate-400 block text-[9px]">Gross Wt</span>
                                           <span className="font-mono font-semibold text-slate-800">{side.values.grossWeight}</span>
                                         </div>
-                                        {isBlSide && side.values.namaKomoditi !== "-" && (
-                                          <div className="col-span-3">
-                                            <span className="text-slate-400 block text-[9px]">Komoditi</span>
-                                            <span className="text-slate-700">{side.values.namaKomoditi}</span>
-                                          </div>
-                                        )}
-                                        {(side.values.noSc || side.values.poNumber) && (
+                                        {!isBlSide && (
                                           <>
+                                            <div>
+                                              <span className="text-slate-400 block text-[9px]">Spesifikasi</span>
+                                              <span className="font-mono text-slate-700">{side.values.spesifikasi}</span>
+                                            </div>
+                                            <div className="col-span-2">
+                                              <span className="text-slate-400 block text-[9px]">Ukuran</span>
+                                              <span className="font-mono text-slate-700">{side.values.ukuranBarang}</span>
+                                            </div>
                                             <div>
                                               <span className="text-slate-400 block text-[9px]">No SC</span>
                                               <span className="font-mono text-slate-700">{side.values.noSc || "-"}</span>
@@ -1846,20 +1851,24 @@ export default function ComparisonPanel({
                                               <span className="text-slate-400 block text-[9px]">PO No</span>
                                               <span className="font-mono text-slate-700">{side.values.poNumber || "-"}</span>
                                             </div>
+                                            {code === "Invoice" && (
+                                              <>
+                                                <div>
+                                                  <span className="text-slate-400 block text-[9px]">Harga</span>
+                                                  <span className="font-mono text-slate-700">{side.values.hargaSatuan || "-"}</span>
+                                                </div>
+                                                <div className="col-span-2">
+                                                  <span className="text-slate-400 block text-[9px]">Nilai</span>
+                                                  <span className="font-mono text-slate-700">{side.values.nilaiBarang || "-"}</span>
+                                                </div>
+                                              </>
+                                            )}
                                           </>
                                         )}
-                                        {(side.values.hargaSatuan || side.values.nilaiBarang) && (
-                                          <>
-                                            <div>
-                                              <span className="text-slate-400 block text-[9px]">Harga</span>
-                                              <span className="font-mono text-slate-700">{side.values.hargaSatuan || "-"}</span>
-                                            </div>
-                                            <div className="col-span-2">
-                                              <span className="text-slate-400 block text-[9px]">Nilai</span>
-                                              <span className="font-mono text-slate-700">{side.values.nilaiBarang || "-"}</span>
-                                            </div>
-                                          </>
-                                        )}
+                                        <div className="col-span-3">
+                                          <span className="text-slate-400 block text-[9px]">Komoditi</span>
+                                          <span className="text-slate-700 whitespace-pre-line">{side.values.namaKomoditi}</span>
+                                        </div>
                                       </div>
                                     )}
                                   </div>

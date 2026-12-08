@@ -23,7 +23,7 @@ describe("Line Item Navigation and Dimensional Matching", () => {
     assert.equal(cleanDimension(pibDim), cleanDimension(plDim));
   });
 
-  test("WL line item matching verifies coil numbers without false negative", () => {
+  test("WL line item matching rejects incomplete weightless rows and matches when weight & coil/spec match", () => {
     const pibItems: StandardLineItem[] = [
       {
         itemIndex: 0,
@@ -34,7 +34,7 @@ describe("Line Item Navigation and Dimensional Matching", () => {
         desc: "COLD ROLLED COIL",
         qty: "18.3600",
         unit: "",
-        netWeight: "",
+        netWeight: "18.3600",
         grossWeight: "",
         price: "16,259.80",
         raw: {},
@@ -49,7 +49,7 @@ describe("Line Item Navigation and Dimensional Matching", () => {
         desc: "COLD ROLLED COIL",
         qty: "21.7300",
         unit: "",
-        netWeight: "",
+        netWeight: "21.7300",
         grossWeight: "",
         price: "19,986.38",
         raw: {},
@@ -57,7 +57,7 @@ describe("Line Item Navigation and Dimensional Matching", () => {
       },
     ];
 
-    const wlItems: StandardLineItem[] = [
+    const wlIncompleteItems: StandardLineItem[] = [
       {
         itemIndex: 0,
         hsCode: "",
@@ -72,7 +72,7 @@ describe("Line Item Navigation and Dimensional Matching", () => {
         price: "",
         coilNo: "CRP4030A",
         raw: { No_Coil: "CRP4030A" },
-        usedAction: true,
+        usedAction: false,
       },
       {
         itemIndex: 1,
@@ -88,20 +88,60 @@ describe("Line Item Navigation and Dimensional Matching", () => {
         price: "",
         coilNo: "CRP4030B",
         raw: { No_Coil: "CRP4030B" },
-        usedAction: true,
+        usedAction: false,
       },
     ];
 
-    const results = matchDocumentItemsStrict(pibItems, wlItems, "WL");
-    assert.equal(results.length, 2);
-    assert.equal(results[0]?.isMatch, true);
-    assert.equal(results[1]?.isMatch, true);
-    assert.equal(results[0]?.partMatch, true);
-    assert.equal(results[1]?.partMatch, true);
-    assert.equal(results[0]?.discrepancies.length, 0);
+    // Strict mode: WL with missing weights must NOT falsely match PIB rows that carry qty/weight
+    const incompleteResults = matchDocumentItemsStrict(pibItems, wlIncompleteItems, "WL");
+    assert.equal(incompleteResults.length, 2);
+    assert.equal(incompleteResults[0]?.isMatch, false);
+    assert.equal(incompleteResults[1]?.isMatch, false);
+
+    // When WL carries exact matching weights & Kamus/UI-aligned spec
+    const wlExactItems: StandardLineItem[] = [
+      {
+        itemIndex: 0,
+        hsCode: "",
+        partNo: "JSC270C",
+        spec: "JSC270C",
+        size: "",
+        desc: "",
+        qty: "",
+        unit: "",
+        netWeight: "18.3600",
+        grossWeight: "",
+        price: "",
+        coilNo: "CRP4030A",
+        raw: { No_Coil: "CRP4030A", Berat_Bersih: "18.3600" },
+        usedAction: false,
+      },
+      {
+        itemIndex: 1,
+        hsCode: "",
+        partNo: "JSC270D",
+        spec: "JSC270D",
+        size: "",
+        desc: "",
+        qty: "",
+        unit: "",
+        netWeight: "21.7300",
+        grossWeight: "",
+        price: "",
+        coilNo: "CRP4030B",
+        raw: { No_Coil: "CRP4030B", Berat_Bersih: "21.7300" },
+        usedAction: false,
+      },
+    ];
+
+    const exactResults = matchDocumentItemsStrict(pibItems, wlExactItems, "WL");
+    assert.equal(exactResults.length, 2);
+    assert.equal(exactResults[0]?.isMatch, true);
+    assert.equal(exactResults[1]?.isMatch, true);
+    assert.equal(exactResults[0]?.discrepancies.length, 0);
   });
 
-  test("MS line item matching does not falsely mismatch on heat number", () => {
+  test("MS line item matching rejects uncleaned OCR dimension mismatch and matches after UI Data Action/Kamus without heat-number false mismatch", () => {
     const pibItems: StandardLineItem[] = [
       {
         itemIndex: 0,
@@ -120,7 +160,7 @@ describe("Line Item Navigation and Dimensional Matching", () => {
       },
     ];
 
-    const msItems: StandardLineItem[] = [
+    const msRawItems: StandardLineItem[] = [
       extractStandardLineItem(
         {
           Ukuran: "1.0x821xC",
@@ -132,13 +172,31 @@ describe("Line Item Navigation and Dimensional Matching", () => {
       ),
     ];
 
-    const results = matchDocumentItemsStrict(pibItems, msItems, "MS");
-    assert.equal(results.length, 1);
-    assert.equal(results[0]?.isMatch, true);
-    assert.equal(results[0]?.discrepancies.length, 0);
+    // Strict mode: unformatted MS ("1.0x821xC") must not silently auto-match "1.0 MM X 821 MM X C"
+    const rawResults = matchDocumentItemsStrict(pibItems, msRawItems, "MS");
+    assert.equal(rawResults.length, 1);
+    assert.equal(rawResults[0]?.isMatch, false);
+
+    // After UI Data Action on Ukuran & matching spec (or Kamus), No_Heat does not break matching
+    const msActionItems: StandardLineItem[] = [
+      extractStandardLineItem(
+        {
+          Ukuran: "1.0x821xC",
+          Ukuran_action: "1.0 MM X 821 MM X C",
+          No_Heat: "SP03890",
+          Komposisi_Kimia: "0.0172 0.003 0.190 0.0065 0.0062",
+        },
+        0,
+        "ms"
+      ),
+    ];
+    const cleanResults = matchDocumentItemsStrict(pibItems, msActionItems, "MS");
+    assert.equal(cleanResults.length, 1);
+    assert.equal(cleanResults[0]?.isMatch, true);
+    assert.equal(cleanResults[0]?.discrepancies.length, 0);
   });
 
-  test("Invoice line item matching handles unit price multiplied by quantity", () => {
+  test("Invoice line item matching preserves raw OCR noise/unit price (strict mismatch) and matches when UI Data Action provides cleaned fields", () => {
     const pibItems: StandardLineItem[] = [
       {
         itemIndex: 0,
@@ -157,7 +215,7 @@ describe("Line Item Navigation and Dimensional Matching", () => {
       },
     ];
 
-    const invItems: StandardLineItem[] = [
+    const invRawItems: StandardLineItem[] = [
       extractStandardLineItem(
         {
           Spesifikasi: "JSC270C \nBK089112 001",
@@ -169,13 +227,33 @@ describe("Line Item Navigation and Dimensional Matching", () => {
       ),
     ];
 
-    const results = matchDocumentItemsStrict(pibItems, invItems, "Invoice");
-    assert.equal(results.length, 1);
-    assert.equal(results[0]?.isMatch, true);
-    assert.equal(results[0]?.discrepancies.length, 0);
+    // Strict mode: does not silently strip SC from Spesifikasi, fix "1. OMM", or compute price * qty
+    const rawResults = matchDocumentItemsStrict(pibItems, invRawItems, "Invoice");
+    assert.equal(rawResults.length, 1);
+    assert.equal(rawResults[0]?.isMatch, false);
+
+    // With explicit UI Data Actions supplying cleaned exact values (preserving raw values untouched)
+    const invCleanItems: StandardLineItem[] = [
+      extractStandardLineItem(
+        {
+          Spesifikasi: "JSC270C \nBK089112 001",
+          Spesifikasi_action: "JSC270C",
+          Ukuran_Barang: "1. OMM X 821MM X C",
+          Ukuran_Barang_action: "1.0 MM X 821 MM X C",
+          Nilai_Barang: "16,259.80",
+        },
+        0,
+        "invoice"
+      ),
+    ];
+
+    const cleanResults = matchDocumentItemsStrict(pibItems, invCleanItems, "Invoice");
+    assert.equal(cleanResults.length, 1);
+    assert.equal(cleanResults[0]?.isMatch, true);
+    assert.equal(cleanResults[0]?.discrepancies.length, 0);
   });
 
-  test("Form AK extracts dimension & grade from description and matches 6-digit HS code", () => {
+  test("Form AK does not silently regex-extract dimension/spec from Deskripsi_Barang or truncate 6-digit HS codes", () => {
     const pibItems: StandardLineItem[] = [
       {
         itemIndex: 0,
@@ -186,7 +264,7 @@ describe("Line Item Navigation and Dimensional Matching", () => {
         desc: "GALVANNEALED COIL",
         qty: "32.2600",
         unit: "",
-        netWeight: "",
+        netWeight: "32.2600",
         grossWeight: "",
         price: "31,111.54",
         raw: {},
@@ -204,13 +282,31 @@ describe("Line Item Navigation and Dimensional Matching", () => {
     };
 
     const akItem = extractStandardLineItem(akRaw, 0, "ak");
-    assert.equal(cleanDimension(akItem.size), "0.8x725xc");
-    assert.equal(akItem.spec, "JAC270C");
+    // Strict extraction must NOT synthesize size or spec from Deskripsi_Barang text
+    assert.equal(akItem.size, "");
+    assert.equal(akItem.spec, "");
+    assert.equal(akItem.hsCode, "7210.49");
 
-    const results = matchDocumentItemsStrict(pibItems, [akItem], "AK");
-    assert.equal(results.length, 1);
-    assert.equal(results[0]?.isMatch, true);
-    assert.equal(results[0]?.discrepancies.length, 0);
+    const rawResults = matchDocumentItemsStrict(pibItems, [akItem], "AK");
+    assert.equal(rawResults.length, 1);
+    assert.equal(rawResults[0]?.isMatch, false);
+
+    // When UI Data Actions map/clean HS, Desc, Qty, and Weight explicitly
+    const akClean = extractStandardLineItem(
+      {
+        ...akRaw,
+        HS_Code_action: "72104911",
+        Deskripsi_Barang_action: "GALVANNEALED COIL",
+        Qty: "32.2600",
+        Berat_Kuantitas_action: "32.2600",
+      },
+      0,
+      "ak"
+    );
+    const cleanResults = matchDocumentItemsStrict(pibItems, [akClean], "AK");
+    assert.equal(cleanResults.length, 1);
+    assert.equal(cleanResults[0]?.isMatch, true);
+    assert.equal(cleanResults[0]?.discrepancies.length, 0);
   });
 
   test("PIB and supporting document multi-page routing is correct", () => {

@@ -770,6 +770,7 @@ async function handleExcelExport(opts: ExportQueryOptions) {
               return `${v.namaKomoditi} | Coil: ${v.jumlahCoil} | NW: ${v.netWeight} | GW: ${v.grossWeight}`;
             }
             const parts = [
+              v.namaKomoditi,
               v.spesifikasi,
               v.ukuranBarang,
               `Coil: ${v.jumlahCoil}`,
@@ -786,11 +787,29 @@ async function handleExcelExport(opts: ExportQueryOptions) {
           stage1Items.forEach((ir) => {
             const isItemMatch = ir.status === "MATCH";
             const isItemMismatch = ir.status === "MISMATCH";
+            const isItemBlank = (s?: string) => !s || s === "-" || s === "Tidak ada di dokumen ini";
             const invLabel = ir.invoice.present ? ir.invoice.values.spesifikasi : ir.pl.values.spesifikasi;
             const sizeLabel = ir.invoice.present ? ir.invoice.values.ukuranBarang : ir.pl.values.ukuranBarang;
-            const kuncianItemVal = ir.invoice.present
-              ? `${ir.invoice.values.jumlahCoil} coil | NW ${ir.invoice.values.netWeight} | GW ${ir.invoice.values.grossWeight}`
-              : `${ir.pl.values.jumlahCoil} coil | NW ${ir.pl.values.netWeight} | GW ${ir.pl.values.grossWeight}`;
+            const kCoil = !isItemBlank(ir.invoice.values.jumlahCoil)
+              ? ir.invoice.values.jumlahCoil
+              : ir.pl.values.jumlahCoil;
+            const kNw = !isItemBlank(ir.invoice.values.netWeight)
+              ? ir.invoice.values.netWeight
+              : ir.pl.values.netWeight;
+            const kGw = !isItemBlank(ir.invoice.values.grossWeight)
+              ? ir.invoice.values.grossWeight
+              : !isItemBlank(ir.pl.values.grossWeight)
+              ? ir.pl.values.grossWeight
+              : ir.bl.values.grossWeight;
+            const kuncianItemVal = `${kCoil} coil | NW ${kNw} | GW ${kGw}`;
+            const kuncianItemSrc =
+              ir.invoice.present && !isItemBlank(ir.invoice.values.grossWeight)
+                ? "Invoice (Prioritas Default)"
+                : ir.invoice.present && !isItemBlank(ir.pl.values.grossWeight)
+                ? "Invoice + PL (GW)"
+                : ir.invoice.present
+                ? "Invoice (Prioritas Default)"
+                : "Packing List (Fallback)";
             const itemCells: Array<string | number> = [
               `#${ir.number}`,
               `Item #${ir.number} (${invLabel} / ${sizeLabel})`,
@@ -799,7 +818,7 @@ async function handleExcelExport(opts: ExportQueryOptions) {
               formatItemSide(ir.bl, true),
               isItemMatch ? "Match" : "Mismatch",
               kuncianItemVal,
-              ir.invoice.present ? "Invoice (Prioritas Default)" : "Packing List (Fallback)",
+              kuncianItemSrc,
             ];
             if (!isCleanMode) {
               itemCells.push(ir.matchReason || (isItemMatch ? "Item sesuai" : "Item berbeda"));

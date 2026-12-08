@@ -171,13 +171,15 @@ export function isEquivalentMatch(
     return { isMatch: false };
   }
 
-  const cleanA = String(valA).trim();
-  const cleanB = String(valB).trim();
+  const rawA = String(valA);
+  const rawB = String(valB);
+  const cleanA = rawA.trim();
+  const cleanB = rawB.trim();
 
-  if (!cleanA || !cleanB) return { isMatch: false };
+  if (!cleanA || !cleanB || cleanA === "-" || cleanB === "-") return { isMatch: false };
 
-  // 1. Direct exact match (case-insensitive)
-  if (cleanA.toLowerCase() === cleanB.toLowerCase()) {
+  // 1. Direct exact match (case-insensitive, without trimming whitespace or normalizing punctuation)
+  if (rawA.toLowerCase() === rawB.toLowerCase()) {
     return { isMatch: true };
   }
 
