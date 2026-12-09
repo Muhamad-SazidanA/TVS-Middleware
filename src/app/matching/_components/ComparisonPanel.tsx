@@ -27,9 +27,17 @@ import type {
   DocumentComparisonGroup,
   FieldChangeEvent,
   ManualNote,
+  Stage1AlignedItemRowModel,
   Stage1AlignedRowModel,
+  Stage1BlSummaryRowModel,
   Stage1CellData,
 } from "./detailTypes";
+import Stage1LineItemsTables, {
+  doesStage1ItemRowBelongToDoc,
+  filterStage1BlSummaryRows,
+  filterStage1ItemRows,
+  type Stage1SpreadsheetRow,
+} from "./Stage1LineItemsTables";
 import {
   STAGE1_DOC_LABELS,
   STAGE1_DOC_ORDER,
@@ -98,6 +106,10 @@ export interface ComparisonPanelProps {
   groups: DocumentComparisonGroup[];
   stage1Rows?: Stage1AlignedRowModel[];
   stage1TableRows?: Stage1AlignedRowModel[];
+  stage1ItemRows?: Stage1AlignedItemRowModel[];
+  stage1BlSummaryRows?: Stage1BlSummaryRowModel[];
+  isTableFullWidth?: boolean;
+  onTableFullWidthChange?: (isFullWidth: boolean) => void;
   stage1Kuncian?: Stage1KuncianResolutionResult;
   onSelectKuncianSource?: (fieldName: string, sourceDoc: Stage1DocCode) => Promise<void> | void;
   updatingKuncianKey?: string | null;
@@ -137,7 +149,10 @@ export default function ComparisonPanel({
   pibDoc,
   groups,
   stage1Rows = [],
-  stage1TableRows = [],
+  stage1ItemRows = [],
+  stage1BlSummaryRows = [],
+  isTableFullWidth = false,
+  onTableFullWidthChange,
   stage1Kuncian,
   onSelectKuncianSource,
   updatingKuncianKey = null,
@@ -238,11 +253,68 @@ export default function ComparisonPanel({
     fieldLabel: string;
     docLabel: string;
     currentValue: string;
-    targetLevel?: "field" | "table";
+    targetLevel?: "field" | "table" | "table_cell";
+    tableIndex?: number;
   } | null>(null);
   const [editValue, setEditValue] = useState<string>("");
   const [isSavingEdit, setIsSavingEdit] = useState<boolean>(false);
   const [editError, setEditError] = useState<string | null>(null);
+  const [fullWidthTableId, setFullWidthTableId] = useState<string | null>(null);
+  const [isHeaderSectionOpen, setIsHeaderSectionOpen] = useState<boolean>(true);
+  const [isTableSectionOpen, setIsTableSectionOpen] = useState<boolean>(true);
+  const [isBulkApprovingTable, setIsBulkApprovingTable] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!isTableFullWidth && fullWidthTableId !== null) {
+      setFullWidthTableId(null);
+    }
+  }, [isTableFullWidth, fullWidthTableId]);
+
+  const handleToggleTableFullWidth = (tableId: string | null) => {
+    setFullWidthTableId(tableId);
+    onTableFullWidthChange?.(Boolean(tableId));
+  };
+
+  const handleBulkApproveTableRows = async (
+    rows: Stage1SpreadsheetRow[],
+    tableTitle: string
+  ) => {
+    if (isReadOnly || isBulkApprovingTable || rows.length === 0) return;
+    setIsBulkApprovingTable(true);
+    try {
+      const res = await fetch(`/api/batches/${batchId}/manual-match`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          bulk: true,
+          docCode: rows[0]?.docCode || "ALL",
+          fields: rows.map((r) => ({
+            fieldId: r.rowId,
+            fieldName: r.rowId,
+            fieldLabel: `Baris #${r.number} (${tableTitle})`,
+            docCode: r.docCode,
+            detailId: r.detailId || r.primaryDetailId,
+          })),
+        }),
+      });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson.error || "Gagal menyetujui baris tabel.");
+      }
+      if (onManualMatchToggled) {
+        onManualMatchToggled(`${rows.length} baris ${tableTitle}`, true);
+      } else {
+        onFieldUpdated(0, tableTitle, "");
+      }
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error ? err.message : "Gagal menyetujui baris tabel.",
+        "error"
+      );
+    } finally {
+      setIsBulkApprovingTable(false);
+    }
+  };
 
   // Manual note dialog state
   const [noteDialog, setNoteDialog] = useState<{
@@ -321,6 +393,7 @@ export default function ComparisonPanel({
 
   // References for scrolling
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const tableRowRefs = useRef<Record<string, HTMLTableRowElement | null>>({});
   const groupRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const lastCycledFieldIdRef = useRef<string | null>(null);
@@ -392,41 +465,44 @@ export default function ComparisonPanel({
       .filter((g) => g.fields.length > 0);
   }, [isStage1Mode, isAllSelected, groups, currentGroup, searchQuery]);
 
-  // Filter Stage 1 Table rows (10 canonical Table cards) by active doc tab and search query
-  const filteredStage1TableRows = useMemo(() => {
-    if (!isStage1Mode || stage1TableRows.length === 0) return [];
-    const tabFiltered =
-      isAllSelected || !activeStage1DocCode
-        ? stage1TableRows
-        : stage1TableRows.filter((row) => row.cells[activeStage1DocCode].applicable);
-
-    const q = searchQuery.toLowerCase().trim();
-    if (!q) return tabFiltered;
-
-    return tabFiltered.filter(
-      (row) =>
-        row.label.toLowerCase().includes(q) ||
-        row.fieldName.toLowerCase().includes(q) ||
-        row.number.toLowerCase().includes(q) ||
-        row.cells.Invoice.value.toLowerCase().includes(q) ||
-        row.cells.PL.value.toLowerCase().includes(q) ||
-        row.cells.BL.value.toLowerCase().includes(q)
+  // Filter Stage 1 line-item rows (per-row) & B/L summary rows by active doc tab and search query
+  const filteredStage1ItemRows = useMemo(() => {
+    if (!isStage1Mode || stage1ItemRows.length === 0) return [];
+    return filterStage1ItemRows(
+      stage1ItemRows,
+      isAllSelected ? null : activeStage1DocCode,
+      searchQuery
     );
-  }, [isStage1Mode, stage1TableRows, isAllSelected, activeStage1DocCode, searchQuery]);
+  }, [isStage1Mode, stage1ItemRows, isAllSelected, activeStage1DocCode, searchQuery]);
+
+  const filteredStage1BlSummaryRows = useMemo(() => {
+    if (!isStage1Mode || stage1BlSummaryRows.length === 0) return [];
+    return filterStage1BlSummaryRows(
+      stage1BlSummaryRows,
+      isAllSelected ? null : activeStage1DocCode,
+      searchQuery
+    );
+  }, [isStage1Mode, stage1BlSummaryRows, isAllSelected, activeStage1DocCode, searchQuery]);
 
   const stage1SummaryCounts = useMemo(() => {
-    const combined = [...stage1Rows, ...stage1TableRows];
-    const matched = combined.filter((r) => r.status === "MATCH").length;
-    const mismatched = combined.filter((r) => r.status === "MISMATCH").length;
-    const info = combined.filter((r) => r.status === "NEUTRAL").length;
+    const headerMatched = stage1Rows.filter((r) => r.status === "MATCH").length;
+    const headerMismatched = stage1Rows.filter((r) => r.status === "MISMATCH").length;
+    const headerInfo = stage1Rows.filter((r) => r.status === "NEUTRAL").length;
+    const itemMatched = stage1ItemRows.filter((r) => r.status === "MATCH").length;
+    const itemMismatched = stage1ItemRows.filter((r) => r.status === "MISMATCH").length;
+    const blSumMatched = stage1BlSummaryRows.filter((r) => r.status === "MATCH").length;
+    const blSumMismatched = stage1BlSummaryRows.filter((r) => r.status === "MISMATCH").length;
+    const matched = headerMatched + itemMatched + blSumMatched;
+    const mismatched = headerMismatched + itemMismatched + blSumMismatched;
+    const info = headerInfo;
     return {
       matched,
       mismatched,
       info,
       comparableTotal: matched + mismatched,
-      total: combined.length,
+      total: stage1Rows.length + stage1ItemRows.length + stage1BlSummaryRows.length,
     };
-  }, [stage1Rows, stage1TableRows]);
+  }, [stage1Rows, stage1ItemRows, stage1BlSummaryRows]);
 
   const totalAllFieldsCount = useMemo(() => {
     if (isStage1Mode) return stage1SummaryCounts.comparableTotal;
@@ -456,35 +532,55 @@ export default function ComparisonPanel({
 
   const tabItems = useMemo(() => {
     if (isStage1Mode) {
-      const combined = [...stage1Rows, ...stage1TableRows];
+      const totalAllCount =
+        stage1Rows.length + stage1ItemRows.length + stage1BlSummaryRows.length;
       const anyMismatch = stage1SummaryCounts.mismatched > 0;
       return [
         {
           code: "ALL",
           label: "Semua",
-          count: combined.length,
+          count: totalAllCount,
           isMatch: !anyMismatch,
           isActive: isAllSelected,
           title: `Semua: ${stage1Rows.length} field header${
-            stage1TableRows.length > 0 ? ` + ${stage1TableRows.length} field table` : ""
+            stage1ItemRows.length + stage1BlSummaryRows.length > 0
+              ? ` + ${stage1ItemRows.length + stage1BlSummaryRows.length} baris tabel`
+              : ""
           } Stage 1`,
         },
         ...STAGE1_DOC_ORDER.map((docCode) => {
-          const docRows = combined.filter((r) => r.cells[docCode].applicable);
-          const docMismatches = docRows.filter(
+          const docHeaderRows = stage1Rows.filter((r) => r.cells[docCode].applicable);
+          const docItemRows = stage1ItemRows.filter((r) =>
+            doesStage1ItemRowBelongToDoc(r, docCode)
+          );
+          const docBlSummaryRows = docCode === "BL" ? stage1BlSummaryRows : [];
+          const headerMismatches = docHeaderRows.filter(
             (r) =>
               r.status === "MISMATCH" &&
               (!r.disagreeingDocs || r.disagreeingDocs.includes(docCode))
           ).length;
+          const itemMismatches = docItemRows.filter(
+            (r) =>
+              r.status === "MISMATCH" &&
+              (!r.disagreeingDocs || r.disagreeingDocs.includes(docCode))
+          ).length;
+          const blSummaryMismatches = docBlSummaryRows.filter(
+            (sr) => sr.status === "MISMATCH"
+          ).length;
+          const docMismatches = headerMismatches + itemMismatches + blSummaryMismatches;
+          const totalDocCount =
+            docHeaderRows.length + docItemRows.length + docBlSummaryRows.length;
           const isDocMatch = docMismatches === 0;
           const label = STAGE1_DOC_LABELS[docCode];
           return {
             code: docCode,
             label,
-            count: docRows.length,
+            count: totalDocCount,
             isMatch: isDocMatch,
             isActive: !isAllSelected && activeStage1DocCode === docCode,
-            title: `${label}: ${docRows.length} field (${
+            title: `${label}: ${docHeaderRows.length} field + ${
+              docItemRows.length + docBlSummaryRows.length
+            } baris tabel (${
               isDocMatch ? "Semua Match" : `${docMismatches} Mismatch`
             })`,
           };
@@ -521,7 +617,8 @@ export default function ComparisonPanel({
   }, [
     isStage1Mode,
     stage1Rows,
-    stage1TableRows,
+    stage1ItemRows,
+    stage1BlSummaryRows,
     stage1SummaryCounts.mismatched,
     activeStage1DocCode,
     groups,
@@ -530,10 +627,10 @@ export default function ComparisonPanel({
     currentGroup,
   ]);
 
-  // Auto-scroll to active field card
+  // Auto-scroll to active field card or table row
   useEffect(() => {
     if (activeFieldId) {
-      const el = cardRefs.current[activeFieldId];
+      const el = cardRefs.current[activeFieldId] || tableRowRefs.current[activeFieldId];
       const block = pendingScrollBlockRef.current;
       pendingScrollBlockRef.current = "nearest";
       if (el) {
@@ -553,7 +650,7 @@ export default function ComparisonPanel({
 
   const allVisibleMismatchTargets = useMemo<MismatchNavTarget[]>(() => {
     if (isStage1Mode) {
-      return [...filteredStage1Rows, ...filteredStage1TableRows]
+      const headerTargets = filteredStage1Rows
         .filter((r) => r.status === "MISMATCH")
         .map((row) => {
           const preferredCell =
@@ -572,6 +669,37 @@ export default function ComparisonPanel({
             page: preferredCell?.bbox?.page || preferredCell?.page || 1,
           };
         });
+
+      const itemTargets = filteredStage1ItemRows
+        .filter((r) => r.status === "MISMATCH")
+        .map((row) => {
+          const docCode =
+            (activeStage1DocCode &&
+              (activeStage1DocCode === "Invoice"
+                ? row.invoice.present
+                : activeStage1DocCode === "PL"
+                ? row.pl.present
+                : row.bl.present) &&
+              activeStage1DocCode) ||
+            (row.invoice.present ? "Invoice" : row.pl.present ? "PL" : "BL");
+          const side =
+            docCode === "Invoice" ? row.invoice : docCode === "PL" ? row.pl : row.bl;
+          return {
+            fieldId: row.id,
+            docCode,
+            page: side.page || 1,
+          };
+        });
+
+      const blSummaryTargets = filteredStage1BlSummaryRows
+        .filter((sr) => sr.status === "MISMATCH")
+        .map((sr) => ({
+          fieldId: sr.id,
+          docCode: "BL",
+          page: sr.bl.page || 1,
+        }));
+
+      return [...headerTargets, ...itemTargets, ...blSummaryTargets];
     }
 
     return filteredGroups.flatMap((group) =>
@@ -588,7 +716,14 @@ export default function ComparisonPanel({
           return { fieldId: field.id, docCode, page };
         })
     );
-  }, [isStage1Mode, filteredStage1Rows, filteredStage1TableRows, activeStage1DocCode, filteredGroups]);
+  }, [
+    isStage1Mode,
+    filteredStage1Rows,
+    filteredStage1ItemRows,
+    filteredStage1BlSummaryRows,
+    activeStage1DocCode,
+    filteredGroups,
+  ]);
 
   const handleCycleMismatchTargets = (targets: MismatchNavTarget[]) => {
     const next = getNextMismatchTarget(
@@ -603,7 +738,7 @@ export default function ComparisonPanel({
     onSelectField(next.fieldId, next.docCode);
     onNavigateToDoc?.(next.docCode, next.page);
 
-    const el = cardRefs.current[next.fieldId];
+    const el = cardRefs.current[next.fieldId] || tableRowRefs.current[next.fieldId];
     if (el) {
       el.scrollIntoView({
         behavior: "smooth",
@@ -623,7 +758,8 @@ export default function ComparisonPanel({
       fieldLabel: string;
       docLabel: string;
       currentValue: string;
-      targetLevel?: "field" | "table";
+      targetLevel?: "field" | "table" | "table_cell";
+      tableIndex?: number;
     }
   ) => {
     e.stopPropagation();
@@ -644,6 +780,7 @@ export default function ComparisonPanel({
       docLabel: params.docLabel,
       currentValue: cleanVal,
       targetLevel: params.targetLevel,
+      tableIndex: params.tableIndex,
     });
     setEditValue(cleanVal);
     setEditError(null);
@@ -686,6 +823,9 @@ export default function ComparisonPanel({
           fieldName: editingField.fieldName,
           newValue: editValue,
           oldValue: editingField.currentValue,
+          ...(editingField.tableIndex !== undefined
+            ? { tableIndex: editingField.tableIndex }
+            : {}),
           ...(editingField.targetLevel ? { targetLevel: editingField.targetLevel } : {}),
         }),
       });
@@ -1330,7 +1470,7 @@ export default function ComparisonPanel({
               const hasMismatch = isStage1Mode
                 ? isAllSelected
                   ? stage1SummaryCounts.mismatched > 0
-                  : [...filteredStage1Rows, ...filteredStage1TableRows].some(
+                  : [...filteredStage1Rows, ...filteredStage1ItemRows, ...filteredStage1BlSummaryRows].some(
                       (r) =>
                         r.status === "MISMATCH" &&
                         (!activeStage1DocCode ||
@@ -1542,9 +1682,11 @@ export default function ComparisonPanel({
       </div>
 
       {/* 2. Scrollable Body */}
-      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-3.5 pb-4 pt-0 space-y-6 bg-slate-50/40">
+      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto overflow-x-hidden px-3.5 pb-4 pt-0 space-y-6 bg-slate-50/40">
         {isStage1Mode ? (
-          filteredStage1Rows.length === 0 && filteredStage1TableRows.length === 0 ? (
+          filteredStage1Rows.length === 0 &&
+          filteredStage1ItemRows.length === 0 &&
+          filteredStage1BlSummaryRows.length === 0 ? (
             <div className="p-8 text-center text-slate-400 italic text-xs bg-white rounded-xl border border-dashed border-slate-200 mt-3.5">
               Tidak ada field Stage 1 yang sesuai dengan kata kunci pencarian.
             </div>
@@ -1552,14 +1694,19 @@ export default function ComparisonPanel({
             const visibleMatchCount = filteredStage1Rows.filter((r) => r.status === "MATCH").length;
             const visibleMismatchCount = filteredStage1Rows.filter((r) => r.status === "MISMATCH").length;
             const visibleInfoCount = filteredStage1Rows.filter((r) => r.status === "NEUTRAL").length;
-            const tableMatchCount = filteredStage1TableRows.filter((r) => r.status === "MATCH").length;
-            const tableMismatchCount = filteredStage1TableRows.filter((r) => r.status === "MISMATCH").length;
-            const tableInfoCount = filteredStage1TableRows.filter((r) => r.status === "NEUTRAL").length;
+            const tableMatchCount =
+              filteredStage1ItemRows.filter((r) => r.status === "MATCH").length +
+              filteredStage1BlSummaryRows.filter((r) => r.status === "MATCH").length;
+            const tableMismatchCount =
+              filteredStage1ItemRows.filter((r) => r.status === "MISMATCH").length +
+              filteredStage1BlSummaryRows.filter((r) => r.status === "MISMATCH").length;
             const headerMismatchTargets = allVisibleMismatchTargets.filter((t) =>
               filteredStage1Rows.some((r) => r.id === t.fieldId)
             );
-            const tableMismatchTargets = allVisibleMismatchTargets.filter((t) =>
-              filteredStage1TableRows.some((r) => r.id === t.fieldId)
+            const tableMismatchTargets = allVisibleMismatchTargets.filter(
+              (t) =>
+                filteredStage1ItemRows.some((r) => r.id === t.fieldId) ||
+                filteredStage1BlSummaryRows.some((sr) => sr.id === t.fieldId)
             );
             return (
               <div className="space-y-6">
@@ -1568,14 +1715,24 @@ export default function ComparisonPanel({
                     {/* Sticky Stage 1 Header Sub-header & Column Strip */}
                     <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-xs py-2.5 -mx-3.5 px-3.5 border-b border-slate-200/80 shadow-2xs space-y-2">
                       <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setIsHeaderSectionOpen((prev) => !prev)}
+                          className="flex items-center gap-2 cursor-pointer group"
+                          aria-expanded={isHeaderSectionOpen}
+                        >
                           <span className="font-bold text-[10px] uppercase tracking-wider text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
                             Stage 1
                           </span>
-                          <span className="text-xs font-semibold text-slate-700">
+                          <span className="text-xs font-semibold text-slate-700 group-hover:text-slate-900">
                             Header ({filteredStage1Rows.length} field sejajar)
                           </span>
-                        </div>
+                          <ChevronDown
+                            className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${
+                              isHeaderSectionOpen ? "rotate-180" : ""
+                            }`}
+                          />
+                        </button>
                         <div className="flex items-center gap-1.5 text-xs font-semibold">
                           <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full">
                             {visibleMatchCount} Match
@@ -1602,34 +1759,49 @@ export default function ComparisonPanel({
                           )}
                         </div>
                       </div>
-                      <div className="hidden md:grid md:grid-cols-3 gap-2 text-[10.5px] font-semibold text-slate-500 pt-1 border-t border-slate-100">
-                        {STAGE1_DOC_ORDER.map((docCode) => (
-                          <div key={docCode} className="px-2 py-0.5 rounded bg-slate-50 border border-slate-200/70 text-center text-slate-700">
-                            {STAGE1_DOC_LABELS[docCode]}
-                          </div>
-                        ))}
-                      </div>
+                      {isHeaderSectionOpen && (
+                        <div className="hidden md:grid md:grid-cols-3 gap-2 text-[10.5px] font-semibold text-slate-500 pt-1 border-t border-slate-100">
+                          {STAGE1_DOC_ORDER.map((docCode) => (
+                            <div key={docCode} className="px-2 py-0.5 rounded bg-slate-50 border border-slate-200/70 text-center text-slate-700">
+                              {STAGE1_DOC_LABELS[docCode]}
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
-                    <div className="space-y-2.5 pt-1">
-                      {filteredStage1Rows.map((row) => renderStage1AlignedCard(row))}
-                    </div>
+                    {isHeaderSectionOpen && (
+                      <div className="space-y-2.5 pt-1">
+                        {filteredStage1Rows.map((row) => renderStage1AlignedCard(row))}
+                      </div>
+                    )}
                   </div>
                 )}
 
-                {filteredStage1TableRows.length > 0 && (
+                {(filteredStage1ItemRows.length > 0 ||
+                  filteredStage1BlSummaryRows.length > 0) && (
                   <div className="space-y-3">
-                    {/* Sticky Table Stage 1 Sub-header & Column Strip */}
-                    <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-xs py-2.5 -mx-3.5 px-3.5 border-y border-slate-200/80 shadow-2xs space-y-2">
+                    {/* Sticky Table Stage 1 Sub-header (Per-Row Spreadsheet Matching) */}
+                    <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-xs py-2.5 -mx-3.5 px-3.5 border-y border-slate-200/80 shadow-2xs">
                       <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setIsTableSectionOpen((prev) => !prev)}
+                          className="flex items-center gap-2 cursor-pointer group"
+                          aria-expanded={isTableSectionOpen}
+                        >
                           <span className="font-bold text-[10px] uppercase tracking-wider text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded">
                             Table Stage 1
                           </span>
-                          <span className="text-xs font-semibold text-slate-700">
-                            Kolom Tabel ({filteredStage1TableRows.length} field sejajar)
+                          <span className="text-xs font-semibold text-slate-700 group-hover:text-slate-900">
+                            Rincian Barang ({filteredStage1ItemRows.length} baris per-row)
                           </span>
-                        </div>
+                          <ChevronDown
+                            className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${
+                              isTableSectionOpen ? "rotate-180" : ""
+                            }`}
+                          />
+                        </button>
                         <div className="flex items-center gap-1.5 text-xs font-semibold">
                           <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full">
                             {tableMatchCount} Match
@@ -1644,30 +1816,73 @@ export default function ComparisonPanel({
                                   ? "cursor-pointer hover:bg-rose-100 hover:border-rose-300 active:scale-95"
                                   : "opacity-60 cursor-default"
                               }`}
-                              title="Klik untuk mengarahkan ke field tabel mismatch secara berurutan"
+                              title="Klik untuk mengarahkan ke baris tabel mismatch secara berurutan"
                             >
                               {tableMismatchCount} Mismatch
                             </button>
                           )}
-                          {tableInfoCount > 0 && (
-                            <span className="text-[10px] font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full">
-                              {tableInfoCount} Info
-                            </span>
-                          )}
                         </div>
-                      </div>
-                      <div className="hidden md:grid md:grid-cols-3 gap-2 text-[10.5px] font-semibold text-slate-500 pt-1 border-t border-slate-100">
-                        {STAGE1_DOC_ORDER.map((docCode) => (
-                          <div key={docCode} className="px-2 py-0.5 rounded bg-slate-50 border border-slate-200/70 text-center text-slate-700">
-                            {STAGE1_DOC_LABELS[docCode]}
-                          </div>
-                        ))}
                       </div>
                     </div>
 
-                    <div className="space-y-2.5 pt-1">
-                      {filteredStage1TableRows.map((row) => renderStage1AlignedCard(row))}
-                    </div>
+                    {isTableSectionOpen && (
+                      <Stage1LineItemsTables
+                        itemRows={stage1ItemRows}
+                        blSummaryRows={stage1BlSummaryRows}
+                        activeDocFilter={isAllSelected ? null : activeStage1DocCode}
+                        searchQuery={searchQuery}
+                        activeFieldId={activeFieldId}
+                        isReadOnly={isReadOnly}
+                        togglingManualMatchId={togglingManualMatchId}
+                        fullWidthTableId={fullWidthTableId}
+                        onToggleFullWidth={handleToggleTableFullWidth}
+                        onSelectRow={(rowId, docCode, page) => {
+                          onSelectField(rowId, docCode);
+                          onNavigateToDoc?.(docCode, page || 1);
+                        }}
+                        onToggleManualMatch={submitManualMatchToggle}
+                        onOpenCellEdit={(cellParams) => {
+                          if (isReadOnly || !cellParams.detailId) return;
+                          setEditingField({
+                            fieldId: cellParams.fieldId,
+                            target: cellParams.target,
+                            detailId: cellParams.detailId,
+                            fieldName: cellParams.fieldName,
+                            fieldLabel: cellParams.fieldLabel,
+                            docLabel: cellParams.docLabel,
+                            currentValue: cellParams.currentValue,
+                            targetLevel: "table_cell",
+                            tableIndex: cellParams.tableIndex,
+                          });
+                          setEditValue(cellParams.currentValue);
+                          setEditError(null);
+                        }}
+                        onOpenNoteModal={(
+                          mode,
+                          targetKey,
+                          docCode,
+                          detailId,
+                          initialText,
+                          noteId,
+                          label
+                        ) =>
+                          handleOpenNoteModal(
+                            mode,
+                            "line_item",
+                            targetKey,
+                            docCode,
+                            detailId,
+                            initialText || "",
+                            noteId,
+                            label || ""
+                          )
+                        }
+                        onDeleteNote={handleDeleteNote}
+                        onBulkApproveRows={handleBulkApproveTableRows}
+                        onNotify={onNotify}
+                        rowElementRefs={tableRowRefs}
+                      />
+                    )}
                   </div>
                 )}
               </div>

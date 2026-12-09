@@ -24,7 +24,7 @@ export async function POST(
       newValue?: string;
       oldValue?: string;
       tableIndex?: number;
-      targetLevel?: "field" | "table";
+      targetLevel?: "field" | "table" | "table_cell";
     };
 
     if (!batchId || !detailId || !fieldName) {
@@ -108,21 +108,29 @@ export async function POST(
       deskripsibarang: ["deskripsibarang", "uraianbarang", "description", "descriptionofgoods", "itemdescription"],
       uraianbarang: ["deskripsibarang", "uraianbarang", "description", "descriptionofgoods", "itemdescription"],
       spesifikasigrade: ["spesifikasigrade", "grade", "specification", "spesifikasi", "spekmaterial", "standard", "steelgrade"],
+      spesifikasi: ["spesifikasigrade", "grade", "specification", "spesifikasi", "spekmaterial", "standard", "steelgrade"],
       spekmaterial: ["spesifikasigrade", "grade", "specification", "spesifikasi", "spekmaterial", "standard", "steelgrade"],
       ukuranbarang: ["ukuranbarang", "size", "dimension", "dimensions", "ukuran", "thickness", "ukurandimensi"],
       ukurandimensi: ["ukuranbarang", "size", "dimension", "dimensions", "ukuran", "thickness", "ukurandimensi"],
-      jumlahcoil: ["jumlahcoil", "totalcoils", "coils", "qtycoil", "jumlah", "qty", "totalpackages", "jumlahkemasan", "jumlahsatuanbarang", "jumlahsatuanpackage"],
-      totalcoils: ["jumlahcoil", "totalcoils", "coils", "qtycoil", "jumlah", "qty", "totalpackages", "jumlahkemasan"],
+      jumlahcoil: ["jumlahcoil", "jumlahcoiltable", "jumlahcoilitem", "totalcoils", "coils", "qtycoil", "jumlah", "qty", "totalpackages", "jumlahkemasan", "jumlahsatuanbarang", "jumlahsatuanpackage"],
+      jumlahcoiltable: ["jumlahcoil", "jumlahcoiltable", "jumlahcoilitem", "totalcoils", "coils", "qtycoil", "jumlah", "qty"],
+      totalcoils: ["jumlahcoil", "jumlahcoiltable", "jumlahcoilitem", "totalcoils", "coils", "qtycoil", "jumlah", "qty", "totalpackages", "jumlahkemasan"],
       jumlahpackage: ["jumlahcoil", "totalcoils", "jumlah", "qty", "totalpackages", "jumlahkemasan", "jumlahpackage"],
       beratkotor: ["beratkotor", "grossweight", "totalgrossweight", "gw"],
+      grossweight: ["beratkotor", "grossweight", "totalgrossweight", "gw"],
       beratbersih: ["beratbersih", "netweight", "totalnetweight", "nw"],
+      netweight: ["beratbersih", "netweight", "totalnetweight", "nw"],
       totalberat: ["totalberat", "totalweight", "totalnetweight", "totalgrossweight", "beratbersih", "beratkotor"],
       jumlahberatmaterial: ["jumlahberatmaterial", "totalweight", "weight", "netweight", "totalnetweight", "beratbersih"],
       nilaitotalinvoice: ["nilaitotalinvoice", "total", "nilaitotal", "totalamount", "invoicetotal", "nilai", "nilaipabean"],
+      nilaibarang: ["nilaibarang", "totalprice", "amount", "lineamount"],
       nilaipabean: ["nilaipabean", "nilaitotalinvoice", "total", "nilaitotal", "nilai"],
       postarif: ["postarif", "hscode", "hsnumber", "tariffcode", "tarifpos"],
       hscode: ["postarif", "hscode", "hsnumber", "tariffcode", "tarifpos"],
       hargasatuan: ["hargasatuan", "unitprice", "price", "rate"],
+      nosc: ["nosc", "noscorderno", "scno", "salescontract"],
+      ponumber: ["ponumber", "pono", "orderno"],
+      namakomoditi: ["namakomoditi", "commodity", "comodity"],
       noinvoice: ["noinvoice", "invoicenumber", "nomorinvoice", "invnumber"],
       invoicenumber: ["noinvoice", "invoicenumber", "nomorinvoice", "invnumber"],
       tanggalinvoice: ["tanggalinvoice", "invoicedate"],
@@ -194,6 +202,41 @@ export async function POST(
       isiObj.manualEdits[lockFieldKey] = editEntry;
       isiObj.manualEditHistory.push({
         fieldName: lockFieldKey,
+        docType: detail.fileType,
+        ...editEntry,
+      });
+    } else if (targetLevel === "table_cell" && tableIndex !== undefined) {
+      const idx = Number(tableIndex);
+      const targetRow = Number.isInteger(idx) && idx >= 0 ? isiObj.table[idx] : undefined;
+      if (!targetRow) {
+        return NextResponse.json(
+          { error: "Baris tabel tidak ditemukan untuk diedit." },
+          { status: 400 }
+        );
+      }
+
+      targetRow[`${fieldName}_manual`] = cleanNewVal;
+      for (const [colKey] of Object.entries(targetRow)) {
+        const cleanCol = colKey.toLowerCase().replace(/[^a-z0-9]/g, "");
+        if (
+          synonyms.includes(cleanCol) &&
+          !colKey.endsWith("_action") &&
+          !colKey.endsWith("_manual")
+        ) {
+          targetRow[`${colKey}_manual`] = cleanNewVal;
+        }
+      }
+
+      logFieldName = `Table[${idx + 1}].${fieldName}`;
+      const editEntry = {
+        oldValue: cleanOldVal || "-",
+        newValue: cleanNewVal,
+        editedAt: editedAtIso,
+        editedBy: actionByName,
+      };
+      isiObj.manualEdits[`TableRow_${idx}_${fieldName}`] = editEntry;
+      isiObj.manualEditHistory.push({
+        fieldName: logFieldName,
         docType: detail.fileType,
         ...editEntry,
       });

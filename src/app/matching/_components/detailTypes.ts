@@ -193,6 +193,8 @@ export interface Stage1ItemDocSide {
   bbox?: NormalizedBbox;
   values: Stage1ItemCellValues;
   rawValues: Stage1ItemCellValues;
+  manualFields?: Record<string, boolean>;
+  dataActionFields?: Record<string, boolean>;
 }
 
 export interface Stage1AlignedItemRowModel {
@@ -204,6 +206,12 @@ export interface Stage1AlignedItemRowModel {
   manualConfirmedAt?: string;
   matchReason?: string;
   discrepancies: string[];
+  mismatchedFields?: string[];
+  cellDiscrepancies?: Record<string, string>;
+  missingDocs?: Array<"Invoice" | "PL" | "BL">;
+  disagreeingDocs?: Array<"Invoice" | "PL" | "BL">;
+  invHasGrossWeightCol?: boolean;
+  blHasNetWeightCol?: boolean;
   primaryDetailId?: number;
   primaryDocCode?: "Invoice" | "PL" | "BL";
   blApplicable?: boolean;
@@ -224,6 +232,9 @@ export interface Stage1BlSummaryRowModel {
   manualConfirmedAt?: string;
   matchReason?: string;
   discrepancies: string[];
+  mismatchedFields?: string[];
+  cellDiscrepancies?: Record<string, string>;
+  disagreeingDocs?: Array<"Invoice" | "PL" | "BL">;
   primaryDetailId?: number;
   primaryDocCode?: "Invoice" | "PL" | "BL";
   aggregated: {
@@ -235,6 +246,7 @@ export interface Stage1BlSummaryRowModel {
   };
   bl: Stage1ItemDocSide;
   blHasNetWeight: boolean;
+  manualNotes?: ManualNote[];
 }
 
 export interface Stage1TableColumnSummaryModel {

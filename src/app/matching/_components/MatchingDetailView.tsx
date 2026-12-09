@@ -31,15 +31,18 @@ import {
   adaptBatchToModel,
   buildAllComparisonGroups,
   buildStage1ComparisonRows,
-  buildStage1TableRows,
+  buildStage1ItemComparison,
 } from "./detailAdapter";
 import type {
   BatchComparisonModel,
   BatchDocumentModel,
   ComparisonFieldModel,
   DocumentComparisonGroup,
+  Stage1AlignedItemRowModel,
   Stage1AlignedRowModel,
+  Stage1BlSummaryRowModel,
 } from "./detailTypes";
+import { doesStage1ItemRowBelongToDoc } from "./Stage1LineItemsTables";
 import { buildBatchChangeLogs } from "~/utils/changeLogBuilder";
 import type { DbEquivalencyGroup } from "~/utils/valueEquivalency";
 import {
@@ -154,6 +157,7 @@ export default function MatchingDetailView({
   const [selectedSupportingCode, setSelectedSupportingCode] = useState<string>("ALL");
   const [activeTabCode, setActiveTabCode] = useState<string>("ALL");
   const [activeFieldId, setActiveFieldId] = useState<string | null>(null);
+  const [isTableFullWidth, setIsTableFullWidth] = useState<boolean>(false);
 
   // Footer Actions state
   const [isApproving, setIsApproving] = useState<boolean>(false);
@@ -403,16 +407,20 @@ export default function MatchingDetailView({
     };
   }, []);
 
-  // Handle ESC key to close
+  // Handle ESC key to exit table full-width first, otherwise close
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (isTableFullWidth) {
+          setIsTableFullWidth(false);
+          return;
+        }
         onClose();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+  }, [isTableFullWidth, onClose]);
 
   // Transform raw batch into Normalized Batch Model
   const batchModel: BatchComparisonModel | null = useMemo(() => {
@@ -480,10 +488,25 @@ export default function MatchingDetailView({
     return buildStage1ComparisonRows(batchModel, equivalencyGroups, dataActionSteps);
   }, [batchModel, isStage1Mode, equivalencyGroups, dataActionSteps]);
 
-  const stage1TableRows: Stage1AlignedRowModel[] = useMemo(() => {
-    if (!batchModel || !isStage1Mode) return [];
-    return buildStage1TableRows(batchModel, equivalencyGroups, dataActionSteps);
+  const stage1ItemComparison = useMemo(() => {
+    if (!batchModel || !isStage1Mode) return null;
+    return buildStage1ItemComparison(batchModel, equivalencyGroups, dataActionSteps);
   }, [batchModel, isStage1Mode, equivalencyGroups, dataActionSteps]);
+
+  const stage1ItemRows: Stage1AlignedItemRowModel[] = useMemo(
+    () => stage1ItemComparison?.itemRows ?? [],
+    [stage1ItemComparison]
+  );
+
+  const stage1BlSummaryRows: Stage1BlSummaryRowModel[] = useMemo(
+    () => stage1ItemComparison?.blSummaryRows ?? [],
+    [stage1ItemComparison]
+  );
+
+  const stage1TableRows: Stage1AlignedRowModel[] = useMemo(
+    () => stage1ItemComparison?.tableRows ?? [],
+    [stage1ItemComparison]
+  );
 
   // Canonical Data Kuncian Stage 1 (respects user sourceOverrides, Edit Manual, then Invoice > PL > B/L)
   const stage1Kuncian = useMemo(() => {
@@ -545,15 +568,14 @@ export default function MatchingDetailView({
   // Flattened fields for DocumentViewer bounding boxes & highlights
   const allFields: ComparisonFieldModel[] = useMemo(() => {
     if (isStage1Mode) {
-      const combinedRows = [...stage1Rows, ...stage1TableRows];
-      return combinedRows.flatMap((row) =>
+      const headerHighlights = stage1Rows.flatMap((row) =>
         STAGE1_DOC_ORDER.map((docCode) => row.cells[docCode])
           .filter((cell) => cell.applicable && cell.docPresent)
           .map(
             (cell): ComparisonFieldModel => ({
               id: row.id,
-              number: row.rowType === "TABLE" ? `T${row.number}` : row.number,
-              label: row.rowType === "TABLE" ? `Table: ${row.label}` : row.label,
+              number: row.number,
+              label: row.label,
               fieldName: row.kuncianKey || row.fieldName,
               docCode: cell.docCode,
               status: row.status,
@@ -568,9 +590,53 @@ export default function MatchingDetailView({
             })
           )
       );
+      const itemHighlights = stage1ItemRows.flatMap((row) =>
+        STAGE1_DOC_ORDER.map((docCode) => ({
+          docCode,
+          side: docCode === "Invoice" ? row.invoice : docCode === "PL" ? row.pl : row.bl,
+        }))
+          .filter(({ docCode, side }) => side.present && (docCode !== "BL" || row.blApplicable))
+          .map(
+            ({ docCode, side }): ComparisonFieldModel => ({
+              id: row.id,
+              number: `T#${row.number}`,
+              label: `Baris #${row.number}`,
+              fieldName: row.id,
+              docCode,
+              status: row.status,
+              isManualConfirmed: row.isManualConfirmed,
+              pibValue: "",
+              supportingValue: side.values.spesifikasi !== "-" ? side.values.spesifikasi : side.values.namaKomoditi,
+              supportingPage: side.page,
+              supportingBbox: side.bbox,
+              supportingDetailId: side.detailId,
+              matchReason: row.matchReason,
+            })
+          )
+      );
+      const blSummaryHighlights = stage1BlSummaryRows
+        .filter((sr) => sr.bl.present)
+        .map(
+          (sr): ComparisonFieldModel => ({
+            id: sr.id,
+            number: `BL#${sr.number}`,
+            label: `B/L Summary #${sr.number}`,
+            fieldName: sr.id,
+            docCode: "BL",
+            status: sr.status,
+            isManualConfirmed: sr.isManualConfirmed,
+            pibValue: "",
+            supportingValue: sr.bl.values.namaKomoditi,
+            supportingPage: sr.bl.page,
+            supportingBbox: sr.bl.bbox,
+            supportingDetailId: sr.bl.detailId,
+            matchReason: sr.matchReason,
+          })
+        );
+      return [...headerHighlights, ...itemHighlights, ...blSummaryHighlights];
     }
     return comparisonGroups.flatMap((g) => g.fields);
-  }, [isStage1Mode, stage1Rows, stage1TableRows, comparisonGroups]);
+  }, [isStage1Mode, stage1Rows, stage1ItemRows, stage1BlSummaryRows, comparisonGroups]);
 
   // Complete chronological batch change logs (Data Action, Kamus, Edit, Setujui Satuan/All/Berkas)
   const batchChangeLogs = useMemo(() => {
@@ -616,24 +682,55 @@ export default function MatchingDetailView({
     ? activeGroup.docName
     : "Semua";
 
-  // Strictly only mismatch fields that are not yet manually confirmed
+  // Strictly only mismatch fields & per-row table items that are not yet manually confirmed
   const fieldsToApprove = useMemo(() => {
     if (isStage1Mode) {
-      const combined = [...stage1Rows, ...stage1TableRows];
-      const pool =
+      const headerPool =
         isAllSelected || !activeStage1DocCode
-          ? combined
-          : combined.filter((r) => r.cells[activeStage1DocCode].applicable);
-      return pool
+          ? stage1Rows
+          : stage1Rows.filter((r) => r.cells[activeStage1DocCode].applicable);
+      const headerApprove = headerPool
         .filter((r) => r.isComparable && r.status === "MISMATCH" && !r.isManualConfirmed)
         .map((r) => ({
           id: r.id,
           fieldName: r.kuncianKey || r.fieldName,
-          label: r.rowType === "TABLE" ? `Table: ${r.label}` : r.label,
+          label: r.label,
           docCode: r.primaryDocCode as string | undefined,
           supportingDetailId: r.primaryDetailId,
           pibDetailId: r.primaryDetailId,
         }));
+
+      const itemPool =
+        isAllSelected || !activeStage1DocCode
+          ? stage1ItemRows
+          : stage1ItemRows.filter((r) => doesStage1ItemRowBelongToDoc(r, activeStage1DocCode));
+      const itemApprove = itemPool
+        .filter((r) => r.status === "MISMATCH" && !r.isManualConfirmed)
+        .map((r) => ({
+          id: r.id,
+          fieldName: r.id,
+          label: `Baris #${r.number}`,
+          docCode: (activeStage1DocCode || r.primaryDocCode) as string | undefined,
+          supportingDetailId: r.primaryDetailId,
+          pibDetailId: r.primaryDetailId,
+        }));
+
+      const blSummaryPool =
+        isAllSelected || !activeStage1DocCode || activeStage1DocCode === "BL"
+          ? stage1BlSummaryRows
+          : [];
+      const blSummaryApprove = blSummaryPool
+        .filter((sr) => sr.status === "MISMATCH" && !sr.isManualConfirmed)
+        .map((sr) => ({
+          id: sr.id,
+          fieldName: sr.id,
+          label: `B/L Summary #${sr.number}`,
+          docCode: "BL" as string | undefined,
+          supportingDetailId: sr.primaryDetailId,
+          pibDetailId: sr.primaryDetailId,
+        }));
+
+      return [...headerApprove, ...itemApprove, ...blSummaryApprove];
     }
     const pool =
       isAllSelected || !activeGroup
@@ -647,7 +744,8 @@ export default function MatchingDetailView({
     isAllSelected,
     activeStage1DocCode,
     stage1Rows,
-    stage1TableRows,
+    stage1ItemRows,
+    stage1BlSummaryRows,
     activeGroup,
     comparisonGroups,
   ]);
@@ -668,26 +766,36 @@ export default function MatchingDetailView({
 
   const totalBatchFields = useMemo(() => {
     if (isStage1Mode) {
-      const combined = [...stage1Rows, ...stage1TableRows];
-      const matchedCount = combined.filter((r) => r.status === "MATCH").length;
-      const mismatchedCount = combined.filter((r) => r.status === "MISMATCH").length;
-      if (matchedCount + mismatchedCount > 0) return matchedCount + mismatchedCount;
-      return combined.filter(
-        (r) => r.cells.Invoice.docPresent || r.cells.PL.docPresent || r.cells.BL.docPresent
+      const headerComp = stage1Rows.filter(
+        (r) => r.status === "MATCH" || r.status === "MISMATCH"
       ).length;
+      const headerTotal =
+        headerComp > 0
+          ? headerComp
+          : stage1Rows.filter(
+              (r) => r.cells.Invoice.docPresent || r.cells.PL.docPresent || r.cells.BL.docPresent
+            ).length;
+      return headerTotal + stage1ItemRows.length + stage1BlSummaryRows.length;
     }
     return allFields.length;
-  }, [isStage1Mode, stage1Rows, stage1TableRows, allFields.length]);
+  }, [isStage1Mode, stage1Rows, stage1ItemRows.length, stage1BlSummaryRows.length, allFields.length]);
 
   const totalBatchMismatchRemaining = useMemo(() => {
     if (isStage1Mode) {
-      return [...stage1Rows, ...stage1TableRows].filter(
+      const headerMis = stage1Rows.filter(
         (r) => r.isComparable && r.status === "MISMATCH" && !r.isManualConfirmed
       ).length;
+      const itemMis = stage1ItemRows.filter(
+        (r) => r.status === "MISMATCH" && !r.isManualConfirmed
+      ).length;
+      const blSummaryMis = stage1BlSummaryRows.filter(
+        (sr) => sr.status === "MISMATCH" && !sr.isManualConfirmed
+      ).length;
+      return headerMis + itemMis + blSummaryMis;
     }
     return allFields.filter((f) => f.status === "MISMATCH" && !f.isManualConfirmed)
       .length;
-  }, [isStage1Mode, stage1Rows, stage1TableRows, allFields]);
+  }, [isStage1Mode, stage1Rows, stage1ItemRows, stage1BlSummaryRows, allFields]);
   const canApproveBatch = canApproveBatchEvaluation({
     totalFields: totalBatchFields,
     mismatchedFields: totalBatchMismatchRemaining,
@@ -697,15 +805,19 @@ export default function MatchingDetailView({
   // Default active field selection
   useEffect(() => {
     if (isStage1Mode) {
-      const combined = [...stage1Rows, ...stage1TableRows];
-      if (combined.length > 0) {
-        const exists = combined.some((r) => r.id === activeFieldId);
+      const allIds = [
+        ...stage1Rows.map((r) => ({ id: r.id, status: r.status })),
+        ...stage1ItemRows.map((r) => ({ id: r.id, status: r.status })),
+        ...stage1BlSummaryRows.map((sr) => ({ id: sr.id, status: sr.status })),
+      ];
+      if (allIds.length > 0) {
+        const exists = allIds.some((r) => r.id === activeFieldId);
         if (!exists && !activeFieldId?.startsWith("item-")) {
-          const firstMismatch = combined.find((r) => r.status === "MISMATCH");
+          const firstMismatch = allIds.find((r) => r.status === "MISMATCH");
           if (firstMismatch) {
             setActiveFieldId(firstMismatch.id);
-          } else if (combined[0]) {
-            setActiveFieldId(combined[0].id);
+          } else if (allIds[0]) {
+            setActiveFieldId(allIds[0].id);
           }
         }
       }
@@ -723,7 +835,7 @@ export default function MatchingDetailView({
         }
       }
     }
-  }, [isStage1Mode, stage1Rows, stage1TableRows, allFields, activeFieldId]);
+  }, [isStage1Mode, stage1Rows, stage1ItemRows, stage1BlSummaryRows, allFields, activeFieldId]);
 
   const [viewerTargetPage, setViewerTargetPage] = useState<{ page: number; timestamp: number } | null>(null);
 
@@ -1143,7 +1255,13 @@ export default function MatchingDetailView({
       <main className="flex-1 overflow-hidden p-2 sm:p-3 bg-slate-100/70">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 h-full overflow-y-auto lg:overflow-hidden">
           {/* LEFT AREA: DOCUMENT VIEWER */}
-          <div className="lg:col-span-5 xl:col-span-5 h-[500px] lg:h-full flex flex-col min-h-0">
+          <div
+            className={
+              isTableFullWidth
+                ? "hidden"
+                : "lg:col-span-5 xl:col-span-5 h-[500px] lg:h-full flex flex-col min-h-0"
+            }
+          >
             <ViewerErrorBoundary resetKey={`${batchId}-${currentDocCode}`}>
               <DocumentViewer
                 pibDoc={batchModel.pib}
@@ -1161,13 +1279,23 @@ export default function MatchingDetailView({
           </div>
 
           {/* RIGHT AREA: COMPARISON PANEL */}
-          <div className="lg:col-span-7 xl:col-span-7 h-[600px] lg:h-full flex flex-col min-h-0">
+          <div
+            className={
+              isTableFullWidth
+                ? "lg:col-span-12 xl:col-span-12 h-[600px] lg:h-full flex flex-col min-h-0"
+                : "lg:col-span-7 xl:col-span-7 h-[600px] lg:h-full flex flex-col min-h-0"
+            }
+          >
             <ComparisonPanel
               batchId={batchId}
               pibDoc={batchModel.pib}
               groups={comparisonGroups}
               stage1Rows={stage1Rows}
               stage1TableRows={stage1TableRows}
+              stage1ItemRows={stage1ItemRows}
+              stage1BlSummaryRows={stage1BlSummaryRows}
+              isTableFullWidth={isTableFullWidth}
+              onTableFullWidthChange={setIsTableFullWidth}
               stage1Kuncian={stage1Kuncian}
               onSelectKuncianSource={handleSelectKuncianSource}
               updatingKuncianKey={updatingKuncianKey}
