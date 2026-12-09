@@ -753,7 +753,7 @@ export default function ComparisonPanel({
           block: "center",
         });
       }
-    }, 30);
+    }, 220);
   };
 
   // Shared dialog opener for editing either Stage 1 cells or legacy left/right cards
@@ -1690,9 +1690,12 @@ export default function ComparisonPanel({
         </div>
       </div>
 
-      {/* 2. Body Area */}
+      {/* 2. Body Area (Scrollable 200ms Mutually Exclusive Accordion matching DocumentReviewPanel) */}
       {isStage1Mode ? (
-        <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-slate-50/40">
+        <div
+          ref={scrollContainerRef}
+          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col divide-y divide-slate-200/80 bg-white"
+        >
           {filteredStage1Rows.length === 0 &&
           filteredStage1ItemRows.length === 0 &&
           filteredStage1BlSummaryRows.length === 0 ? (
@@ -1730,43 +1733,39 @@ export default function ComparisonPanel({
               hasTableSection &&
               (openStage1Section === "table" || (!hasHeaderSection && openStage1Section !== null));
 
+            const toggleStage1Section = (target: "header" | "table") => {
+              setOpenStage1Section((prev) => {
+                const next = prev === target ? null : target;
+                if (next !== "table" && fullWidthTableId) {
+                  handleToggleTableFullWidth(null);
+                }
+                return next;
+              });
+            };
+
             return (
               <>
-                {/* SECTION 1 (Top): STAGE 1 Header — 29 fields side-by-side (3 columns) */}
+                {/* SECTION 1: STAGE 1 Header — 29 fields side-by-side (3 columns) */}
                 {hasHeaderSection && (
-                  <div
-                    className={`flex flex-col min-h-0 ${
-                      isHeaderOpen ? "flex-1 overflow-hidden" : "shrink-0"
-                    }`}
-                  >
-                    <div
-                      className={`shrink-0 bg-white px-3 py-2 border-b border-slate-200/90 flex items-center justify-between gap-2 flex-wrap ${
-                        isHeaderOpen ? "shadow-2xs" : "hover:bg-slate-50/80 transition-colors"
-                      }`}
-                    >
+                  <section aria-labelledby="stage1-header-heading" className="shrink-0 isolate">
+                    <div className="sticky top-0 z-30 flex items-center justify-between gap-2 px-3 py-2 bg-white border-b border-slate-200/80">
                       <button
+                        id="stage1-header-heading"
                         type="button"
-                        onClick={() =>
-                          setOpenStage1Section((prev) =>
-                            prev === "header" ? null : "header"
-                          )
-                        }
-                        className="flex items-center gap-2 cursor-pointer group"
                         aria-expanded={isHeaderOpen}
+                        aria-controls="stage1-header-content"
+                        onClick={() => toggleStage1Section("header")}
+                        className="flex items-center gap-2 min-w-0 cursor-pointer group text-left rounded py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/15"
                       >
-                        <span className="font-bold text-[10px] uppercase tracking-wider text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
+                        <span className="font-bold text-[10px] uppercase tracking-wider text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded shrink-0">
                           Stage 1
                         </span>
-                        <span className="text-xs font-semibold text-slate-700 group-hover:text-slate-900">
+                        <span className="text-xs font-semibold text-slate-800 group-hover:text-slate-600 truncate">
                           Header ({filteredStage1Rows.length} field sejajar)
                         </span>
-                        <ChevronDown
-                          className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${
-                            isHeaderOpen ? "rotate-180" : ""
-                          }`}
-                        />
                       </button>
-                      <div className="flex items-center gap-1.5 text-xs font-semibold">
+
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full">
                           {visibleMatchCount} Match
                         </span>
@@ -1793,75 +1792,75 @@ export default function ComparisonPanel({
                             {visibleInfoCount} Info
                           </span>
                         )}
+                        <button
+                          type="button"
+                          aria-expanded={isHeaderOpen}
+                          aria-controls="stage1-header-content"
+                          aria-label={isHeaderOpen ? "Tutup Header Stage 1" : "Buka Header Stage 1"}
+                          onClick={() => toggleStage1Section("header")}
+                          className="p-1 text-slate-500 hover:text-slate-800 cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/15"
+                        >
+                          <ChevronDown
+                            className={`w-4 h-4 transition-transform duration-200 ease-out ${
+                              isHeaderOpen ? "rotate-0" : "-rotate-90"
+                            }`}
+                          />
+                        </button>
                       </div>
                     </div>
 
-                    {isHeaderOpen && (
-                      <>
-                        <div className="shrink-0 hidden md:grid md:grid-cols-3 gap-1.5 text-[10px] font-semibold text-slate-500 px-3 py-1.5 bg-white border-b border-slate-200/80">
-                          {STAGE1_DOC_ORDER.map((docCode) => (
-                            <div
-                              key={docCode}
-                              className="px-2 py-0.5 rounded bg-slate-50 border border-slate-200/70 text-center text-slate-700"
-                            >
-                              {STAGE1_DOC_LABELS[docCode]}
-                            </div>
-                          ))}
-                        </div>
-                        <div
-                          ref={scrollContainerRef}
-                          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-3 py-2.5 space-y-2.5"
-                        >
-                          {filteredStage1Rows.map((row) => renderStage1AlignedCard(row))}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                )}
-
-                {/* Flexible spacer when both sections collapsed so Table bar stays docked cleanly at bottom */}
-                {!isHeaderOpen && !isTableOpen && hasTableSection && (
-                  <div className="flex-1 bg-slate-50/40" />
-                )}
-
-                {/* SECTION 2 (Bottom-Docked): TABLE STAGE 1 — Per-Row Spreadsheet Tables */}
-                {hasTableSection && (
-                  <div
-                    className={`flex flex-col min-h-0 ${
-                      isTableOpen ? "flex-1 overflow-hidden" : "shrink-0 mt-auto"
-                    }`}
-                  >
                     <div
-                      className={`shrink-0 bg-white px-3 py-2 flex items-center justify-between gap-2 flex-wrap ${
-                        isTableOpen
-                          ? "border-b border-slate-200/90 shadow-2xs"
-                          : "border-t border-slate-200/90 hover:bg-slate-50/80 transition-colors"
+                      id="stage1-header-content"
+                      role="region"
+                      aria-labelledby="stage1-header-heading"
+                      aria-hidden={!isHeaderOpen}
+                      className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                        isHeaderOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
                       }`}
                     >
+                      <div className="overflow-hidden min-h-0">
+                        <div className="bg-slate-50/40">
+                          <div className="hidden md:grid md:grid-cols-3 gap-1.5 text-[10px] font-semibold text-slate-500 px-3 py-1.5 bg-white border-b border-slate-200/80">
+                            {STAGE1_DOC_ORDER.map((docCode) => (
+                              <div
+                                key={docCode}
+                                className="px-2 py-0.5 rounded bg-slate-50 border border-slate-200/70 text-center text-slate-700"
+                              >
+                                {STAGE1_DOC_LABELS[docCode]}
+                              </div>
+                            ))}
+                          </div>
+                          <div className="px-3 py-2.5 space-y-2.5">
+                            {filteredStage1Rows.map((row) => renderStage1AlignedCard(row))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+                )}
+
+                {/* SECTION 2: TABLE STAGE 1 — Per-Row Spreadsheet Tables */}
+                {hasTableSection && (
+                  <section aria-labelledby="stage1-table-heading" className="shrink-0 isolate">
+                    <div className="sticky top-0 z-30 flex items-center justify-between gap-2 px-3 py-2 bg-white border-b border-slate-200/80">
                       <button
+                        id="stage1-table-heading"
                         type="button"
-                        onClick={() =>
-                          setOpenStage1Section((prev) =>
-                            prev === "table" ? null : "table"
-                          )
-                        }
-                        className="flex items-center gap-2 cursor-pointer group"
                         aria-expanded={isTableOpen}
+                        aria-controls="stage1-table-content"
+                        onClick={() => toggleStage1Section("table")}
+                        className="flex items-center gap-2 min-w-0 cursor-pointer group text-left rounded py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/15"
                       >
-                        <span className="font-bold text-[10px] uppercase tracking-wider text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded">
+                        <span className="font-bold text-[10px] uppercase tracking-wider text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded shrink-0">
                           Table Stage 1
                         </span>
-                        <span className="text-xs font-semibold text-slate-700 group-hover:text-slate-900">
+                        <span className="text-xs font-semibold text-slate-800 group-hover:text-slate-600 truncate">
                           Rincian Barang ({tableTotalCount} baris
                           {filteredStage1BlSummaryRows.length > 0 ? " incl. B/L" : ""})
                         </span>
-                        <ChevronDown
-                          className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${
-                            isTableOpen ? "rotate-180" : ""
-                          }`}
-                        />
                       </button>
-                      <div className="flex items-center gap-1.5 text-xs font-semibold">
+
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full">
                           {tableMatchCount} Match
                         </span>
@@ -1883,70 +1882,94 @@ export default function ComparisonPanel({
                             {tableMismatchCount} Mismatch
                           </button>
                         )}
+                        <button
+                          type="button"
+                          aria-expanded={isTableOpen}
+                          aria-controls="stage1-table-content"
+                          aria-label={isTableOpen ? "Tutup Table Stage 1" : "Buka Table Stage 1"}
+                          onClick={() => toggleStage1Section("table")}
+                          className="p-1 text-slate-500 hover:text-slate-800 cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/15"
+                        >
+                          <ChevronDown
+                            className={`w-4 h-4 transition-transform duration-200 ease-out ${
+                              isTableOpen ? "rotate-0" : "-rotate-90"
+                            }`}
+                          />
+                        </button>
                       </div>
                     </div>
 
-                    {isTableOpen && (
-                      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-3 py-2.5">
-                        <Stage1LineItemsTables
-                          itemRows={stage1ItemRows}
-                          blSummaryRows={stage1BlSummaryRows}
-                          activeDocFilter={isAllSelected ? null : activeStage1DocCode}
-                          searchQuery={searchQuery}
-                          activeFieldId={activeFieldId}
-                          isReadOnly={isReadOnly}
-                          togglingManualMatchId={togglingManualMatchId}
-                          fullWidthTableId={fullWidthTableId}
-                          onToggleFullWidth={handleToggleTableFullWidth}
-                          onSelectRow={(rowId, docCode, page) => {
-                            onSelectField(rowId, docCode);
-                            onNavigateToDoc?.(docCode, page || 1);
-                          }}
-                          onToggleManualMatch={submitManualMatchToggle}
-                          onOpenCellEdit={(cellParams) => {
-                            if (isReadOnly || !cellParams.detailId) return;
-                            setEditingField({
-                              fieldId: cellParams.fieldId,
-                              target: cellParams.target,
-                              detailId: cellParams.detailId,
-                              fieldName: cellParams.fieldName,
-                              fieldLabel: cellParams.fieldLabel,
-                              docLabel: cellParams.docLabel,
-                              currentValue: cellParams.currentValue,
-                              targetLevel: "table_cell",
-                              tableIndex: cellParams.tableIndex,
-                            });
-                            setEditValue(cellParams.currentValue);
-                            setEditError(null);
-                          }}
-                          onOpenNoteModal={(
-                            mode,
-                            targetKey,
-                            docCode,
-                            detailId,
-                            initialText,
-                            noteId,
-                            label
-                          ) =>
-                            handleOpenNoteModal(
+                    <div
+                      id="stage1-table-content"
+                      role="region"
+                      aria-labelledby="stage1-table-heading"
+                      aria-hidden={!isTableOpen}
+                      className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                        isTableOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+                      }`}
+                    >
+                      <div className="overflow-hidden min-h-0">
+                        <div className="px-3 py-2.5 bg-slate-50/40">
+                          <Stage1LineItemsTables
+                            itemRows={stage1ItemRows}
+                            blSummaryRows={stage1BlSummaryRows}
+                            activeDocFilter={isAllSelected ? null : activeStage1DocCode}
+                            searchQuery={searchQuery}
+                            activeFieldId={activeFieldId}
+                            isReadOnly={isReadOnly}
+                            togglingManualMatchId={togglingManualMatchId}
+                            fullWidthTableId={fullWidthTableId}
+                            onToggleFullWidth={handleToggleTableFullWidth}
+                            onSelectRow={(rowId, docCode, page) => {
+                              onSelectField(rowId, docCode);
+                              onNavigateToDoc?.(docCode, page || 1);
+                            }}
+                            onToggleManualMatch={submitManualMatchToggle}
+                            onOpenCellEdit={(cellParams) => {
+                              if (isReadOnly || !cellParams.detailId) return;
+                              setEditingField({
+                                fieldId: cellParams.fieldId,
+                                target: cellParams.target,
+                                detailId: cellParams.detailId,
+                                fieldName: cellParams.fieldName,
+                                fieldLabel: cellParams.fieldLabel,
+                                docLabel: cellParams.docLabel,
+                                currentValue: cellParams.currentValue,
+                                targetLevel: "table_cell",
+                                tableIndex: cellParams.tableIndex,
+                              });
+                              setEditValue(cellParams.currentValue);
+                              setEditError(null);
+                            }}
+                            onOpenNoteModal={(
                               mode,
-                              "line_item",
                               targetKey,
                               docCode,
                               detailId,
-                              initialText || "",
+                              initialText,
                               noteId,
-                              label || ""
-                            )
-                          }
-                          onDeleteNote={handleDeleteNote}
-                          onBulkApproveRows={handleBulkApproveTableRows}
-                          onNotify={onNotify}
-                          rowElementRefs={tableRowRefs}
-                        />
+                              label
+                            ) =>
+                              handleOpenNoteModal(
+                                mode,
+                                "line_item",
+                                targetKey,
+                                docCode,
+                                detailId,
+                                initialText || "",
+                                noteId,
+                                label || ""
+                              )
+                            }
+                            onDeleteNote={handleDeleteNote}
+                            onBulkApproveRows={handleBulkApproveTableRows}
+                            onNotify={onNotify}
+                            rowElementRefs={tableRowRefs}
+                          />
+                        </div>
                       </div>
-                    )}
-                  </div>
+                    </div>
+                  </section>
                 )}
               </>
             );
