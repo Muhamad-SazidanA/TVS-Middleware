@@ -573,99 +573,7 @@ export default function Stage1LineItemsTables({
   }
 
   return (
-    <div ref={rootRef} className="space-y-4 overflow-x-hidden">
-      {/* Honest notice when B/L table is empty (Table 3 omitted per empty-table rule) */}
-      {emptyBlSummaryRow && (!activeDocFilter || activeDocFilter === "BL") && (
-        <div
-          className={`rounded-xl border px-3.5 py-2.5 text-xs transition-all ${
-            emptyBlSummaryRow.status === "MATCH"
-              ? "border-emerald-200 bg-emerald-50/60 text-emerald-900"
-              : "border-rose-200 bg-rose-50/80 text-rose-900"
-          }`}
-        >
-          <div className="flex items-start justify-between gap-2.5 flex-wrap">
-            <div className="min-w-0 flex-1 space-y-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-semibold text-slate-900">
-                  Table 3 · B/L (0 baris terekstrak)
-                </span>
-                <span
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold border ${
-                    emptyBlSummaryRow.status === "MATCH"
-                      ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                      : "bg-rose-100 text-rose-800 border-rose-200"
-                  }`}
-                >
-                  {emptyBlSummaryRow.status === "MATCH" ? "Match" : "Mismatch"}
-                </span>
-              </div>
-              <p className="text-[11px] leading-snug opacity-90">
-                {emptyBlSummaryRow.matchReason}
-              </p>
-              <p className="text-[10.5px] text-slate-600 font-mono">
-                Akumulasi {emptyBlSummaryRow.sourceRowCount} baris Inv/PL: Qty Coil{" "}
-                {emptyBlSummaryRow.aggregated.jumlahCoil} • Gross Weight{" "}
-                {emptyBlSummaryRow.aggregated.grossWeight}
-              </p>
-            </div>
-
-            {!isReadOnly && (
-              <div className="flex items-center gap-1.5 shrink-0">
-                {onOpenNoteModal && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOpenNoteModal(
-                        "add",
-                        emptyBlSummaryRow.id,
-                        "BL",
-                        emptyBlSummaryRow.primaryDetailId,
-                        "",
-                        undefined,
-                        "Table 3 · B/L (Kosong)"
-                      )
-                    }
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-white text-[11px] font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 cursor-pointer"
-                  >
-                    <MessageSquarePlus className="w-3.5 h-3.5" />
-                    <span>Catatan</span>
-                  </button>
-                )}
-                {onToggleManualMatch && (
-                  <button
-                    type="button"
-                    disabled={togglingManualMatchId === emptyBlSummaryRow.id}
-                    onClick={() =>
-                      onToggleManualMatch({
-                        fieldId: emptyBlSummaryRow.id,
-                        detailId: emptyBlSummaryRow.primaryDetailId,
-                        fieldName: emptyBlSummaryRow.id,
-                        fieldLabel: "Table 3 · B/L Summary",
-                        docCode: "BL",
-                        currentlyConfirmed: Boolean(emptyBlSummaryRow.isManualConfirmed),
-                      })
-                    }
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
-                      emptyBlSummaryRow.isManualConfirmed
-                        ? "bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700"
-                        : "bg-white border-rose-200 text-rose-700 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-300"
-                    }`}
-                    title={
-                      emptyBlSummaryRow.isManualConfirmed
-                        ? "Batalkan konfirmasi manual B/L Summary"
-                        : "Konfirmasi manual B/L Summary sesuai"
-                    }
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    <span>{emptyBlSummaryRow.isManualConfirmed ? "Dikonfirmasi" : "Setujui"}</span>
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
+    <div ref={rootRef} className="space-y-3 overflow-x-hidden">
       {/* Stacked Spreadsheet Tables: Table 1 (Invoice) -> Table 2 (Packing List) -> Table 3 (B/L) */}
       {sections.map((section) => {
         const activeFilterCol = colMismatchFilter[section.id] || null;
@@ -1390,6 +1298,98 @@ export default function Stage1LineItemsTables({
           </div>
         );
       })}
+
+      {/* Honest notice when B/L table is empty — kept in slot #3 below Table 1 & Table 2 */}
+      {emptyBlSummaryRow && (!activeDocFilter || activeDocFilter === "BL") && (
+        <div
+          className={`rounded-xl border px-3.5 py-2.5 text-xs transition-all ${
+            emptyBlSummaryRow.status === "MATCH"
+              ? "border-emerald-200 bg-emerald-50/60 text-emerald-900"
+              : "border-rose-200 bg-rose-50/80 text-rose-900"
+          }`}
+        >
+          <div className="flex items-start justify-between gap-2.5 flex-wrap">
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-semibold text-slate-900">
+                  Table 3 · B/L (0 baris terekstrak)
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold border ${
+                    emptyBlSummaryRow.status === "MATCH"
+                      ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                      : "bg-rose-100 text-rose-800 border-rose-200"
+                  }`}
+                >
+                  {emptyBlSummaryRow.status === "MATCH" ? "Match" : "Mismatch"}
+                </span>
+              </div>
+              <p className="text-[11px] leading-snug opacity-90">
+                {emptyBlSummaryRow.matchReason}
+              </p>
+              <p className="text-[10.5px] text-slate-600 font-mono">
+                Akumulasi {emptyBlSummaryRow.sourceRowCount} baris Inv/PL: Qty Coil{" "}
+                {emptyBlSummaryRow.aggregated.jumlahCoil} • Gross Weight{" "}
+                {emptyBlSummaryRow.aggregated.grossWeight}
+              </p>
+            </div>
+
+            {!isReadOnly && (
+              <div className="flex items-center gap-1.5 shrink-0">
+                {onOpenNoteModal && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenNoteModal(
+                        "add",
+                        emptyBlSummaryRow.id,
+                        "BL",
+                        emptyBlSummaryRow.primaryDetailId,
+                        "",
+                        undefined,
+                        "Table 3 · B/L (Kosong)"
+                      )
+                    }
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-white text-[11px] font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 cursor-pointer"
+                  >
+                    <MessageSquarePlus className="w-3.5 h-3.5" />
+                    <span>Catatan</span>
+                  </button>
+                )}
+                {onToggleManualMatch && (
+                  <button
+                    type="button"
+                    disabled={togglingManualMatchId === emptyBlSummaryRow.id}
+                    onClick={() =>
+                      onToggleManualMatch({
+                        fieldId: emptyBlSummaryRow.id,
+                        detailId: emptyBlSummaryRow.primaryDetailId,
+                        fieldName: emptyBlSummaryRow.id,
+                        fieldLabel: "Table 3 · B/L Summary",
+                        docCode: "BL",
+                        currentlyConfirmed: Boolean(emptyBlSummaryRow.isManualConfirmed),
+                      })
+                    }
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
+                      emptyBlSummaryRow.isManualConfirmed
+                        ? "bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700"
+                        : "bg-white border-rose-200 text-rose-700 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-300"
+                    }`}
+                    title={
+                      emptyBlSummaryRow.isManualConfirmed
+                        ? "Batalkan konfirmasi manual B/L Summary"
+                        : "Konfirmasi manual B/L Summary sesuai"
+                    }
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{emptyBlSummaryRow.isManualConfirmed ? "Dikonfirmasi" : "Setujui"}</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Fixed Hover Tooltip (never clipped by table horizontal scroll) */}
       {tooltip && (
