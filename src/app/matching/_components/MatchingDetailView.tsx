@@ -1259,7 +1259,7 @@ export default function MatchingDetailView({
             className={
               isTableFullWidth
                 ? "hidden"
-                : "lg:col-span-5 xl:col-span-5 h-[500px] lg:h-full flex flex-col min-h-0"
+                : "lg:col-span-6 xl:col-span-7 h-[500px] lg:h-full flex flex-col min-h-0"
             }
           >
             <ViewerErrorBoundary resetKey={`${batchId}-${currentDocCode}`}>
@@ -1283,7 +1283,7 @@ export default function MatchingDetailView({
             className={
               isTableFullWidth
                 ? "lg:col-span-12 xl:col-span-12 h-[600px] lg:h-full flex flex-col min-h-0"
-                : "lg:col-span-7 xl:col-span-7 h-[600px] lg:h-full flex flex-col min-h-0"
+                : "lg:col-span-6 xl:col-span-5 h-[600px] lg:h-full flex flex-col min-h-0"
             }
           >
             <ComparisonPanel

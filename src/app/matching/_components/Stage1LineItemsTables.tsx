@@ -108,6 +108,30 @@ const COMPARE_VERIFIABLE_COLS = new Set<string>([
   "Nama_Komoditi",
 ]);
 
+function getColumnWidthClass(fieldName: string, isExpanded: boolean): string {
+  if (isExpanded) {
+    return "min-w-[96px] max-w-[180px]";
+  }
+  switch (fieldName) {
+    case "Jumlah_Coil_Table":
+      return "min-w-[72px] max-w-[88px]";
+    case "Gross_Weight":
+    case "Net_Weight":
+    case "Harga_Satuan":
+    case "Nilai_Barang":
+      return "min-w-[82px] max-w-[104px]";
+    case "Spesifikasi":
+    case "No_SC":
+    case "PO_Number":
+      return "min-w-[86px] max-w-[116px]";
+    case "Ukuran_Barang":
+    case "Nama_Komoditi":
+      return "min-w-[118px] max-w-[152px]";
+    default:
+      return "min-w-[86px] max-w-[120px]";
+  }
+}
+
 export function readStage1CellByFieldName(
   values: Stage1ItemCellValues,
   fieldName: string
@@ -660,17 +684,17 @@ export default function Stage1LineItemsTables({
         return (
           <div
             key={section.id}
-            className="rounded-xl border border-slate-200/90 bg-white shadow-xs overflow-hidden"
+            className="isolate rounded-xl border border-slate-200/90 bg-white shadow-xs overflow-hidden"
           >
             {/* Table Heading Bar */}
-            <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-200/80 bg-slate-50/70 flex-wrap">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="text-xs font-bold text-slate-900">{section.title}</span>
-                <span className="px-2 py-0.5 rounded-md text-[10.5px] font-semibold bg-white border border-slate-200 text-slate-700">
+            <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 border-b border-slate-200/80 bg-slate-50 flex-wrap">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-[11.5px] font-bold text-slate-900">{section.title}</span>
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-white border border-slate-200 text-slate-700">
                   {section.docLabel}
                 </span>
-                <span className="text-[11px] text-slate-500 font-medium">
-                  ({section.rows.length} baris)
+                <span className="text-[10.5px] text-slate-500 font-medium">
+                  ({section.rows.length})
                 </span>
                 <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/80">
                   {section.matchedCount} Match
@@ -807,19 +831,19 @@ export default function Stage1LineItemsTables({
             </div>
 
             {/* Per-table Isolated Horizontal Scroll Container */}
-            <div className="w-full max-w-full overflow-x-auto max-h-[420px] overflow-y-auto">
+            <div className="relative w-full max-w-full overflow-x-auto max-h-[380px] overflow-y-auto">
               <table
-                className={`border-collapse text-left text-xs ${
-                  isExpanded ? "w-full min-w-full" : "min-w-max w-full"
+                className={`border-collapse text-left text-[11px] ${
+                  isExpanded ? "w-full min-w-full" : "w-max min-w-full"
                 }`}
               >
                 <thead className="sticky top-0 z-20 bg-slate-50 border-b border-slate-200/90 shadow-2xs">
                   <tr>
-                    <th className="sticky left-0 z-30 bg-slate-50 border-r border-slate-200/80 px-2.5 py-2 text-[11px] font-semibold text-slate-500 whitespace-nowrap w-[88px]">
+                    <th className="sticky left-0 z-30 bg-slate-50 border-r border-slate-200/80 px-1.5 py-1.5 text-[10.5px] font-semibold text-slate-500 whitespace-nowrap w-[66px] min-w-[66px] max-w-[66px]">
                       <div className="flex items-center justify-between gap-1">
                         <span>#</span>
-                        <span className="text-[10px] font-normal text-slate-400">
-                          Status
+                        <span className="text-[9.5px] font-normal text-slate-400">
+                          St
                         </span>
                       </div>
                     </th>
@@ -834,7 +858,10 @@ export default function Stage1LineItemsTables({
                       return (
                         <th
                           key={col.key}
-                          className="border-r border-slate-200/60 last:border-r-0 px-2.5 py-2 text-[11px] font-semibold text-slate-700 whitespace-nowrap"
+                          className={`border-r border-slate-200/60 last:border-r-0 px-2 py-1.5 text-[10.5px] font-semibold text-slate-700 whitespace-nowrap bg-slate-50 ${getColumnWidthClass(
+                            col.fieldName,
+                            isExpanded
+                          )}`}
                           title={
                             col.optional
                               ? `${col.label} (Opsional untuk supplier tertentu)`
@@ -964,11 +991,11 @@ export default function Stage1LineItemsTables({
                             onClick={() =>
                               onSelectRow?.(row.rowId, section.docCode, row.page || 1)
                             }
-                            className={`sticky left-0 z-10 border-r border-slate-200/80 px-2 py-1.5 whitespace-nowrap cursor-pointer ${
+                            className={`sticky left-0 z-10 border-r border-slate-200/80 px-1.5 py-1 whitespace-nowrap cursor-pointer w-[66px] min-w-[66px] max-w-[66px] ${
                               isRowActive
-                                ? "bg-blue-50"
+                                ? "bg-[#eff6ff]"
                                 : isRowMismatch
-                                ? "bg-rose-50/80"
+                                ? "bg-[#fff1f2]"
                                 : "bg-white group-hover/row:bg-slate-50"
                             }`}
                           >
@@ -1208,7 +1235,10 @@ export default function Stage1LineItemsTables({
                                     )
                                   }
                                   onMouseLeave={() => setTooltip(null)}
-                                  className={`group/cell relative border-r border-slate-100 last:border-r-0 px-2.5 py-1.5 max-w-[180px] cursor-pointer transition-colors ${
+                                  className={`group/cell relative border-r border-slate-100 last:border-r-0 px-2 py-1 cursor-pointer transition-colors ${getColumnWidthClass(
+                                    col.fieldName,
+                                    isExpanded
+                                  )} ${
                                     isSelected
                                       ? "ring-2 ring-inset ring-blue-500 bg-blue-50/40"
                                       : isCellMismatch
@@ -1216,11 +1246,11 @@ export default function Stage1LineItemsTables({
                                       : ""
                                   }`}
                                 >
-                                  <div className="flex items-center justify-between gap-1.5 min-w-0">
+                                  <div className="flex items-center justify-between gap-1 min-w-0">
                                     <span
-                                      className={`truncate font-mono text-[11.5px] ${
+                                      className={`truncate font-mono text-[11px] ${
                                         cellVal === "-"
-                                          ? "text-slate-400"
+                                          ? "text-slate-300"
                                           : isCellMismatch
                                           ? "text-rose-900 font-semibold"
                                           : "text-slate-800"
@@ -1229,14 +1259,14 @@ export default function Stage1LineItemsTables({
                                       {cellVal}
                                     </span>
 
-                                    <div className="flex items-center gap-1 shrink-0">
+                                    <div className="flex items-center gap-0.5 shrink-0">
                                       {isManual && (
-                                        <span className="text-[9px] font-semibold px-1 rounded bg-amber-50 text-amber-700 border border-amber-200">
+                                        <span className="text-[8.5px] font-semibold px-1 rounded bg-amber-50 text-amber-700 border border-amber-200">
                                           edit
                                         </span>
                                       )}
                                       {!isManual && isDataAction && (
-                                        <span className="text-[9px] font-semibold px-1 rounded bg-teal-50 text-teal-700 border border-teal-200">
+                                        <span className="text-[8.5px] font-semibold px-1 rounded bg-teal-50 text-teal-700 border border-teal-200">
                                           DA
                                         </span>
                                       )}
@@ -1259,10 +1289,10 @@ export default function Stage1LineItemsTables({
                                                 tableIndex: row.docRowIndex!,
                                               });
                                             }}
-                                            className="opacity-0 group-hover/cell:opacity-100 p-0.5 rounded text-slate-400 hover:text-slate-800 hover:bg-slate-200/70 transition-opacity cursor-pointer"
+                                            className="hidden group-hover/cell:inline-flex p-0.5 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 transition-colors cursor-pointer"
                                             title={`Edit ${col.fieldName} baris #${row.number} (${section.docLabel})`}
                                           >
-                                            <Pencil className="w-3 h-3" />
+                                            <Pencil className="w-2.5 h-2.5" />
                                           </button>
                                         )}
                                       {showCellCheck && (
@@ -1275,9 +1305,9 @@ export default function Stage1LineItemsTables({
                                           }
                                         >
                                           {isCellMismatch ? (
-                                            <span className="w-3.5 h-3.5 rounded-full border border-rose-400 bg-rose-100 inline-block" />
+                                            <span className="w-3 h-3 rounded-full border border-rose-400 bg-rose-100 inline-block" />
                                           ) : (
-                                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
                                           )}
                                         </span>
                                       )}

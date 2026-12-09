@@ -260,8 +260,7 @@ export default function ComparisonPanel({
   const [isSavingEdit, setIsSavingEdit] = useState<boolean>(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [fullWidthTableId, setFullWidthTableId] = useState<string | null>(null);
-  const [isHeaderSectionOpen, setIsHeaderSectionOpen] = useState<boolean>(true);
-  const [isTableSectionOpen, setIsTableSectionOpen] = useState<boolean>(true);
+  const [openStage1Section, setOpenStage1Section] = useState<"header" | "table" | null>("header");
   const [isBulkApprovingTable, setIsBulkApprovingTable] = useState<boolean>(false);
 
   useEffect(() => {
@@ -735,16 +734,26 @@ export default function ComparisonPanel({
 
     lastCycledFieldIdRef.current = next.fieldId;
     pendingScrollBlockRef.current = "center";
+
+    const isTableTarget =
+      next.fieldId.startsWith("stage1_item_") ||
+      next.fieldId.startsWith("stage1_bl_summary_");
+    if (isStage1Mode) {
+      setOpenStage1Section(isTableTarget ? "table" : "header");
+    }
+
     onSelectField(next.fieldId, next.docCode);
     onNavigateToDoc?.(next.docCode, next.page);
 
-    const el = cardRefs.current[next.fieldId] || tableRowRefs.current[next.fieldId];
-    if (el) {
-      el.scrollIntoView({
-        behavior: "smooth",
-        block: "center",
-      });
-    }
+    setTimeout(() => {
+      const el = cardRefs.current[next.fieldId] || tableRowRefs.current[next.fieldId];
+      if (el) {
+        el.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+      }
+    }, 30);
   };
 
   // Shared dialog opener for editing either Stage 1 cells or legacy left/right cards
@@ -1427,8 +1436,8 @@ export default function ComparisonPanel({
     <div
       className={`flex flex-col h-full bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden ${className}`}
     >
-      {/* 1. Header Row: Title + Workflow Status + Component Summary + Search Input */}
-      <div className="p-3.5 border-b border-slate-200/80 bg-white space-y-2.5 shrink-0">
+      {/* 1. Header Row: Compact Title + Status + Summary + Search + Tabs */}
+      <div className="px-3 py-2 border-b border-slate-200/80 bg-white space-y-1.5 shrink-0">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2 flex-wrap">
             <h3 className="font-bold text-sm text-slate-900">
@@ -1553,7 +1562,7 @@ export default function ComparisonPanel({
         </div>
 
         {/* Matched vs Mismatched Component Summary */}
-        <div className="flex items-center justify-between gap-2 flex-wrap px-2.5 py-1.5 rounded-xl bg-slate-50/90 border border-slate-200/80 text-[11px]">
+        <div className="flex items-center justify-between gap-1.5 flex-wrap px-2 py-1 rounded-lg bg-slate-50/90 border border-slate-200/80 text-[10.5px]">
           {isStage1Mode ? (
             <span className="text-slate-600 font-medium truncate">
               Perbandingan 3 Dokumen:{" "}
@@ -1625,7 +1634,7 @@ export default function ComparisonPanel({
 
         {/* Search input */}
         <div className="relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
           <input
             type="text"
             value={searchQuery}
@@ -1633,19 +1642,19 @@ export default function ComparisonPanel({
             placeholder={
               isAllSelected
                 ? isStage1Mode
-                  ? "Cari nama field atau nilai di Invoice, Packing List, B/L..."
+                  ? "Cari field atau nilai baris di Invoice, Packing List, B/L..."
                   : "Cari field atau tabel di semua dokumen..."
                 : isStage1Mode && activeStage1DocCode
                 ? `Cari field di dokumen ${STAGE1_DOC_LABELS[activeStage1DocCode]}...`
                 : `Cari field atau tabel di dokumen ${currentGroup?.docCode || ""}...`
             }
-            className="w-full pl-9 pr-8 py-2 text-xs bg-slate-50/70 hover:bg-slate-50 focus:bg-white border border-slate-200 rounded-xl text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-900 transition-all"
+            className="w-full pl-8 pr-7 py-1.5 text-[11.5px] bg-slate-50/70 hover:bg-slate-50 focus:bg-white border border-slate-200 rounded-lg text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-900 transition-all"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => setSearchQuery("")}
-              className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600 text-xs font-bold p-0.5 cursor-pointer"
+              className="absolute right-2 top-1.5 text-slate-400 hover:text-slate-600 text-xs font-bold p-0.5 cursor-pointer"
             >
               ×
             </button>
@@ -1653,13 +1662,13 @@ export default function ComparisonPanel({
         </div>
 
         {/* Supporting Document Switcher Tabs (Smooth Segmented Pill) */}
-        <div className="flex items-center gap-1 p-1 bg-slate-100/80 rounded-xl border border-slate-200/70 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1 p-0.5 bg-slate-100/80 rounded-lg border border-slate-200/70 overflow-x-auto no-scrollbar">
           {tabItems.map((tab) => (
             <button
               key={tab.code}
               type="button"
               onClick={() => handleTabClick(tab.code)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors duration-150 cursor-pointer select-none shrink-0 flex items-center gap-1.5 ${
+              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors duration-150 cursor-pointer select-none shrink-0 flex items-center gap-1.5 ${
                 tab.isActive
                   ? "bg-slate-200/80 text-slate-900 border-slate-300/60"
                   : "text-slate-600 border-transparent hover:text-slate-900 hover:bg-slate-200/40"
@@ -1668,7 +1677,7 @@ export default function ComparisonPanel({
             >
               <span>{tab.label}</span>
               <span
-                className={`text-[10.5px] px-1.5 py-0.2 rounded-full font-mono font-semibold border transition-colors duration-150 ${
+                className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono font-semibold border transition-colors duration-150 ${
                   tab.isMatch
                     ? "bg-emerald-50 text-emerald-700 border-emerald-200/70"
                     : "bg-rose-50 text-rose-700 border-rose-200/70"
@@ -1681,19 +1690,24 @@ export default function ComparisonPanel({
         </div>
       </div>
 
-      {/* 2. Scrollable Body */}
-      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto overflow-x-hidden px-3.5 pb-4 pt-0 space-y-6 bg-slate-50/40">
-        {isStage1Mode ? (
-          filteredStage1Rows.length === 0 &&
+      {/* 2. Body Area */}
+      {isStage1Mode ? (
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-slate-50/40">
+          {filteredStage1Rows.length === 0 &&
           filteredStage1ItemRows.length === 0 &&
           filteredStage1BlSummaryRows.length === 0 ? (
-            <div className="p-8 text-center text-slate-400 italic text-xs bg-white rounded-xl border border-dashed border-slate-200 mt-3.5">
+            <div className="p-8 text-center text-slate-400 italic text-xs bg-white rounded-xl border border-dashed border-slate-200 m-3">
               Tidak ada field Stage 1 yang sesuai dengan kata kunci pencarian.
             </div>
           ) : (() => {
             const visibleMatchCount = filteredStage1Rows.filter((r) => r.status === "MATCH").length;
             const visibleMismatchCount = filteredStage1Rows.filter((r) => r.status === "MISMATCH").length;
             const visibleInfoCount = filteredStage1Rows.filter((r) => r.status === "NEUTRAL").length;
+            const hasHeaderSection = filteredStage1Rows.length > 0;
+            const hasTableSection =
+              filteredStage1ItemRows.length > 0 || filteredStage1BlSummaryRows.length > 0;
+            const tableTotalCount =
+              filteredStage1ItemRows.length + filteredStage1BlSummaryRows.length;
             const tableMatchCount =
               filteredStage1ItemRows.filter((r) => r.status === "MATCH").length +
               filteredStage1BlSummaryRows.filter((r) => r.status === "MATCH").length;
@@ -1708,192 +1722,244 @@ export default function ComparisonPanel({
                 filteredStage1ItemRows.some((r) => r.id === t.fieldId) ||
                 filteredStage1BlSummaryRows.some((sr) => sr.id === t.fieldId)
             );
+
+            const isHeaderOpen =
+              hasHeaderSection &&
+              (openStage1Section === "header" || (!hasTableSection && openStage1Section !== null));
+            const isTableOpen =
+              hasTableSection &&
+              (openStage1Section === "table" || (!hasHeaderSection && openStage1Section !== null));
+
             return (
-              <div className="space-y-6">
-                {filteredStage1Rows.length > 0 && (
-                  <div className="space-y-3">
-                    {/* Sticky Stage 1 Header Sub-header & Column Strip */}
-                    <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-xs py-2.5 -mx-3.5 px-3.5 border-b border-slate-200/80 shadow-2xs space-y-2">
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <button
-                          type="button"
-                          onClick={() => setIsHeaderSectionOpen((prev) => !prev)}
-                          className="flex items-center gap-2 cursor-pointer group"
-                          aria-expanded={isHeaderSectionOpen}
-                        >
-                          <span className="font-bold text-[10px] uppercase tracking-wider text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
-                            Stage 1
-                          </span>
-                          <span className="text-xs font-semibold text-slate-700 group-hover:text-slate-900">
-                            Header ({filteredStage1Rows.length} field sejajar)
-                          </span>
-                          <ChevronDown
-                            className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${
-                              isHeaderSectionOpen ? "rotate-180" : ""
+              <>
+                {/* SECTION 1 (Top): STAGE 1 Header — 29 fields side-by-side (3 columns) */}
+                {hasHeaderSection && (
+                  <div
+                    className={`flex flex-col min-h-0 ${
+                      isHeaderOpen ? "flex-1 overflow-hidden" : "shrink-0"
+                    }`}
+                  >
+                    <div
+                      className={`shrink-0 bg-white px-3 py-2 border-b border-slate-200/90 flex items-center justify-between gap-2 flex-wrap ${
+                        isHeaderOpen ? "shadow-2xs" : "hover:bg-slate-50/80 transition-colors"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenStage1Section((prev) =>
+                            prev === "header" ? null : "header"
+                          )
+                        }
+                        className="flex items-center gap-2 cursor-pointer group"
+                        aria-expanded={isHeaderOpen}
+                      >
+                        <span className="font-bold text-[10px] uppercase tracking-wider text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
+                          Stage 1
+                        </span>
+                        <span className="text-xs font-semibold text-slate-700 group-hover:text-slate-900">
+                          Header ({filteredStage1Rows.length} field sejajar)
+                        </span>
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${
+                            isHeaderOpen ? "rotate-180" : ""
+                          }`}
+                        />
+                      </button>
+                      <div className="flex items-center gap-1.5 text-xs font-semibold">
+                        <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full">
+                          {visibleMatchCount} Match
+                        </span>
+                        {visibleMismatchCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenStage1Section("header");
+                              handleCycleMismatchTargets(headerMismatchTargets);
+                            }}
+                            disabled={headerMismatchTargets.length === 0}
+                            className={`text-[10px] font-semibold text-rose-800 bg-rose-50 border border-rose-200/80 px-2 py-0.5 rounded-full transition-all ${
+                              headerMismatchTargets.length > 0
+                                ? "cursor-pointer hover:bg-rose-100 hover:border-rose-300 active:scale-95"
+                                : "opacity-60 cursor-default"
                             }`}
-                          />
-                        </button>
-                        <div className="flex items-center gap-1.5 text-xs font-semibold">
-                          <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full">
-                            {visibleMatchCount} Match
+                            title="Klik untuk mengarahkan ke field mismatch secara berurutan"
+                          >
+                            {visibleMismatchCount} Mismatch
+                          </button>
+                        )}
+                        {visibleInfoCount > 0 && (
+                          <span className="text-[10px] font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full">
+                            {visibleInfoCount} Info
                           </span>
-                          {visibleMismatchCount > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => handleCycleMismatchTargets(headerMismatchTargets)}
-                              disabled={headerMismatchTargets.length === 0}
-                              className={`text-[10px] font-semibold text-rose-800 bg-rose-50 border border-rose-200/80 px-2 py-0.5 rounded-full transition-all ${
-                                headerMismatchTargets.length > 0
-                                  ? "cursor-pointer hover:bg-rose-100 hover:border-rose-300 active:scale-95"
-                                  : "opacity-60 cursor-default"
-                              }`}
-                              title="Klik untuk mengarahkan ke field mismatch secara berurutan"
-                            >
-                              {visibleMismatchCount} Mismatch
-                            </button>
-                          )}
-                          {visibleInfoCount > 0 && (
-                            <span className="text-[10px] font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full">
-                              {visibleInfoCount} Info
-                            </span>
-                          )}
-                        </div>
+                        )}
                       </div>
-                      {isHeaderSectionOpen && (
-                        <div className="hidden md:grid md:grid-cols-3 gap-2 text-[10.5px] font-semibold text-slate-500 pt-1 border-t border-slate-100">
+                    </div>
+
+                    {isHeaderOpen && (
+                      <>
+                        <div className="shrink-0 hidden md:grid md:grid-cols-3 gap-1.5 text-[10px] font-semibold text-slate-500 px-3 py-1.5 bg-white border-b border-slate-200/80">
                           {STAGE1_DOC_ORDER.map((docCode) => (
-                            <div key={docCode} className="px-2 py-0.5 rounded bg-slate-50 border border-slate-200/70 text-center text-slate-700">
+                            <div
+                              key={docCode}
+                              className="px-2 py-0.5 rounded bg-slate-50 border border-slate-200/70 text-center text-slate-700"
+                            >
                               {STAGE1_DOC_LABELS[docCode]}
                             </div>
                           ))}
                         </div>
-                      )}
-                    </div>
-
-                    {isHeaderSectionOpen && (
-                      <div className="space-y-2.5 pt-1">
-                        {filteredStage1Rows.map((row) => renderStage1AlignedCard(row))}
-                      </div>
+                        <div
+                          ref={scrollContainerRef}
+                          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-3 py-2.5 space-y-2.5"
+                        >
+                          {filteredStage1Rows.map((row) => renderStage1AlignedCard(row))}
+                        </div>
+                      </>
                     )}
                   </div>
                 )}
 
-                {(filteredStage1ItemRows.length > 0 ||
-                  filteredStage1BlSummaryRows.length > 0) && (
-                  <div className="space-y-3">
-                    {/* Sticky Table Stage 1 Sub-header (Per-Row Spreadsheet Matching) */}
-                    <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-xs py-2.5 -mx-3.5 px-3.5 border-y border-slate-200/80 shadow-2xs">
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <button
-                          type="button"
-                          onClick={() => setIsTableSectionOpen((prev) => !prev)}
-                          className="flex items-center gap-2 cursor-pointer group"
-                          aria-expanded={isTableSectionOpen}
-                        >
-                          <span className="font-bold text-[10px] uppercase tracking-wider text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded">
-                            Table Stage 1
-                          </span>
-                          <span className="text-xs font-semibold text-slate-700 group-hover:text-slate-900">
-                            Rincian Barang ({filteredStage1ItemRows.length} baris per-row)
-                          </span>
-                          <ChevronDown
-                            className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${
-                              isTableSectionOpen ? "rotate-180" : ""
+                {/* Flexible spacer when both sections collapsed so Table bar stays docked cleanly at bottom */}
+                {!isHeaderOpen && !isTableOpen && hasTableSection && (
+                  <div className="flex-1 bg-slate-50/40" />
+                )}
+
+                {/* SECTION 2 (Bottom-Docked): TABLE STAGE 1 — Per-Row Spreadsheet Tables */}
+                {hasTableSection && (
+                  <div
+                    className={`flex flex-col min-h-0 ${
+                      isTableOpen ? "flex-1 overflow-hidden" : "shrink-0 mt-auto"
+                    }`}
+                  >
+                    <div
+                      className={`shrink-0 bg-white px-3 py-2 flex items-center justify-between gap-2 flex-wrap ${
+                        isTableOpen
+                          ? "border-b border-slate-200/90 shadow-2xs"
+                          : "border-t border-slate-200/90 hover:bg-slate-50/80 transition-colors"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenStage1Section((prev) =>
+                            prev === "table" ? null : "table"
+                          )
+                        }
+                        className="flex items-center gap-2 cursor-pointer group"
+                        aria-expanded={isTableOpen}
+                      >
+                        <span className="font-bold text-[10px] uppercase tracking-wider text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded">
+                          Table Stage 1
+                        </span>
+                        <span className="text-xs font-semibold text-slate-700 group-hover:text-slate-900">
+                          Rincian Barang ({tableTotalCount} baris
+                          {filteredStage1BlSummaryRows.length > 0 ? " incl. B/L" : ""})
+                        </span>
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${
+                            isTableOpen ? "rotate-180" : ""
+                          }`}
+                        />
+                      </button>
+                      <div className="flex items-center gap-1.5 text-xs font-semibold">
+                        <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full">
+                          {tableMatchCount} Match
+                        </span>
+                        {tableMismatchCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenStage1Section("table");
+                              handleCycleMismatchTargets(tableMismatchTargets);
+                            }}
+                            disabled={tableMismatchTargets.length === 0}
+                            className={`text-[10px] font-semibold text-rose-800 bg-rose-50 border border-rose-200/80 px-2 py-0.5 rounded-full transition-all ${
+                              tableMismatchTargets.length > 0
+                                ? "cursor-pointer hover:bg-rose-100 hover:border-rose-300 active:scale-95"
+                                : "opacity-60 cursor-default"
                             }`}
-                          />
-                        </button>
-                        <div className="flex items-center gap-1.5 text-xs font-semibold">
-                          <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full">
-                            {tableMatchCount} Match
-                          </span>
-                          {tableMismatchCount > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => handleCycleMismatchTargets(tableMismatchTargets)}
-                              disabled={tableMismatchTargets.length === 0}
-                              className={`text-[10px] font-semibold text-rose-800 bg-rose-50 border border-rose-200/80 px-2 py-0.5 rounded-full transition-all ${
-                                tableMismatchTargets.length > 0
-                                  ? "cursor-pointer hover:bg-rose-100 hover:border-rose-300 active:scale-95"
-                                  : "opacity-60 cursor-default"
-                              }`}
-                              title="Klik untuk mengarahkan ke baris tabel mismatch secara berurutan"
-                            >
-                              {tableMismatchCount} Mismatch
-                            </button>
-                          )}
-                        </div>
+                            title="Klik untuk mengarahkan ke baris tabel mismatch secara berurutan"
+                          >
+                            {tableMismatchCount} Mismatch
+                          </button>
+                        )}
                       </div>
                     </div>
 
-                    {isTableSectionOpen && (
-                      <Stage1LineItemsTables
-                        itemRows={stage1ItemRows}
-                        blSummaryRows={stage1BlSummaryRows}
-                        activeDocFilter={isAllSelected ? null : activeStage1DocCode}
-                        searchQuery={searchQuery}
-                        activeFieldId={activeFieldId}
-                        isReadOnly={isReadOnly}
-                        togglingManualMatchId={togglingManualMatchId}
-                        fullWidthTableId={fullWidthTableId}
-                        onToggleFullWidth={handleToggleTableFullWidth}
-                        onSelectRow={(rowId, docCode, page) => {
-                          onSelectField(rowId, docCode);
-                          onNavigateToDoc?.(docCode, page || 1);
-                        }}
-                        onToggleManualMatch={submitManualMatchToggle}
-                        onOpenCellEdit={(cellParams) => {
-                          if (isReadOnly || !cellParams.detailId) return;
-                          setEditingField({
-                            fieldId: cellParams.fieldId,
-                            target: cellParams.target,
-                            detailId: cellParams.detailId,
-                            fieldName: cellParams.fieldName,
-                            fieldLabel: cellParams.fieldLabel,
-                            docLabel: cellParams.docLabel,
-                            currentValue: cellParams.currentValue,
-                            targetLevel: "table_cell",
-                            tableIndex: cellParams.tableIndex,
-                          });
-                          setEditValue(cellParams.currentValue);
-                          setEditError(null);
-                        }}
-                        onOpenNoteModal={(
-                          mode,
-                          targetKey,
-                          docCode,
-                          detailId,
-                          initialText,
-                          noteId,
-                          label
-                        ) =>
-                          handleOpenNoteModal(
+                    {isTableOpen && (
+                      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-3 py-2.5">
+                        <Stage1LineItemsTables
+                          itemRows={stage1ItemRows}
+                          blSummaryRows={stage1BlSummaryRows}
+                          activeDocFilter={isAllSelected ? null : activeStage1DocCode}
+                          searchQuery={searchQuery}
+                          activeFieldId={activeFieldId}
+                          isReadOnly={isReadOnly}
+                          togglingManualMatchId={togglingManualMatchId}
+                          fullWidthTableId={fullWidthTableId}
+                          onToggleFullWidth={handleToggleTableFullWidth}
+                          onSelectRow={(rowId, docCode, page) => {
+                            onSelectField(rowId, docCode);
+                            onNavigateToDoc?.(docCode, page || 1);
+                          }}
+                          onToggleManualMatch={submitManualMatchToggle}
+                          onOpenCellEdit={(cellParams) => {
+                            if (isReadOnly || !cellParams.detailId) return;
+                            setEditingField({
+                              fieldId: cellParams.fieldId,
+                              target: cellParams.target,
+                              detailId: cellParams.detailId,
+                              fieldName: cellParams.fieldName,
+                              fieldLabel: cellParams.fieldLabel,
+                              docLabel: cellParams.docLabel,
+                              currentValue: cellParams.currentValue,
+                              targetLevel: "table_cell",
+                              tableIndex: cellParams.tableIndex,
+                            });
+                            setEditValue(cellParams.currentValue);
+                            setEditError(null);
+                          }}
+                          onOpenNoteModal={(
                             mode,
-                            "line_item",
                             targetKey,
                             docCode,
                             detailId,
-                            initialText || "",
+                            initialText,
                             noteId,
-                            label || ""
-                          )
-                        }
-                        onDeleteNote={handleDeleteNote}
-                        onBulkApproveRows={handleBulkApproveTableRows}
-                        onNotify={onNotify}
-                        rowElementRefs={tableRowRefs}
-                      />
+                            label
+                          ) =>
+                            handleOpenNoteModal(
+                              mode,
+                              "line_item",
+                              targetKey,
+                              docCode,
+                              detailId,
+                              initialText || "",
+                              noteId,
+                              label || ""
+                            )
+                          }
+                          onDeleteNote={handleDeleteNote}
+                          onBulkApproveRows={handleBulkApproveTableRows}
+                          onNotify={onNotify}
+                          rowElementRefs={tableRowRefs}
+                        />
+                      </div>
                     )}
                   </div>
                 )}
-              </div>
+              </>
             );
-          })()
-        ) : filteredGroups.length === 0 ? (
-          <div className="p-8 text-center text-slate-400 italic text-xs bg-white rounded-xl border border-dashed border-slate-200 mt-3.5">
-            Tidak ada perbandingan field yang sesuai dengan kata kunci pencarian.
-          </div>
-        ) : (
-          filteredGroups.map((group) => {
+          })()}
+        </div>
+      ) : (
+        <div ref={scrollContainerRef} className="flex-1 overflow-y-auto overflow-x-hidden px-3.5 pb-4 pt-0 space-y-6 bg-slate-50/40">
+          {filteredGroups.length === 0 ? (
+            <div className="p-8 text-center text-slate-400 italic text-xs bg-white rounded-xl border border-dashed border-slate-200 mt-3.5">
+              Tidak ada perbandingan field yang sesuai dengan kata kunci pencarian.
+            </div>
+          ) : (
+            filteredGroups.map((group) => {
             return (
               <div
                 key={group.docCode}
@@ -2222,10 +2288,11 @@ export default function ComparisonPanel({
 
                 </div>
               </div>
-            );
-          })
-        )}
-      </div>
+              );
+            })
+          )}
+        </div>
+      )}
 
       {/* 4. Panel Footer (Actions Slot) */}
       {footer && (
