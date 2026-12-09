@@ -1694,7 +1694,7 @@ export default function ComparisonPanel({
       {isStage1Mode ? (
         <div
           ref={scrollContainerRef}
-          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col divide-y divide-slate-200/80 bg-white"
+          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar flex flex-col divide-y divide-slate-200/80 bg-white"
         >
           {filteredStage1Rows.length === 0 &&
           filteredStage1ItemRows.length === 0 &&
@@ -1976,7 +1976,7 @@ export default function ComparisonPanel({
           })()}
         </div>
       ) : (
-        <div ref={scrollContainerRef} className="flex-1 overflow-y-auto overflow-x-hidden px-3.5 pb-4 pt-0 space-y-6 bg-slate-50/40">
+        <div ref={scrollContainerRef} className="flex-1 overflow-y-auto overflow-x-hidden no-scrollbar px-3.5 pb-4 pt-0 space-y-6 bg-slate-50/40">
           {filteredGroups.length === 0 ? (
             <div className="p-8 text-center text-slate-400 italic text-xs bg-white rounded-xl border border-dashed border-slate-200 mt-3.5">
               Tidak ada perbandingan field yang sesuai dengan kata kunci pencarian.

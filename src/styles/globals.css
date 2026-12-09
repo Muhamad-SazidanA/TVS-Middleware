@@ -47,5 +47,37 @@
 }
 .no-scrollbar {
   -ms-overflow-style: none; /* IE and Edge */
-  scrollbar-width: none; /* Firefox */
+  scrollbar-width: none; /* Firefox & Chromium 121+ */
+}
+
+/* Sleek, slim horizontal-only scrollbar for Stage 1 data tables */
+.slim-x-scrollbar {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+  -ms-overflow-style: auto;
+}
+.slim-x-scrollbar::-webkit-scrollbar {
+  width: 0px;
+  height: 4px;
+}
+.slim-x-scrollbar::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.slim-x-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.slim-x-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.55);
+  border-radius: 9999px;
+}
+.slim-x-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.85);
+}
+@supports not selector(::-webkit-scrollbar) {
+  .slim-x-scrollbar {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.65) transparent;
+  }
 }

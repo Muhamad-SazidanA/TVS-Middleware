@@ -114,21 +114,21 @@ function getColumnWidthClass(fieldName: string, isExpanded: boolean): string {
   }
   switch (fieldName) {
     case "Jumlah_Coil_Table":
-      return "min-w-[72px] max-w-[88px]";
+      return "min-w-[100px] max-w-[140px]";
     case "Gross_Weight":
     case "Net_Weight":
     case "Harga_Satuan":
     case "Nilai_Barang":
-      return "min-w-[82px] max-w-[104px]";
+      return "min-w-[106px] max-w-[138px]";
     case "Spesifikasi":
     case "No_SC":
     case "PO_Number":
-      return "min-w-[86px] max-w-[116px]";
+      return "min-w-[94px] max-w-[126px]";
     case "Ukuran_Barang":
     case "Nama_Komoditi":
-      return "min-w-[118px] max-w-[152px]";
+      return "min-w-[126px] max-w-[162px]";
     default:
-      return "min-w-[86px] max-w-[120px]";
+      return "min-w-[96px] max-w-[135px]";
   }
 }
 
@@ -830,8 +830,8 @@ export default function Stage1LineItemsTables({
               </button>
             </div>
 
-            {/* Per-table Isolated Horizontal Scroll Container (outer panel handles vertical scroll) */}
-            <div className="relative w-full max-w-full overflow-x-auto">
+            {/* Per-table Isolated Horizontal Scroll Container (vertical scrollbar suppressed, slim horizontal bar) */}
+            <div className="relative w-full max-w-full overflow-x-auto overflow-y-hidden slim-x-scrollbar">
               <table
                 className={`border-collapse text-left text-[11px] ${
                   isExpanded ? "w-full min-w-full" : "w-max min-w-full"
