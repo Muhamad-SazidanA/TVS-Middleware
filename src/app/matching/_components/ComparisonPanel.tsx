@@ -508,16 +508,6 @@ export default function ComparisonPanel({
     return groups.reduce((acc, g) => acc + g.fields.length, 0);
   }, [isStage1Mode, stage1SummaryCounts.comparableTotal, groups]);
 
-  const totalAllMatchedCount = useMemo(() => {
-    if (isStage1Mode) return stage1SummaryCounts.matched;
-    return groups.reduce((acc, g) => acc + g.matchedCount, 0);
-  }, [isStage1Mode, stage1SummaryCounts.matched, groups]);
-
-  const totalAllMismatchedCount = useMemo(() => {
-    if (isStage1Mode) return stage1SummaryCounts.mismatched;
-    return groups.reduce((acc, g) => acc + g.mismatchedCount, 0);
-  }, [isStage1Mode, stage1SummaryCounts.mismatched, groups]);
-
   const handleTabClick = (docCode: string) => {
     if (docCode.toUpperCase() === selectedDocFilter.toUpperCase()) return;
     if (!isControlledFilter) {
@@ -1557,54 +1547,6 @@ export default function ComparisonPanel({
                 <FolderUp className="w-3.5 h-3.5 text-slate-500" />
                 <span>Kelola File</span>
               </button>
-            )}
-          </div>
-        </div>
-
-        {/* Matched vs Mismatched Component Summary */}
-        <div className="flex items-center justify-between gap-1.5 flex-wrap px-2 py-1 rounded-lg bg-slate-50/90 border border-slate-200/80 text-[10.5px]">
-          {isStage1Mode ? (
-            <span className="text-slate-600 font-medium truncate">
-              Perbandingan 3 Dokumen:{" "}
-              <strong className="text-slate-900 font-semibold">
-                Invoice | Packing List | B/L
-              </strong>
-              {activeStage1DocCode ? ` (Filter: ${STAGE1_DOC_LABELS[activeStage1DocCode]})` : ""}
-            </span>
-          ) : (
-            <span className="text-slate-600 font-medium truncate">
-              Komponen:{" "}
-              <strong className="text-slate-900 font-semibold">
-                PIB (acuan)
-              </strong>{" "}
-              vs{" "}
-              <span className="text-slate-700 font-medium">
-                {isAllSelected
-                  ? groups.length > 0
-                    ? groups.map((g) => g.docCode).join(", ")
-                    : "Dokumen Pendukung"
-                  : currentGroup?.docName || currentGroup?.docCode || "Dokumen"}
-              </span>
-            </span>
-          )}
-          <div className="flex items-center gap-1.5 shrink-0">
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-mono text-[10.5px]">
-              {totalAllMatchedCount}/{totalAllFieldsCount} cocok
-            </span>
-            {totalAllMismatchedCount > 0 ? (
-              <span className="inline-flex items-center px-2 py-0.5 rounded-md font-semibold bg-rose-50 text-rose-700 border border-rose-200/80 font-mono text-[10.5px]">
-                {totalAllMismatchedCount} mismatch
-              </span>
-            ) : totalAllFieldsCount > 0 ? (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/80 text-[10.5px]">
-                <Check className="w-3 h-3 text-emerald-600 stroke-[2.5]" />
-                Semua tervalidasi
-              </span>
-            ) : null}
-            {isStage1Mode && stage1SummaryCounts.info > 0 && (
-              <span className="inline-flex items-center px-2 py-0.5 rounded-md font-semibold bg-slate-100 text-slate-600 border border-slate-200 font-mono text-[10.5px]">
-                {stage1SummaryCounts.info} info
-              </span>
             )}
           </div>
         </div>
