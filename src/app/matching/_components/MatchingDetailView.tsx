@@ -31,17 +31,14 @@ import {
   adaptBatchToModel,
   buildAllComparisonGroups,
   buildStage1ComparisonRows,
-  buildStage1ItemComparison,
+  buildStage1TableRows,
 } from "./detailAdapter";
 import type {
   BatchComparisonModel,
   BatchDocumentModel,
   ComparisonFieldModel,
   DocumentComparisonGroup,
-  Stage1AlignedItemRowModel,
   Stage1AlignedRowModel,
-  Stage1BlSummaryRowModel,
-  Stage1TableColumnSummaryModel,
 } from "./detailTypes";
 import { buildBatchChangeLogs } from "~/utils/changeLogBuilder";
 import type { DbEquivalencyGroup } from "~/utils/valueEquivalency";
@@ -477,33 +474,22 @@ export default function MatchingDetailView({
     );
   }, [batchModel, currentDocCode]);
 
-  // Stage 1 3-doc side-by-side aligned comparison rows (Invoice | Packing List | B/L)
+  // Stage 1 3-doc side-by-side aligned comparison rows (Header + Table)
   const stage1Rows: Stage1AlignedRowModel[] = useMemo(() => {
     if (!batchModel || !isStage1Mode) return [];
     return buildStage1ComparisonRows(batchModel, equivalencyGroups, dataActionSteps);
   }, [batchModel, isStage1Mode, equivalencyGroups, dataActionSteps]);
 
-  // Stage 1 line-item rows (Invoice vs PL) & B/L summary/grouped comparison when B/L summarizes Inv/PL
-  const {
-    itemRows: stage1ItemRows,
-    blSummaryRows: stage1BlSummaryRows,
-    tableColumnSummaries: stage1TableColumns,
-  }: {
-    itemRows: Stage1AlignedItemRowModel[];
-    blSummaryRows: Stage1BlSummaryRowModel[];
-    tableColumnSummaries: Stage1TableColumnSummaryModel[];
-  } = useMemo(() => {
-    if (!batchModel || !isStage1Mode) {
-      return { itemRows: [], blSummaryRows: [], tableColumnSummaries: [] };
-    }
-    return buildStage1ItemComparison(batchModel, equivalencyGroups);
-  }, [batchModel, isStage1Mode, equivalencyGroups]);
+  const stage1TableRows: Stage1AlignedRowModel[] = useMemo(() => {
+    if (!batchModel || !isStage1Mode) return [];
+    return buildStage1TableRows(batchModel, equivalencyGroups, dataActionSteps);
+  }, [batchModel, isStage1Mode, equivalencyGroups, dataActionSteps]);
 
   // Canonical Data Kuncian Stage 1 (respects user sourceOverrides, Edit Manual, then Invoice > PL > B/L)
   const stage1Kuncian = useMemo(() => {
     if (!isStage1Mode) return undefined;
-    return resolveStage1Kuncian(stage1Rows, rawBatch?.stageSnapshots);
-  }, [isStage1Mode, stage1Rows, rawBatch?.stageSnapshots]);
+    return resolveStage1Kuncian([...stage1Rows, ...stage1TableRows], rawBatch?.stageSnapshots);
+  }, [isStage1Mode, stage1Rows, stage1TableRows, rawBatch?.stageSnapshots]);
 
   const handleSelectKuncianSource = async (
     fieldName: string,
@@ -559,15 +545,16 @@ export default function MatchingDetailView({
   // Flattened fields for DocumentViewer bounding boxes & highlights
   const allFields: ComparisonFieldModel[] = useMemo(() => {
     if (isStage1Mode) {
-      const headerFields = stage1Rows.flatMap((row) =>
+      const combinedRows = [...stage1Rows, ...stage1TableRows];
+      return combinedRows.flatMap((row) =>
         STAGE1_DOC_ORDER.map((docCode) => row.cells[docCode])
           .filter((cell) => cell.applicable && cell.docPresent)
           .map(
             (cell): ComparisonFieldModel => ({
               id: row.id,
-              number: row.number,
-              label: row.label,
-              fieldName: row.fieldName,
+              number: row.rowType === "TABLE" ? `T${row.number}` : row.number,
+              label: row.rowType === "TABLE" ? `Table: ${row.label}` : row.label,
+              fieldName: row.kuncianKey || row.fieldName,
               docCode: cell.docCode,
               status: row.status,
               isManualConfirmed: row.isManualConfirmed,
@@ -581,85 +568,9 @@ export default function MatchingDetailView({
             })
           )
       );
-      const itemFields: ComparisonFieldModel[] = stage1ItemRows.flatMap((itemRow) => {
-        const list: ComparisonFieldModel[] = [];
-        if (itemRow.invoice.present && itemRow.invoice.bbox) {
-          list.push({
-            id: itemRow.id,
-            number: `#${itemRow.number}`,
-            label: `${itemRow.invoice.values.spesifikasi} (${itemRow.invoice.values.ukuranBarang})`,
-            fieldName: itemRow.id,
-            docCode: "Invoice",
-            status: itemRow.status,
-            isManualConfirmed: itemRow.isManualConfirmed,
-            pibValue: "",
-            supportingValue: itemRow.invoice.values.netWeight,
-            supportingPage: itemRow.invoice.page,
-            supportingBbox: itemRow.invoice.bbox,
-            supportingDetailId: itemRow.invoice.detailId,
-            matchReason: itemRow.matchReason,
-          });
-        }
-        if (itemRow.pl.present && itemRow.pl.bbox) {
-          list.push({
-            id: itemRow.id,
-            number: `#${itemRow.number}`,
-            label: `${itemRow.pl.values.spesifikasi} (${itemRow.pl.values.ukuranBarang})`,
-            fieldName: itemRow.id,
-            docCode: "PL",
-            status: itemRow.status,
-            isManualConfirmed: itemRow.isManualConfirmed,
-            pibValue: "",
-            supportingValue: itemRow.pl.values.netWeight,
-            supportingPage: itemRow.pl.page,
-            supportingBbox: itemRow.pl.bbox,
-            supportingDetailId: itemRow.pl.detailId,
-            matchReason: itemRow.matchReason,
-          });
-        }
-        if (itemRow.bl.present && itemRow.bl.bbox) {
-          list.push({
-            id: itemRow.id,
-            number: `#${itemRow.number}`,
-            label: `${itemRow.bl.values.namaKomoditi !== "-" ? itemRow.bl.values.namaKomoditi : `Item #${itemRow.number}`}`,
-            fieldName: itemRow.id,
-            docCode: "BL",
-            status: itemRow.status,
-            isManualConfirmed: itemRow.isManualConfirmed,
-            pibValue: "",
-            supportingValue: itemRow.bl.values.netWeight,
-            supportingPage: itemRow.bl.page,
-            supportingBbox: itemRow.bl.bbox,
-            supportingDetailId: itemRow.bl.detailId,
-            matchReason: itemRow.matchReason,
-          });
-        }
-        return list;
-      });
-      const blSummaryFields: ComparisonFieldModel[] = stage1BlSummaryRows.flatMap((sr) => {
-        if (!sr.bl.present || !sr.bl.bbox) return [];
-        return [
-          {
-            id: sr.id,
-            number: `BL#${sr.number}`,
-            label: `Ringkasan B/L #${sr.number}`,
-            fieldName: sr.id,
-            docCode: "BL",
-            status: sr.status,
-            isManualConfirmed: sr.isManualConfirmed,
-            pibValue: "",
-            supportingValue: sr.bl.values.grossWeight,
-            supportingPage: sr.bl.page,
-            supportingBbox: sr.bl.bbox,
-            supportingDetailId: sr.bl.detailId,
-            matchReason: sr.matchReason,
-          },
-        ];
-      });
-      return [...headerFields, ...itemFields, ...blSummaryFields];
     }
     return comparisonGroups.flatMap((g) => g.fields);
-  }, [isStage1Mode, stage1Rows, stage1ItemRows, stage1BlSummaryRows, comparisonGroups]);
+  }, [isStage1Mode, stage1Rows, stage1TableRows, comparisonGroups]);
 
   // Complete chronological batch change logs (Data Action, Kamus, Edit, Setujui Satuan/All/Berkas)
   const batchChangeLogs = useMemo(() => {
@@ -671,14 +582,14 @@ export default function MatchingDetailView({
     );
     if (!isStage1Mode) return baseLogs;
 
-    const stage1KamusEvents = stage1Rows
+    const stage1KamusEvents = [...stage1Rows, ...stage1TableRows]
       .filter((r) => Boolean(r.kamusReason && r.status === "MATCH"))
       .flatMap((r) =>
         (r.changeHistory || []).filter((ev) => ev.category === "KAMUS")
       );
     if (stage1KamusEvents.length === 0) return baseLogs;
     return [...stage1KamusEvents, ...baseLogs];
-  }, [rawBatch, isStage1Mode, allFields, stage1Rows, dataActionsLoaded, dataActionSteps]);
+  }, [rawBatch, isStage1Mode, allFields, stage1Rows, stage1TableRows, dataActionsLoaded, dataActionSteps]);
 
   // Active document group & title for footer actions
   const isAllSelected =
@@ -708,51 +619,21 @@ export default function MatchingDetailView({
   // Strictly only mismatch fields that are not yet manually confirmed
   const fieldsToApprove = useMemo(() => {
     if (isStage1Mode) {
+      const combined = [...stage1Rows, ...stage1TableRows];
       const pool =
         isAllSelected || !activeStage1DocCode
-          ? stage1Rows
-          : stage1Rows.filter((r) => r.cells[activeStage1DocCode].applicable);
-      const headerTargets = pool
+          ? combined
+          : combined.filter((r) => r.cells[activeStage1DocCode].applicable);
+      return pool
         .filter((r) => r.isComparable && r.status === "MISMATCH" && !r.isManualConfirmed)
         .map((r) => ({
           id: r.id,
-          fieldName: r.fieldName,
-          label: r.label,
+          fieldName: r.kuncianKey || r.fieldName,
+          label: r.rowType === "TABLE" ? `Table: ${r.label}` : r.label,
           docCode: r.primaryDocCode as string | undefined,
           supportingDetailId: r.primaryDetailId,
           pibDetailId: r.primaryDetailId,
         }));
-      const includeItems =
-        isAllSelected ||
-        activeStage1DocCode === "Invoice" ||
-        activeStage1DocCode === "PL" ||
-        (activeStage1DocCode === "BL" && stage1ItemRows.some((ir) => ir.blApplicable));
-      const itemTargets = includeItems
-        ? stage1ItemRows
-            .filter((ir) => ir.status === "MISMATCH" && !ir.isManualConfirmed)
-            .map((ir) => ({
-              id: ir.id,
-              fieldName: ir.id,
-              label: `Item #${ir.number}`,
-              docCode: ir.primaryDocCode as string | undefined,
-              supportingDetailId: ir.primaryDetailId,
-              pibDetailId: ir.primaryDetailId,
-            }))
-        : [];
-      const includeBlSummary = isAllSelected || activeStage1DocCode === "BL";
-      const blSummaryTargets = includeBlSummary
-        ? stage1BlSummaryRows
-            .filter((sr) => sr.status === "MISMATCH" && !sr.isManualConfirmed)
-            .map((sr) => ({
-              id: sr.id,
-              fieldName: sr.id,
-              label: `Ringkasan Tabel B/L #${sr.number}`,
-              docCode: sr.primaryDocCode as string | undefined,
-              supportingDetailId: sr.primaryDetailId,
-              pibDetailId: sr.primaryDetailId,
-            }))
-        : [];
-      return [...headerTargets, ...itemTargets, ...blSummaryTargets];
     }
     const pool =
       isAllSelected || !activeGroup
@@ -766,8 +647,7 @@ export default function MatchingDetailView({
     isAllSelected,
     activeStage1DocCode,
     stage1Rows,
-    stage1ItemRows,
-    stage1BlSummaryRows,
+    stage1TableRows,
     activeGroup,
     comparisonGroups,
   ]);
@@ -788,42 +668,26 @@ export default function MatchingDetailView({
 
   const totalBatchFields = useMemo(() => {
     if (isStage1Mode) {
-      const matchedCount =
-        stage1Rows.filter((r) => r.status === "MATCH").length +
-        stage1ItemRows.filter((ir) => ir.status === "MATCH").length +
-        stage1BlSummaryRows.filter((sr) => sr.status === "MATCH").length;
-      const mismatchedCount =
-        stage1Rows.filter((r) => r.status === "MISMATCH").length +
-        stage1ItemRows.filter((ir) => ir.status === "MISMATCH").length +
-        stage1BlSummaryRows.filter((sr) => sr.status === "MISMATCH").length;
+      const combined = [...stage1Rows, ...stage1TableRows];
+      const matchedCount = combined.filter((r) => r.status === "MATCH").length;
+      const mismatchedCount = combined.filter((r) => r.status === "MISMATCH").length;
       if (matchedCount + mismatchedCount > 0) return matchedCount + mismatchedCount;
-      return (
-        stage1Rows.filter(
-          (r) => r.cells.Invoice.docPresent || r.cells.PL.docPresent || r.cells.BL.docPresent
-        ).length +
-        stage1ItemRows.length +
-        stage1BlSummaryRows.length
-      );
+      return combined.filter(
+        (r) => r.cells.Invoice.docPresent || r.cells.PL.docPresent || r.cells.BL.docPresent
+      ).length;
     }
     return allFields.length;
-  }, [isStage1Mode, stage1Rows, stage1ItemRows, stage1BlSummaryRows, allFields.length]);
+  }, [isStage1Mode, stage1Rows, stage1TableRows, allFields.length]);
 
   const totalBatchMismatchRemaining = useMemo(() => {
     if (isStage1Mode) {
-      const headerRem = stage1Rows.filter(
+      return [...stage1Rows, ...stage1TableRows].filter(
         (r) => r.isComparable && r.status === "MISMATCH" && !r.isManualConfirmed
       ).length;
-      const itemRem = stage1ItemRows.filter(
-        (ir) => ir.status === "MISMATCH" && !ir.isManualConfirmed
-      ).length;
-      const blSummaryRem = stage1BlSummaryRows.filter(
-        (sr) => sr.status === "MISMATCH" && !sr.isManualConfirmed
-      ).length;
-      return headerRem + itemRem + blSummaryRem;
     }
     return allFields.filter((f) => f.status === "MISMATCH" && !f.isManualConfirmed)
       .length;
-  }, [isStage1Mode, stage1Rows, stage1ItemRows, stage1BlSummaryRows, allFields]);
+  }, [isStage1Mode, stage1Rows, stage1TableRows, allFields]);
   const canApproveBatch = canApproveBatchEvaluation({
     totalFields: totalBatchFields,
     mismatchedFields: totalBatchMismatchRemaining,
@@ -833,17 +697,15 @@ export default function MatchingDetailView({
   // Default active field selection
   useEffect(() => {
     if (isStage1Mode) {
-      if (stage1Rows.length > 0) {
-        const exists =
-          stage1Rows.some((r) => r.id === activeFieldId) ||
-          stage1ItemRows.some((ir) => ir.id === activeFieldId) ||
-          stage1BlSummaryRows.some((sr) => sr.id === activeFieldId);
+      const combined = [...stage1Rows, ...stage1TableRows];
+      if (combined.length > 0) {
+        const exists = combined.some((r) => r.id === activeFieldId);
         if (!exists && !activeFieldId?.startsWith("item-")) {
-          const firstMismatch = stage1Rows.find((r) => r.status === "MISMATCH");
+          const firstMismatch = combined.find((r) => r.status === "MISMATCH");
           if (firstMismatch) {
             setActiveFieldId(firstMismatch.id);
-          } else if (stage1Rows[0]) {
-            setActiveFieldId(stage1Rows[0].id);
+          } else if (combined[0]) {
+            setActiveFieldId(combined[0].id);
           }
         }
       }
@@ -861,7 +723,7 @@ export default function MatchingDetailView({
         }
       }
     }
-  }, [isStage1Mode, stage1Rows, stage1ItemRows, stage1BlSummaryRows, allFields, activeFieldId]);
+  }, [isStage1Mode, stage1Rows, stage1TableRows, allFields, activeFieldId]);
 
   const [viewerTargetPage, setViewerTargetPage] = useState<{ page: number; timestamp: number } | null>(null);
 
@@ -1305,9 +1167,7 @@ export default function MatchingDetailView({
               pibDoc={batchModel.pib}
               groups={comparisonGroups}
               stage1Rows={stage1Rows}
-              stage1ItemRows={stage1ItemRows}
-              stage1BlSummaryRows={stage1BlSummaryRows}
-              stage1TableColumns={stage1TableColumns}
+              stage1TableRows={stage1TableRows}
               stage1Kuncian={stage1Kuncian}
               onSelectKuncianSource={handleSelectKuncianSource}
               updatingKuncianKey={updatingKuncianKey}

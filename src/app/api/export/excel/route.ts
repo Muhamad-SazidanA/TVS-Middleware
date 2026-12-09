@@ -641,270 +641,157 @@ async function handleExcelExport(opts: ExportQueryOptions) {
 
         const kuncianMap = item.evalResult.stage1Kuncian?.byFieldName || {};
 
-        item.evalResult.stage1Rows.forEach((row, rIdx) => {
-          const isMatch = row.status === "MATCH";
-          const isMismatch = row.status === "MISMATCH";
-          const kuncianField = kuncianMap[row.fieldName];
-          const kuncianValText = kuncianField?.value || "-";
-          const kuncianSrcText =
-            kuncianField && kuncianField.sourceDocLabel !== "-"
-              ? `${kuncianField.sourceDocLabel} (${kuncianField.resolutionLabel})`
-              : kuncianField?.resolutionLabel || "-";
+        const writeStage1ExcelRows = (
+          rows: NonNullable<typeof item.evalResult.stage1Rows>,
+          isTableSection: boolean
+        ) => {
+          rows.forEach((row, rIdx) => {
+            const isMatch = row.status === "MATCH";
+            const isMismatch = row.status === "MISMATCH";
+            const kuncianField = kuncianMap[row.kuncianKey || row.fieldName];
+            const kuncianValText = kuncianField?.value || "-";
+            const kuncianSrcText =
+              kuncianField && kuncianField.sourceDocLabel !== "-"
+                ? `${kuncianField.sourceDocLabel} (${kuncianField.resolutionLabel})`
+                : kuncianField?.resolutionLabel || "-";
 
-          const historyTags = (row.changeHistory || []).map(
-            (ev) => `[${ev.categoryLabel}] ${ev.oldValue} -> ${ev.newValue}`
-          );
-          const baseNote =
-            row.matchReason ||
-            (isMatch ? "Data sesuai" : isMismatch ? "Nilai berbeda antar dokumen" : "Info");
-          const richNote =
-            historyTags.length > 0 ? `${baseNote} | ${historyTags.join(" ; ")}` : baseNote;
+            const historyTags = (row.changeHistory || []).map(
+              (ev) => `[${ev.categoryLabel}] ${ev.oldValue} -> ${ev.newValue}`
+            );
+            const baseNote =
+              row.matchReason ||
+              (isMatch ? "Data sesuai" : isMismatch ? "Nilai berbeda antar dokumen" : "Info");
+            const richNote =
+              historyTags.length > 0 ? `${baseNote} | ${historyTags.join(" ; ")}` : baseNote;
 
-          const rowCells: Array<string | number> = [
-            rIdx + 1,
-            `${formatFieldLabel(row.label)} (${row.fieldName})`,
-            formatRawStage1Cell(row.cells.Invoice),
-            formatRawStage1Cell(row.cells.PL),
-            formatRawStage1Cell(row.cells.BL),
-            isMatch ? "Match" : isMismatch ? "Mismatch" : "Info",
-            kuncianValText,
-            kuncianSrcText,
-          ];
-          if (!isCleanMode) {
-            rowCells.push(richNote);
-          }
+            const invTxt = formatRawStage1Cell(row.cells.Invoice);
+            const plTxt = formatRawStage1Cell(row.cells.PL);
+            const blTxt = formatRawStage1Cell(row.cells.BL);
+            const rowCells: Array<string | number> = [
+              isTableSection ? `T${rIdx + 1}` : rIdx + 1,
+              `${isTableSection ? "[Table] " : ""}${formatFieldLabel(row.label)} (${row.fieldName})`,
+              invTxt,
+              plTxt,
+              blTxt,
+              isMatch ? "Match" : isMismatch ? "Mismatch" : "Info",
+              kuncianValText,
+              kuncianSrcText,
+            ];
+            if (!isCleanMode) {
+              rowCells.push(richNote);
+            }
 
-          const r = detailSheet.addRow(rowCells);
-          r.height = 22;
+            const r = detailSheet.addRow(rowCells);
+            const maxLines = Math.max(
+              1,
+              invTxt.split("\n").length,
+              plTxt.split("\n").length,
+              blTxt.split("\n").length
+            );
+            r.height = maxLines > 1 ? Math.min(180, Math.max(24, maxLines * 14)) : 22;
 
-          // Col 1: No
-          r.getCell(1).alignment = { vertical: "middle", horizontal: "center" };
-          r.getCell(1).font = { name: "Calibri", size: 10, color: { argb: "FF334155" } };
+            // Col 1: No
+            r.getCell(1).alignment = { vertical: "middle", horizontal: "center" };
+            r.getCell(1).font = { name: "Calibri", size: 10, color: { argb: "FF334155" } };
 
-          // Col 2: Field Parameter
-          const cParam = r.getCell(2);
-          cParam.font = { name: "Calibri", size: 10, bold: true, color: { argb: "FF1E293B" } };
-          cParam.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
+            // Col 2: Field Parameter
+            const cParam = r.getCell(2);
+            cParam.font = { name: "Calibri", size: 10, bold: true, color: { argb: "FF1E293B" } };
+            cParam.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
 
-          // Cols 3, 4, 5: Invoice, PL, BL raw webhook values
-          [3, 4, 5].forEach((colIdx) => {
-            const cVal = r.getCell(colIdx);
-            const txt = String(cVal.value ?? "-");
-            const isDash = txt === "-" || txt === "Dokumen belum diunggah";
-            cVal.font = {
-              name: "Consolas",
-              size: 9.5,
-              bold: isMismatch && !isDash,
-              color: {
-                argb: isDash
-                  ? "FF94A3B8"
-                  : isMismatch
-                  ? "FFB91C1C"
-                  : "FF0F172A",
-              },
+            // Cols 3, 4, 5: Invoice, PL, BL raw webhook values
+            [3, 4, 5].forEach((colIdx) => {
+              const cVal = r.getCell(colIdx);
+              const txt = String(cVal.value ?? "-");
+              const isDash =
+                txt === "-" ||
+                txt === "Dokumen belum diunggah" ||
+                txt === "Tidak ada di dokumen ini" ||
+                txt === "Tidak ada di tabel ini";
+              cVal.font = {
+                name: "Consolas",
+                size: 9.5,
+                bold: isMismatch && !isDash,
+                color: {
+                  argb: isDash
+                    ? "FF94A3B8"
+                    : isMismatch
+                    ? "FFB91C1C"
+                    : "FF0F172A",
+                },
+              };
+              cVal.alignment = {
+                vertical: maxLines > 1 ? "top" : "middle",
+                horizontal: isDash ? "center" : "left",
+                indent: isDash ? 0 : 1,
+                wrapText: maxLines > 1,
+              };
+            });
+
+            // Col 6: Status
+            const cStat = r.getCell(6);
+            cStat.font = {
+              name: "Calibri",
+              size: 10,
+              bold: true,
+              color: { argb: isMatch ? "FF166534" : isMismatch ? "FF991B1B" : "FF475569" },
             };
-            cVal.alignment = { vertical: "middle", horizontal: isDash ? "center" : "left", indent: isDash ? 0 : 1 };
-          });
-
-          // Col 6: Status
-          const cStat = r.getCell(6);
-          cStat.font = {
-            name: "Calibri",
-            size: 10,
-            bold: true,
-            color: { argb: isMatch ? "FF166534" : isMismatch ? "FF991B1B" : "FF475569" },
-          };
-          cStat.fill = {
-            type: "pattern",
-            pattern: "solid",
-            fgColor: { argb: isMatch ? "FFF0FDF4" : isMismatch ? "FFFEF2F2" : "FFF8FAFC" },
-          };
-          cStat.alignment = { vertical: "middle", horizontal: "center" };
-
-          // Col 7 & 8: Nilai Kuncian Stage 1 & Sumber Kuncian
-          const cKuncian = r.getCell(7);
-          cKuncian.font = { name: "Consolas", size: 9.5, bold: true, color: { argb: "FF0F172A" } };
-          cKuncian.alignment = { vertical: "middle", horizontal: kuncianValText === "-" ? "center" : "left", indent: kuncianValText === "-" ? 0 : 1 };
-
-          const cKuncianSrc = r.getCell(8);
-          cKuncianSrc.font = { name: "Calibri", size: 9.5, color: { argb: "FF475569" } };
-          cKuncianSrc.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
-
-          if (!isCleanMode) {
-            const cNotes = r.getCell(9);
-            cNotes.font = { name: "Calibri", size: 9.5, color: { argb: "FF475569" } };
-            cNotes.alignment = { vertical: "middle", horizontal: "left", indent: 1, wrapText: true };
-          }
-
-          r.eachCell({ includeEmpty: true }, (c, colNum) => {
-            if (colNum !== 6) {
-              c.fill = {
-                type: "pattern",
-                pattern: "solid",
-                fgColor: { argb: colNum === 7 || colNum === 8 ? "FFF8FAFC" : "FFFFFFFF" },
-              };
-            }
-            c.border = thinBorder;
-          });
-        });
-
-        // Append Stage 1 Table Line-Item Comparison rows (Invoice | Packing List | B/L) when extracted
-        const stage1Items = item.evalResult.stage1ItemRows || [];
-        if (stage1Items.length > 0) {
-          const hasBlItems = stage1Items.some((ir) => ir.blApplicable || ir.bl.present);
-          const itemSectionRow = detailSheet.addRow([
-            `RINCIAN TABEL ITEM STAGE 1 (${stage1Items.length} baris • ${hasBlItems ? "Invoice | Packing List | B/L" : "Invoice vs Packing List"})`,
-          ]);
-          itemSectionRow.height = 22;
-          detailSheet.mergeCells(`A${itemSectionRow.number}:${sheetLastCol}${itemSectionRow.number}`);
-          const itemSectionCell = detailSheet.getCell(`A${itemSectionRow.number}`);
-          itemSectionCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFEEF2FF" } };
-          itemSectionCell.font = { name: "Calibri", size: 10, bold: true, color: { argb: "FF312E81" } };
-          itemSectionCell.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
-          itemSectionCell.border = thinBorder;
-
-          const formatItemSide = (side: (typeof stage1Items)[number]["invoice"], isBl = false) => {
-            if (!side.present) return "-";
-            const v = side.rawValues;
-            if (isBl) {
-              return `${v.namaKomoditi} | Coil: ${v.jumlahCoil} | NW: ${v.netWeight} | GW: ${v.grossWeight}`;
-            }
-            const parts = [
-              v.namaKomoditi,
-              v.spesifikasi,
-              v.ukuranBarang,
-              `Coil: ${v.jumlahCoil}`,
-              `NW: ${v.netWeight}`,
-              `GW: ${v.grossWeight}`,
-            ];
-            if (v.noSc) parts.push(`SC: ${v.noSc}`);
-            if (v.poNumber) parts.push(`PO: ${v.poNumber}`);
-            if (v.hargaSatuan) parts.push(`Harga: ${v.hargaSatuan}`);
-            if (v.nilaiBarang) parts.push(`Nilai: ${v.nilaiBarang}`);
-            return parts.join(" | ");
-          };
-
-          stage1Items.forEach((ir) => {
-            const isItemMatch = ir.status === "MATCH";
-            const isItemMismatch = ir.status === "MISMATCH";
-            const isItemBlank = (s?: string) => !s || s === "-" || s === "Tidak ada di dokumen ini";
-            const invLabel = ir.invoice.present ? ir.invoice.values.spesifikasi : ir.pl.values.spesifikasi;
-            const sizeLabel = ir.invoice.present ? ir.invoice.values.ukuranBarang : ir.pl.values.ukuranBarang;
-            const kCoil = !isItemBlank(ir.invoice.values.jumlahCoil)
-              ? ir.invoice.values.jumlahCoil
-              : ir.pl.values.jumlahCoil;
-            const kNw = !isItemBlank(ir.invoice.values.netWeight)
-              ? ir.invoice.values.netWeight
-              : ir.pl.values.netWeight;
-            const kGw = !isItemBlank(ir.invoice.values.grossWeight)
-              ? ir.invoice.values.grossWeight
-              : !isItemBlank(ir.pl.values.grossWeight)
-              ? ir.pl.values.grossWeight
-              : ir.bl.values.grossWeight;
-            const kuncianItemVal = `${kCoil} coil | NW ${kNw} | GW ${kGw}`;
-            const kuncianItemSrc =
-              ir.invoice.present && !isItemBlank(ir.invoice.values.grossWeight)
-                ? "Invoice (Prioritas Default)"
-                : ir.invoice.present && !isItemBlank(ir.pl.values.grossWeight)
-                ? "Invoice + PL (GW)"
-                : ir.invoice.present
-                ? "Invoice (Prioritas Default)"
-                : "Packing List (Fallback)";
-            const itemCells: Array<string | number> = [
-              `#${ir.number}`,
-              `Item #${ir.number} (${invLabel} / ${sizeLabel})`,
-              formatItemSide(ir.invoice),
-              formatItemSide(ir.pl),
-              formatItemSide(ir.bl, true),
-              isItemMatch ? "Match" : "Mismatch",
-              kuncianItemVal,
-              kuncianItemSrc,
-            ];
-            if (!isCleanMode) {
-              itemCells.push(ir.matchReason || (isItemMatch ? "Item sesuai" : "Item berbeda"));
-            }
-            const rItem = detailSheet.addRow(itemCells);
-            rItem.height = 22;
-            rItem.getCell(1).alignment = { vertical: "middle", horizontal: "center" };
-            rItem.getCell(2).font = { name: "Calibri", size: 9.5, bold: true, color: { argb: "FF1E293B" } };
-            rItem.getCell(2).alignment = { vertical: "middle", horizontal: "left", indent: 1 };
-            [3, 4, 5].forEach((cIdx) => {
-              const cell = rItem.getCell(cIdx);
-              cell.font = {
-                name: "Consolas",
-                size: 9,
-                bold: isItemMismatch && String(cell.value) !== "-",
-                color: { argb: String(cell.value) === "-" ? "FF94A3B8" : isItemMismatch ? "FFB91C1C" : "FF0F172A" },
-              };
-              cell.alignment = { vertical: "middle", horizontal: String(cell.value) === "-" ? "center" : "left", indent: 1, wrapText: true };
-            });
-            const cStat = rItem.getCell(6);
-            cStat.font = { name: "Calibri", size: 10, bold: true, color: { argb: isItemMatch ? "FF166534" : "FF991B1B" } };
-            cStat.fill = { type: "pattern", pattern: "solid", fgColor: { argb: isItemMatch ? "FFF0FDF4" : "FFFEF2F2" } };
+            cStat.fill = {
+              type: "pattern",
+              pattern: "solid",
+              fgColor: { argb: isMatch ? "FFF0FDF4" : isMismatch ? "FFFEF2F2" : "FFF8FAFC" },
+            };
             cStat.alignment = { vertical: "middle", horizontal: "center" };
-            rItem.getCell(7).font = { name: "Consolas", size: 9, bold: true, color: { argb: "FF0F172A" } };
-            rItem.getCell(8).font = { name: "Calibri", size: 9, color: { argb: "FF475569" } };
-            rItem.eachCell({ includeEmpty: true }, (c) => {
+
+            // Col 7 & 8: Nilai Kuncian Stage 1 & Sumber Kuncian
+            const cKuncian = r.getCell(7);
+            cKuncian.font = { name: "Consolas", size: 9.5, bold: true, color: { argb: "FF0F172A" } };
+            cKuncian.alignment = {
+              vertical: maxLines > 1 ? "top" : "middle",
+              horizontal: kuncianValText === "-" ? "center" : "left",
+              indent: kuncianValText === "-" ? 0 : 1,
+              wrapText: kuncianValText.includes("\n"),
+            };
+
+            const cKuncianSrc = r.getCell(8);
+            cKuncianSrc.font = { name: "Calibri", size: 9.5, color: { argb: "FF475569" } };
+            cKuncianSrc.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
+
+            if (!isCleanMode) {
+              const cNotes = r.getCell(9);
+              cNotes.font = { name: "Calibri", size: 9.5, color: { argb: "FF475569" } };
+              cNotes.alignment = { vertical: "middle", horizontal: "left", indent: 1, wrapText: true };
+            }
+
+            r.eachCell({ includeEmpty: true }, (c, colNum) => {
+              if (colNum !== 6) {
+                c.fill = {
+                  type: "pattern",
+                  pattern: "solid",
+                  fgColor: { argb: colNum === 7 || colNum === 8 ? "FFF8FAFC" : "FFFFFFFF" },
+                };
+              }
               c.border = thinBorder;
             });
           });
-        }
+        };
 
-        const stage1BlSummaries = item.evalResult.stage1BlSummaryRows || [];
-        if (stage1BlSummaries.length > 0) {
-          const sumHeaderRow = detailSheet.addRow([
-            `RINGKASAN TABEL B/L VS AKUMULASI INVOICE/PL (${stage1BlSummaries.length} baris)`,
+        writeStage1ExcelRows(item.evalResult.stage1Rows, false);
+
+        const stage1TableRows = item.evalResult.stage1TableRows || [];
+        if (stage1TableRows.length > 0) {
+          const tableSectionRow = detailSheet.addRow([
+            `TABLE STAGE 1 (${stage1TableRows.length} Field Kolom Tabel)`,
           ]);
-          sumHeaderRow.height = 22;
-          detailSheet.mergeCells(`A${sumHeaderRow.number}:${sheetLastCol}${sumHeaderRow.number}`);
-          const sumHeaderCell = detailSheet.getCell(`A${sumHeaderRow.number}`);
-          sumHeaderCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF1F5F9" } };
-          sumHeaderCell.font = { name: "Calibri", size: 10, bold: true, color: { argb: "FF0F172A" } };
-          sumHeaderCell.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
-          sumHeaderCell.border = thinBorder;
+          tableSectionRow.height = 22;
+          detailSheet.mergeCells(`A${tableSectionRow.number}:${sheetLastCol}${tableSectionRow.number}`);
+          const tableSectionCell = detailSheet.getCell(`A${tableSectionRow.number}`);
+          tableSectionCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFEEF2FF" } };
+          tableSectionCell.font = { name: "Calibri", size: 10, bold: true, color: { argb: "FF312E81" } };
+          tableSectionCell.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
+          tableSectionCell.border = thinBorder;
 
-          stage1BlSummaries.forEach((sr) => {
-            const isSumMatch = sr.status === "MATCH";
-            const isSumMismatch = sr.status === "MISMATCH";
-            const bvRaw = sr.bl.rawValues;
-            const aggText = `${sr.aggregated.namaKomoditi} | Coil: ${sr.aggregated.jumlahCoil} | GW: ${sr.aggregated.grossWeight}${sr.blHasNetWeight ? ` | NW: ${sr.aggregated.netWeight}` : ""}`;
-            const blText = `${bvRaw.namaKomoditi} | Coil: ${bvRaw.jumlahCoil} | NW: ${bvRaw.netWeight} | GW: ${bvRaw.grossWeight}`;
-            const sumCells: Array<string | number> = [
-              `BL#${sr.number}`,
-              `Ringkasan B/L #${sr.number} (${sr.sourceRowCount} baris Inv/PL)`,
-              aggText,
-              "-",
-              blText,
-              isSumMatch ? "Match" : "Mismatch",
-              `${sr.aggregated.jumlahCoil} coil | GW ${sr.aggregated.grossWeight}`,
-              sr.mode === "TOTAL" ? "Akumulasi Total Inv/PL" : "Akumulasi Per Komoditi",
-            ];
-            if (!isCleanMode) {
-              sumCells.push(sr.matchReason || (isSumMatch ? "Ringkasan B/L sesuai" : "Ringkasan B/L berbeda"));
-            }
-            const rSum = detailSheet.addRow(sumCells);
-            rSum.height = 24;
-            rSum.getCell(1).alignment = { vertical: "middle", horizontal: "center" };
-            rSum.getCell(2).font = { name: "Calibri", size: 9.5, bold: true, color: { argb: "FF1E293B" } };
-            rSum.getCell(2).alignment = { vertical: "middle", horizontal: "left", indent: 1 };
-            [3, 4, 5].forEach((cIdx) => {
-              const cell = rSum.getCell(cIdx);
-              cell.font = {
-                name: "Consolas",
-                size: 9,
-                bold: isSumMismatch && String(cell.value) !== "-",
-                color: { argb: String(cell.value) === "-" ? "FF94A3B8" : isSumMismatch ? "FFB91C1C" : "FF0F172A" },
-              };
-              cell.alignment = { vertical: "middle", horizontal: String(cell.value) === "-" ? "center" : "left", indent: 1, wrapText: true };
-            });
-            const cStat = rSum.getCell(6);
-            cStat.font = { name: "Calibri", size: 10, bold: true, color: { argb: isSumMatch ? "FF166534" : "FF991B1B" } };
-            cStat.fill = { type: "pattern", pattern: "solid", fgColor: { argb: isSumMatch ? "FFF0FDF4" : "FFFEF2F2" } };
-            cStat.alignment = { vertical: "middle", horizontal: "center" };
-            rSum.eachCell({ includeEmpty: true }, (c) => {
-              c.border = thinBorder;
-            });
-          });
+          writeStage1ExcelRows(stage1TableRows, true);
         }
       } else if (item.evalResult.allFields.length === 0) {
         const emptyRowCells: Array<string | number> = [

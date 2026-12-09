@@ -18,7 +18,14 @@ export async function POST(
   try {
     const { id: batchId } = await params;
     const body = await req.json();
-    const { detailId, fieldName, newValue, oldValue, tableIndex } = body;
+    const { detailId, fieldName, newValue, oldValue, tableIndex, targetLevel } = body as {
+      detailId?: number;
+      fieldName?: string;
+      newValue?: string;
+      oldValue?: string;
+      tableIndex?: number;
+      targetLevel?: "field" | "table";
+    };
 
     if (!batchId || !detailId || !fieldName) {
       return NextResponse.json(
@@ -144,75 +151,121 @@ export async function POST(
 
     const session = await auth();
     const actionByName = session?.user?.name || session?.user?.email || "Operator";
+    const editedAtIso = new Date().toISOString();
+    let logFieldName = fieldName;
 
-    // Preserve pre-edit Data Action snapshot if a Data Action originally transformed this field
-    const existingRaw = isiObj.fields[fieldName];
-    const existingAction = isiObj.fields[`${fieldName}_action`];
-    if (
-      !isiObj.dataActionOriginals[fieldName] &&
-      existingRaw !== undefined &&
-      existingAction !== undefined &&
-      String(existingRaw).trim() !== "" &&
-      String(existingAction).trim() !== "" &&
-      String(existingRaw).trim() !== String(existingAction).trim()
-    ) {
-      isiObj.dataActionOriginals[fieldName] = {
-        rawValue: String(existingRaw).trim(),
-        actionValue: String(existingAction).trim(),
-      };
-    }
+    if (targetLevel === "table") {
+      const normalizedLines = String(newValue ?? "")
+        .replace(/\r/g, "")
+        .split("\n");
+      const colActionKey = `${fieldName}_action`;
 
-    // Preserve original key if not set yet
-    if (isiObj.fields[fieldName] === undefined && cleanOldVal && cleanOldVal !== "-") {
-      isiObj.fields[fieldName] = cleanOldVal;
-    }
-    // Set user-modified data action field
-    isiObj.fields[`${fieldName}_action`] = cleanNewVal;
-
-    // Also update any existing fields matching synonyms
-    for (const [fk] of Object.entries(isiObj.fields)) {
-      const cleanFk = fk.toLowerCase().replace(/[^a-z0-9]/g, "");
-      if (synonyms.includes(cleanFk) && !fk.endsWith("_action")) {
-        isiObj.fields[`${fk}_action`] = cleanNewVal;
-      }
-    }
-
-    // If table item specified or exists, update matching column in table
-    const updateTableRow = (row: Record<string, string>) => {
-      row[`${fieldName}_action`] = cleanNewVal;
-      for (const [colKey] of Object.entries(row)) {
-        const cleanCol = colKey.toLowerCase().replace(/[^a-z0-9]/g, "");
-        if (synonyms.includes(cleanCol) && !colKey.endsWith("_action")) {
-          row[`${colKey}_action`] = cleanNewVal;
+      if (isiObj.table.length === 0) {
+        const nonEmptyLines = normalizedLines.filter((l) => l.trim() !== "");
+        isiObj.table = nonEmptyLines.map((line) => ({
+          [colActionKey]: line,
+        }));
+      } else {
+        for (let idx = 0; idx < isiObj.table.length; idx++) {
+          const row = isiObj.table[idx];
+          if (!row) continue;
+          if (idx < normalizedLines.length) {
+            row[colActionKey] = normalizedLines[idx]!;
+          }
+        }
+        if (normalizedLines.length > isiObj.table.length) {
+          for (let extra = isiObj.table.length; extra < normalizedLines.length; extra++) {
+            const extraVal = normalizedLines[extra] ?? "";
+            if (extraVal.trim() !== "") {
+              isiObj.table.push({ [colActionKey]: extraVal });
+            }
+          }
         }
       }
-    };
 
-    if (tableIndex !== undefined && Number(tableIndex) >= 0 && isiObj.table[Number(tableIndex)]) {
-      const row = isiObj.table[Number(tableIndex)];
-      if (row) updateTableRow(row);
-    } else if (isiObj.table.length > 0) {
-      const firstRow = isiObj.table[0];
-      if (firstRow) updateTableRow(firstRow);
-    }
+      const lockFieldKey = `Table_${fieldName}`;
+      logFieldName = lockFieldKey;
+      const editEntry = {
+        oldValue: cleanOldVal || "-",
+        newValue: String(newValue ?? ""),
+        editedAt: editedAtIso,
+        editedBy: actionByName,
+      };
+      isiObj.manualEdits[lockFieldKey] = editEntry;
+      isiObj.manualEditHistory.push({
+        fieldName: lockFieldKey,
+        docType: detail.fileType,
+        ...editEntry,
+      });
+    } else {
+      // Preserve pre-edit Data Action snapshot if a Data Action originally transformed this field
+      const existingRaw = isiObj.fields[fieldName];
+      const existingAction = isiObj.fields[`${fieldName}_action`];
+      if (
+        !isiObj.dataActionOriginals[fieldName] &&
+        existingRaw !== undefined &&
+        existingAction !== undefined &&
+        String(existingRaw).trim() !== "" &&
+        String(existingAction).trim() !== "" &&
+        String(existingRaw).trim() !== String(existingAction).trim()
+      ) {
+        isiObj.dataActionOriginals[fieldName] = {
+          rawValue: String(existingRaw).trim(),
+          actionValue: String(existingAction).trim(),
+        };
+      }
 
-    // Record manual edit metadata & full chronological history
-    const editedAtIso = new Date().toISOString();
-    const editEntry = {
-      oldValue: cleanOldVal || "-",
-      newValue: cleanNewVal,
-      editedAt: editedAtIso,
-      editedBy: actionByName,
-    };
-    isiObj.manualEdits[fieldName] = editEntry;
-    for (const syn of synonyms) {
-      isiObj.manualEdits[syn] = editEntry;
+      // Preserve original key if not set yet
+      if (isiObj.fields[fieldName] === undefined && cleanOldVal && cleanOldVal !== "-") {
+        isiObj.fields[fieldName] = cleanOldVal;
+      }
+      // Set user-modified data action field
+      isiObj.fields[`${fieldName}_action`] = cleanNewVal;
+
+      // Also update any existing fields matching synonyms
+      for (const [fk] of Object.entries(isiObj.fields)) {
+        const cleanFk = fk.toLowerCase().replace(/[^a-z0-9]/g, "");
+        if (synonyms.includes(cleanFk) && !fk.endsWith("_action")) {
+          isiObj.fields[`${fk}_action`] = cleanNewVal;
+        }
+      }
+
+      // Update matching table cell ONLY when explicitly requested via tableIndex or legacy unspecified targetLevel
+      const updateTableRow = (row: Record<string, string>) => {
+        row[`${fieldName}_action`] = cleanNewVal;
+        for (const [colKey] of Object.entries(row)) {
+          const cleanCol = colKey.toLowerCase().replace(/[^a-z0-9]/g, "");
+          if (synonyms.includes(cleanCol) && !colKey.endsWith("_action")) {
+            row[`${colKey}_action`] = cleanNewVal;
+          }
+        }
+      };
+
+      if (tableIndex !== undefined && Number(tableIndex) >= 0 && isiObj.table[Number(tableIndex)]) {
+        const row = isiObj.table[Number(tableIndex)];
+        if (row) updateTableRow(row);
+      } else if (targetLevel !== "field" && isiObj.table.length > 0) {
+        const firstRow = isiObj.table[0];
+        if (firstRow) updateTableRow(firstRow);
+      }
+
+      // Record manual edit metadata & full chronological history
+      const editEntry = {
+        oldValue: cleanOldVal || "-",
+        newValue: cleanNewVal,
+        editedAt: editedAtIso,
+        editedBy: actionByName,
+      };
+      isiObj.manualEdits[fieldName] = editEntry;
+      for (const syn of synonyms) {
+        isiObj.manualEdits[syn] = editEntry;
+      }
+      isiObj.manualEditHistory.push({
+        fieldName,
+        docType: detail.fileType,
+        ...editEntry,
+      });
     }
-    isiObj.manualEditHistory.push({
-      fieldName,
-      docType: detail.fileType,
-      ...editEntry,
-    });
 
     const updatedIsiStr = JSON.stringify(isiObj);
 
@@ -230,14 +283,14 @@ export async function POST(
       step: "MANUAL_OVERRIDE",
       stepNumber: 7,
       level: "INFO",
-      title: `Koreksi Manual: ${fieldName} (${detail.fileType})`,
-      message: `${actionByName} mengoreksi field "${fieldName}" pada dokumen "${detail.fileType}" dari "${cleanOldVal || "-"}" menjadi "${cleanNewVal}".`,
+      title: `Koreksi Manual: ${logFieldName} (${detail.fileType})`,
+      message: `${actionByName} mengoreksi field "${logFieldName}" pada dokumen "${detail.fileType}" dari "${cleanOldVal || "-"}" menjadi "${targetLevel === "table" ? String(newValue ?? "") : cleanNewVal}".`,
       fileType: detail.fileType,
       fileName: detail.fileId,
       details: {
-        field: fieldName,
+        field: logFieldName,
         oldValue: cleanOldVal || "-",
-        newValue: cleanNewVal,
+        newValue: targetLevel === "table" ? String(newValue ?? "") : cleanNewVal,
         editedAt: editedAtIso,
       },
     });
@@ -249,9 +302,9 @@ export async function POST(
           batchId,
           docType: detail.fileType,
           docNumber: detail.nomorAju || detail.nomorInvoice || batchId,
-          fieldName,
+          fieldName: logFieldName,
           oldValue: cleanOldVal || "-",
-          newValue: cleanNewVal,
+          newValue: targetLevel === "table" ? String(newValue ?? "") : cleanNewVal,
           notes: `[Edit Nilai] Koreksi nilai manual oleh ${actionByName}`,
           actionBy: actionByName,
         },

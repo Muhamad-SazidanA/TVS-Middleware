@@ -300,6 +300,8 @@ export function getStage1AliasesForDoc(
 
 export interface Stage1TableColDef {
   fieldName: string;
+  /** Unique lock/confirm key (`Table_<fieldName>`) preventing collision with Header fields (e.g. Gross_Weight, Net_Weight). */
+  lockFieldName: string;
   label: string;
   docs: Stage1DocCode[];
   /** Documents where this table column only exists for `SUPPLIER TERTENTU`. */
@@ -307,27 +309,31 @@ export interface Stage1TableColDef {
 }
 
 export const STAGE1_TABLE_DEFS: readonly Stage1TableColDef[] = [
-  { fieldName: "Spesifikasi", label: "Spesifikasi", docs: ["Invoice", "PL"] },
-  { fieldName: "Ukuran_Barang", label: "Ukuran Barang", docs: ["Invoice", "PL"] },
-  { fieldName: "Harga_Satuan", label: "Harga Satuan", docs: ["Invoice"] },
-  { fieldName: "Jumlah_Coil_Table", label: "Jumlah Coil", docs: ["Invoice", "PL", "BL"] },
+  { fieldName: "Spesifikasi", lockFieldName: "Table_Spesifikasi", label: "Spesifikasi", docs: ["Invoice", "PL"] },
+  { fieldName: "Ukuran_Barang", lockFieldName: "Table_Ukuran_Barang", label: "Ukuran Barang", docs: ["Invoice", "PL"] },
+  { fieldName: "Harga_Satuan", lockFieldName: "Table_Harga_Satuan", label: "Harga Satuan", docs: ["Invoice"] },
+  { fieldName: "Jumlah_Coil_Table", lockFieldName: "Table_Jumlah_Coil_Table", label: "Jumlah Coil", docs: ["Invoice", "PL", "BL"] },
   {
     fieldName: "Gross_Weight",
+    lockFieldName: "Table_Gross_Weight",
     label: "Gross Weight",
     docs: ["Invoice", "PL", "BL"],
     optionalDocs: ["Invoice"],
   },
   {
     fieldName: "Net_Weight",
+    lockFieldName: "Table_Net_Weight",
     label: "Net Weight",
     docs: ["Invoice", "PL", "BL"],
     optionalDocs: ["BL"],
   },
-  { fieldName: "No_SC", label: "No SC", docs: ["Invoice", "PL"] },
-  { fieldName: "PO_Number", label: "PO Number", docs: ["Invoice", "PL"] },
-  { fieldName: "Nama_Komoditi", label: "Nama Komoditi", docs: ["Invoice", "PL", "BL"] },
-  { fieldName: "Nilai_Barang", label: "Nilai Barang", docs: ["Invoice"] },
+  { fieldName: "No_SC", lockFieldName: "Table_No_SC", label: "No SC", docs: ["Invoice", "PL"] },
+  { fieldName: "PO_Number", lockFieldName: "Table_PO_Number", label: "PO Number", docs: ["Invoice", "PL"] },
+  { fieldName: "Nama_Komoditi", lockFieldName: "Table_Nama_Komoditi", label: "Nama Komoditi", docs: ["Invoice", "PL", "BL"] },
+  { fieldName: "Nilai_Barang", lockFieldName: "Table_Nilai_Barang", label: "Nilai Barang", docs: ["Invoice"] },
 ];
+
+export const STAGE1_TOTAL_FIELD_COUNT = STAGE1_FIELD_DEFS.length + STAGE1_TABLE_DEFS.length;
 
 export function isStage1DocOptional(
   def: { optionalDocs?: Stage1DocCode[] },

@@ -775,16 +775,19 @@ test("Strict raw OCR preservation: keeps untrimmed text, non-whitelisted table c
     ],
   };
 
-  // Empty BL table keeps B/L visible via single Ringkasan B/L check instead of repeating "Baris tidak ditemukan" per item row
+  // Empty BL table keeps B/L honest: mandatory B/L table fields MISMATCH while Inv vs PL still MATCH and Net_Weight (BL optional) stays MATCH
   const noBlTableEval = evaluateBatchComparison(batchWithoutBlTable);
-  assert.equal(noBlTableEval.stage1ItemRows?.length, 1);
-  assert.equal(noBlTableEval.stage1ItemRows?.[0]?.status, "MATCH");
-  assert.equal(noBlTableEval.stage1ItemRows?.[0]?.blApplicable, false);
-  assert.equal(noBlTableEval.stage1BlSummaryRows?.length, 1);
-  assert.equal(noBlTableEval.stage1BlSummaryRows?.[0]?.bl.present, false);
-  assert.equal(noBlTableEval.stage1BlSummaryRows?.[0]?.status, "MISMATCH");
+  assert.equal(noBlTableEval.stage1TableRows?.length, 10);
+  const noBlTableByField = Object.fromEntries((noBlTableEval.stage1TableRows || []).map((r) => [r.fieldName, r]));
+  assert.equal(noBlTableByField.Jumlah_Coil_Table?.status, "MISMATCH");
+  assert.equal(noBlTableByField.Jumlah_Coil_Table?.cells.BL.value, "Tidak ada di tabel ini");
+  assert.deepEqual(noBlTableByField.Jumlah_Coil_Table?.disagreeingDocs, ["BL"]);
+  assert.equal(noBlTableByField.Gross_Weight?.status, "MISMATCH");
+  assert.equal(noBlTableByField.Nama_Komoditi?.status, "MISMATCH");
+  assert.equal(noBlTableByField.Net_Weight?.status, "MATCH");
+  assert.equal(noBlTableEval.docStatuses.Invoice?.status, "Match");
+  assert.equal(noBlTableEval.docStatuses.Packing_List?.status, "Match");
   assert.equal(noBlTableEval.docStatuses.Bill_of_Lading?.status, "Mismatch");
-  assert.equal(noBlTableEval.stage1TableColumnSummaries?.length, 10);
 
   // Legacy/PIB mode: adaptBatchToModel must NOT fabricate No_Dan_Tanggal_Invoice, map Negara_Pemasok -> Negara_Asal, or copy table[0] into fields
   const legacyBatch = {
@@ -963,7 +966,24 @@ test("Stage 1 SUPPLIER TERTENTU optional rules & per-doc Table scoping work accu
   assert.equal(evalSup.stage1Kuncian?.byFieldName.Negara_Asal?.value, "KOREA");
   assert.equal(evalSup.stage1Kuncian?.byFieldName.Section_Code?.value, "BJV2");
 
-  // Stage 1 Table strictly scopes per doc and passes supplier-optional Net/Gross weight rules
+  // Stage 1 Table strictly scopes per doc, passes supplier-optional Net/Gross weight rules, and populates 10 canonical Table cards
+  assert.equal(evalSup.stage1TableRows?.length, 10);
+  const supTableByField = Object.fromEntries((evalSup.stage1TableRows || []).map((r) => [r.fieldName, r]));
+  assert.equal(supTableByField.Spesifikasi?.status, "MATCH");
+  assert.equal(supTableByField.Gross_Weight?.status, "MATCH");
+  assert.equal(supTableByField.Gross_Weight?.kuncianKey, "Table_Gross_Weight");
+  assert.equal(supTableByField.Net_Weight?.status, "MATCH");
+  assert.equal(supTableByField.Net_Weight?.kuncianKey, "Table_Net_Weight");
+  assert.equal(supTableByField.Harga_Satuan?.status, "NEUTRAL");
+  assert.equal(supTableByField.Harga_Satuan?.cells.PL.applicable, false);
+  assert.equal(supTableByField.Nilai_Barang?.status, "NEUTRAL");
+  assert.equal(supTableByField.Nilai_Barang?.cells.PL.applicable, false);
+  assert.equal(supTableByField.Spesifikasi?.cells.BL.applicable, false);
+  assert.equal(evalSup.stage1Kuncian?.byFieldName.Table_Gross_Weight?.value, "18.504");
+  assert.equal(evalSup.stage1Kuncian?.byFieldName.Table_Gross_Weight?.sourceDoc, "PL");
+  assert.equal(evalSup.stage1Kuncian?.byFieldName.Table_Net_Weight?.value, "18.360");
+  assert.equal(evalSup.stage1Kuncian?.byFieldName.Table_Net_Weight?.sourceDoc, "Invoice");
+
   const item0 = evalSup.stage1ItemRows?.[0];
   assert.ok(item0);
   assert.equal(item0.status, "MATCH");
@@ -999,10 +1019,10 @@ test("Stage 1 SUPPLIER TERTENTU optional rules & per-doc Table scoping work accu
   const evalConflict = evaluateBatchComparison(conflictBatch);
   assert.equal(evalConflict.status, "Mismatching");
   const conflictRows = Object.fromEntries((evalConflict.stage1Rows || []).map((r) => [r.fieldName, r]));
+  const conflictTableRows = Object.fromEntries((evalConflict.stage1TableRows || []).map((r) => [r.fieldName, r]));
   assert.equal(conflictRows.No_Invoice?.status, "MISMATCH");
   assert.equal(conflictRows.Negara_Asal?.status, "MISMATCH");
-  assert.equal(evalConflict.stage1ItemRows?.[0]?.status, "MISMATCH");
-  assert.ok(evalConflict.stage1ItemRows?.[0]?.discrepancies.some((d) => d.includes("Net Weight (BL)")));
+  assert.equal(conflictTableRows.Net_Weight?.status, "MISMATCH");
 
   // Contrast 2: Mandatory BL Table columns (Gross_Weight / Jumlah_Coil_Table / Nama_Komoditi) missing -> MISMATCH
   const missingBlMandatoryBatch = structuredClone(supplierBatch);
@@ -1012,8 +1032,8 @@ test("Stage 1 SUPPLIER TERTENTU optional rules & per-doc Table scoping work accu
     table: [{ Jumlah_Coil_Table: "2", Nama_Komoditi: "COLD ROLLED COIL" }], // Gross_Weight missing in BL
   });
   const evalMissingGwBl = evaluateBatchComparison(missingBlMandatoryBatch);
-  assert.equal(evalMissingGwBl.stage1ItemRows?.[0]?.status, "MISMATCH");
-  assert.ok(evalMissingGwBl.stage1ItemRows?.[0]?.discrepancies.some((d) => d.includes("Gross Weight (BL)")));
+  const missingGwTableRows = Object.fromEntries((evalMissingGwBl.stage1TableRows || []).map((r) => [r.fieldName, r]));
+  assert.equal(missingGwTableRows.Gross_Weight?.status, "MISMATCH");
 });
 
 test("Stage 1 B/L summary & commodity-grouped table comparison aggregates multiple Invoice/PL rows accurately", () => {
@@ -1055,23 +1075,17 @@ test("Stage 1 B/L summary & commodity-grouped table comparison aggregates multip
 
   const evalTotal = evaluateBatchComparison(batchBlTotal);
   assert.equal(evalTotal.status, "Matching");
-  assert.equal(evalTotal.stage1ItemRows?.length, 3);
-  assert.ok(evalTotal.stage1ItemRows?.every((r) => r.status === "MATCH" && !r.blApplicable));
-  assert.equal(evalTotal.stage1BlSummaryRows?.length, 1);
-  assert.equal(evalTotal.stage1BlSummaryRows?.[0]?.mode, "TOTAL");
-  assert.equal(evalTotal.stage1BlSummaryRows?.[0]?.sourceRowCount, 3);
-  assert.equal(evalTotal.stage1BlSummaryRows?.[0]?.status, "MATCH");
-  assert.equal(evalTotal.stage1BlSummaryRows?.[0]?.aggregated.jumlahCoil, "7");
-  assert.equal(evalTotal.stage1BlSummaryRows?.[0]?.aggregated.grossWeight, "60.237");
+  assert.equal(evalTotal.stage1Rows?.length, 29);
+  assert.equal(evalTotal.stage1TableRows?.length, 10);
+  const totalTableByField = Object.fromEntries((evalTotal.stage1TableRows || []).map((r) => [r.fieldName, r]));
+  assert.equal(totalTableByField.Spesifikasi?.status, "MATCH");
+  assert.equal(totalTableByField.Spesifikasi?.cells.Invoice.value, "JSC270C\nJSC270D\nJAC270C");
+  assert.equal(totalTableByField.Jumlah_Coil_Table?.status, "MATCH");
+  assert.equal(totalTableByField.Gross_Weight?.status, "MATCH");
+  assert.equal(totalTableByField.Net_Weight?.status, "MATCH");
+  assert.equal(totalTableByField.Nama_Komoditi?.status, "MATCH");
+  assert.equal(totalTableByField.Harga_Satuan?.status, "NEUTRAL");
   assert.equal(evalTotal.docStatuses.Bill_of_Lading?.status, "Match");
-  assert.equal(evalTotal.stage1TableColumnSummaries?.length, 10);
-  const colByField = Object.fromEntries(
-    (evalTotal.stage1TableColumnSummaries || []).map((c) => [c.fieldName, c])
-  );
-  assert.equal(colByField.Spesifikasi?.status, "MATCH");
-  assert.equal(colByField.Gross_Weight?.status, "MATCH");
-  assert.equal(colByField.Net_Weight?.status, "MATCH");
-  assert.equal(colByField.Harga_Satuan?.status, "NEUTRAL");
 
   // Uncleaned OCR noise ("18. 504") is rejected honestly (requires UI Data Action) rather than silently summed
   const dirtyPlBatch = structuredClone(batchBlTotal);
@@ -1079,8 +1093,9 @@ test("Stage 1 B/L summary & commodity-grouped table comparison aggregates multip
   plDirty.table[0].Gross_Weight = "18. 504";
   dirtyPlBatch.details[1]!.isi = JSON.stringify(plDirty);
   const evalDirty = evaluateBatchComparison(dirtyPlBatch);
-  assert.equal(evalDirty.stage1BlSummaryRows?.[0]?.status, "MISMATCH");
-  assert.ok(evalDirty.stage1BlSummaryRows?.[0]?.matchReason?.includes("belum angka murni"));
+  const dirtyTableByField = Object.fromEntries((evalDirty.stage1TableRows || []).map((r) => [r.fieldName, r]));
+  assert.equal(dirtyTableByField.Gross_Weight?.status, "MISMATCH");
+  assert.ok(dirtyTableByField.Gross_Weight?.matchReason?.includes("belum angka murni"));
   assert.equal(evalDirty.docStatuses.Bill_of_Lading?.status, "Mismatch");
 
   // 2. BY_COMMODITY summary (3 Inv/PL rows across 2 commodities vs 2 B/L commodity summary rows WITH Net_Weight)
@@ -1106,10 +1121,34 @@ test("Stage 1 B/L summary & commodity-grouped table comparison aggregates multip
 
   const evalByKom = evaluateBatchComparison(batchBlByCommodity);
   assert.equal(evalByKom.status, "Matching");
-  assert.equal(evalByKom.stage1BlSummaryRows?.length, 2);
-  assert.equal(evalByKom.stage1BlSummaryRows?.[0]?.mode, "BY_COMMODITY");
-  assert.equal(evalByKom.stage1BlSummaryRows?.[0]?.sourceRowCount, 2);
-  assert.equal(evalByKom.stage1BlSummaryRows?.[0]?.status, "MATCH");
-  assert.equal(evalByKom.stage1BlSummaryRows?.[1]?.sourceRowCount, 1);
-  assert.equal(evalByKom.stage1BlSummaryRows?.[1]?.status, "MATCH");
+  const byKomTable = Object.fromEntries((evalByKom.stage1TableRows || []).map((r) => [r.fieldName, r]));
+  assert.equal(byKomTable.Nama_Komoditi?.status, "MATCH");
+  assert.equal(byKomTable.Jumlah_Coil_Table?.status, "MATCH");
+  assert.equal(byKomTable.Gross_Weight?.status, "MATCH");
+  assert.equal(byKomTable.Net_Weight?.status, "MATCH");
+
+  // 3. Header Gross_Weight/Net_Weight vs Table Gross_Weight/Net_Weight manualMatches & Kuncian overrides remain strictly isolated
+  const isolatedBatch = structuredClone(batchBlTotal);
+  isolatedBatch.details[0]!.isi = JSON.stringify({
+    ocrPending: false,
+    fields: { Gross_Weight: "100.000", Net_Weight: "99.000" },
+    table: invRows,
+    manualMatches: {
+      stage1_table_Gross_Weight: { confirmed: true, confirmedBy: "Op" },
+    },
+  });
+  isolatedBatch.details[1]!.isi = JSON.stringify({
+    ocrPending: false,
+    fields: { Gross_Weight: "105.000", Net_Weight: "99.000" },
+    table: plRows,
+  });
+  const evalIso = evaluateBatchComparison(isolatedBatch);
+  const isoHdrGw = evalIso.stage1Rows?.find((r) => r.fieldName === "Gross_Weight");
+  const isoTblGw = evalIso.stage1TableRows?.find((r) => r.fieldName === "Gross_Weight");
+  assert.equal(isoHdrGw?.status, "MISMATCH");
+  assert.equal(isoTblGw?.status, "MATCH");
+  assert.equal(isoTblGw?.isManualConfirmed, true);
+  assert.equal(evalIso.stage1Kuncian?.byFieldName.Gross_Weight?.value, "100.000");
+  assert.equal(evalIso.stage1Kuncian?.byFieldName.Table_Gross_Weight?.value, "18.504\n21.961\n19.772");
+  assert.equal(evalIso.stage1Kuncian?.fields.length, 39);
 });

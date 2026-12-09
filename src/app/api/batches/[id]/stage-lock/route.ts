@@ -6,8 +6,9 @@ import { loadServerWorkflowSteps } from "~/server/workflowLoader";
 import {
   adaptBatchToModel,
   buildStage1ComparisonRows,
+  buildStage1TableRows,
 } from "~/app/matching/_components/detailAdapter";
-import { STAGE1_FIELD_DEFS, type Stage1DocCode } from "~/utils/stage1Config";
+import { STAGE1_FIELD_DEFS, STAGE1_TABLE_DEFS, type Stage1DocCode } from "~/utils/stage1Config";
 import {
   buildPersistedStage1LockPayload,
   parseStage1SnapshotRecord,
@@ -42,7 +43,10 @@ export async function GET(
       loadServerWorkflowSteps(),
     ]);
     const model = adaptBatchToModel(batch, serverDataActions);
-    const stage1Rows = buildStage1ComparisonRows(model, serverGroups, serverDataActions);
+    const stage1Rows = [
+      ...buildStage1ComparisonRows(model, serverGroups, serverDataActions),
+      ...buildStage1TableRows(model, serverGroups, serverDataActions),
+    ];
     const kuncian = resolveStage1Kuncian(stage1Rows, batch.stageSnapshots);
 
     return NextResponse.json({
@@ -97,7 +101,15 @@ export async function POST(
       );
     }
 
-    const def = STAGE1_FIELD_DEFS.find((d) => d.fieldName === fieldName);
+    const fieldDef = STAGE1_FIELD_DEFS.find((d) => d.fieldName === fieldName);
+    const tableDef = !fieldDef
+      ? STAGE1_TABLE_DEFS.find((t) => t.lockFieldName === fieldName)
+      : undefined;
+    const def = fieldDef
+      ? { fieldName: fieldDef.fieldName, label: fieldDef.label, docs: fieldDef.docs }
+      : tableDef
+      ? { fieldName: tableDef.lockFieldName, label: `Table: ${tableDef.label}`, docs: tableDef.docs }
+      : undefined;
     if (!def) {
       return NextResponse.json(
         { error: `Field "${fieldName || "-"}" tidak terdaftar di Stage 1.` },
@@ -151,7 +163,10 @@ export async function POST(
       loadServerWorkflowSteps(),
     ]);
     const model = adaptBatchToModel(batch, serverDataActions);
-    const stage1Rows = buildStage1ComparisonRows(model, serverGroups, serverDataActions);
+    const stage1Rows = [
+      ...buildStage1ComparisonRows(model, serverGroups, serverDataActions),
+      ...buildStage1TableRows(model, serverGroups, serverDataActions),
+    ];
     const nextPayload = buildPersistedStage1LockPayload(stage1Rows, nextOverrides);
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

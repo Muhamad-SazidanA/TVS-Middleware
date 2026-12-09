@@ -233,8 +233,12 @@ export async function PUT(
         const { record: prevSnap, payload: prevSnapPayload } = parseStage1SnapshotRecord(
           prevBatch.stageSnapshots
         );
+        const combinedStage1Rows = [
+          ...evalResult.stage1Rows,
+          ...(evalResult.stage1TableRows || []),
+        ];
         const lockPayload = buildPersistedStage1LockPayload(
-          evalResult.stage1Rows,
+          combinedStage1Rows,
           prevSnapPayload.sourceOverrides
         );
         stage1LockSummaryFields = lockPayload.summary?.filledFields ?? 0;

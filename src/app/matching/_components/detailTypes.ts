@@ -133,6 +133,7 @@ export interface Stage1CellData {
   docPresent: boolean;
   value: string;
   rawValue?: string;
+  rowCount?: number;
   page?: number;
   bbox?: NormalizedBbox;
   isManual?: boolean;
@@ -147,7 +148,12 @@ export interface Stage1AlignedRowModel {
   number: string;
   label: string;
   fieldName: string;
+  /** Unique lock/override/note key (`Table_<fieldName>` for table cards; defaults to `fieldName` for header fields). */
+  kuncianKey?: string;
+  rowType?: "FIELD" | "TABLE";
   applicableDocs: Array<"Invoice" | "PL" | "BL">;
+  optionalDocs?: Array<"Invoice" | "PL" | "BL">;
+  disagreeingDocs?: Array<"Invoice" | "PL" | "BL">;
   cells: {
     Invoice: Stage1CellData;
     PL: Stage1CellData;

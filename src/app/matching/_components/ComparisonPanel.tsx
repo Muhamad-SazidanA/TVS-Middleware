@@ -28,9 +28,6 @@ import type {
   FieldChangeEvent,
   ManualNote,
   Stage1AlignedRowModel,
-  Stage1AlignedItemRowModel,
-  Stage1BlSummaryRowModel,
-  Stage1TableColumnSummaryModel,
   Stage1CellData,
 } from "./detailTypes";
 import {
@@ -100,9 +97,7 @@ export interface ComparisonPanelProps {
   pibDoc: BatchDocumentModel;
   groups: DocumentComparisonGroup[];
   stage1Rows?: Stage1AlignedRowModel[];
-  stage1ItemRows?: Stage1AlignedItemRowModel[];
-  stage1BlSummaryRows?: Stage1BlSummaryRowModel[];
-  stage1TableColumns?: Stage1TableColumnSummaryModel[];
+  stage1TableRows?: Stage1AlignedRowModel[];
   stage1Kuncian?: Stage1KuncianResolutionResult;
   onSelectKuncianSource?: (fieldName: string, sourceDoc: Stage1DocCode) => Promise<void> | void;
   updatingKuncianKey?: string | null;
@@ -142,9 +137,7 @@ export default function ComparisonPanel({
   pibDoc,
   groups,
   stage1Rows = [],
-  stage1ItemRows = [],
-  stage1BlSummaryRows = [],
-  stage1TableColumns = [],
+  stage1TableRows = [],
   stage1Kuncian,
   onSelectKuncianSource,
   updatingKuncianKey = null,
@@ -245,6 +238,7 @@ export default function ComparisonPanel({
     fieldLabel: string;
     docLabel: string;
     currentValue: string;
+    targetLevel?: "field" | "table";
   } | null>(null);
   const [editValue, setEditValue] = useState<string>("");
   const [isSavingEdit, setIsSavingEdit] = useState<boolean>(false);
@@ -398,110 +392,41 @@ export default function ComparisonPanel({
       .filter((g) => g.fields.length > 0);
   }, [isStage1Mode, isAllSelected, groups, currentGroup, searchQuery]);
 
-  // Filter Stage 1 item rows (Invoice | Packing List | B/L) by active doc tab & search query
-  const filteredStage1ItemRows = useMemo(() => {
-    if (!isStage1Mode || stage1ItemRows.length === 0) return [];
-    const usesBlSummary = stage1BlSummaryRows.length > 0;
-    const showItemsInTab =
-      isAllSelected ||
-      activeStage1DocCode === "Invoice" ||
-      activeStage1DocCode === "PL" ||
-      (!usesBlSummary && activeStage1DocCode === "BL");
-    if (!showItemsInTab) return [];
-
-    const q = searchQuery.toLowerCase().trim();
-    if (!q) return stage1ItemRows;
-
-    return stage1ItemRows.filter((item) => {
-      const iv = item.invoice.values;
-      const pv = item.pl.values;
-      const bv = item.bl.values;
-      return (
-        item.number.includes(q) ||
-        iv.spesifikasi.toLowerCase().includes(q) ||
-        iv.ukuranBarang.toLowerCase().includes(q) ||
-        iv.namaKomoditi.toLowerCase().includes(q) ||
-        iv.netWeight.toLowerCase().includes(q) ||
-        iv.grossWeight.toLowerCase().includes(q) ||
-        (iv.noSc || "").toLowerCase().includes(q) ||
-        (iv.poNumber || "").toLowerCase().includes(q) ||
-        pv.spesifikasi.toLowerCase().includes(q) ||
-        pv.ukuranBarang.toLowerCase().includes(q) ||
-        pv.namaKomoditi.toLowerCase().includes(q) ||
-        pv.netWeight.toLowerCase().includes(q) ||
-        pv.grossWeight.toLowerCase().includes(q) ||
-        (pv.noSc || "").toLowerCase().includes(q) ||
-        (pv.poNumber || "").toLowerCase().includes(q) ||
-        bv.namaKomoditi.toLowerCase().includes(q) ||
-        bv.netWeight.toLowerCase().includes(q) ||
-        bv.grossWeight.toLowerCase().includes(q)
-      );
-    });
-  }, [isStage1Mode, stage1ItemRows, stage1BlSummaryRows.length, isAllSelected, activeStage1DocCode, searchQuery]);
-
-  // Filter Stage 1 B/L Summary rows (Akumulasi Invoice/PL vs Ringkasan B/L)
-  const filteredStage1BlSummaryRows = useMemo(() => {
-    if (!isStage1Mode || stage1BlSummaryRows.length === 0) return [];
-    const showInTab = isAllSelected || activeStage1DocCode === "BL";
-    if (!showInTab) return [];
-    const q = searchQuery.toLowerCase().trim();
-    if (!q) return stage1BlSummaryRows;
-    return stage1BlSummaryRows.filter((sr) => {
-      const bv = sr.bl.values;
-      return (
-        sr.number.includes(q) ||
-        "ringkasan b/l akumulasi total".includes(q) ||
-        sr.aggregated.namaKomoditi.toLowerCase().includes(q) ||
-        sr.aggregated.grossWeight.toLowerCase().includes(q) ||
-        sr.aggregated.netWeight.toLowerCase().includes(q) ||
-        sr.aggregated.jumlahCoil.toLowerCase().includes(q) ||
-        bv.namaKomoditi.toLowerCase().includes(q) ||
-        bv.grossWeight.toLowerCase().includes(q) ||
-        bv.netWeight.toLowerCase().includes(q) ||
-        bv.jumlahCoil.toLowerCase().includes(q)
-      );
-    });
-  }, [isStage1Mode, stage1BlSummaryRows, isAllSelected, activeStage1DocCode, searchQuery]);
-
-  // Filter Stage 1 10-column Table summary matrix
-  const filteredStage1TableColumns = useMemo(() => {
-    if (!isStage1Mode || stage1TableColumns.length === 0) return [];
+  // Filter Stage 1 Table rows (10 canonical Table cards) by active doc tab and search query
+  const filteredStage1TableRows = useMemo(() => {
+    if (!isStage1Mode || stage1TableRows.length === 0) return [];
     const tabFiltered =
       isAllSelected || !activeStage1DocCode
-        ? stage1TableColumns
-        : stage1TableColumns.filter((col) => col.applicableDocs.includes(activeStage1DocCode));
+        ? stage1TableRows
+        : stage1TableRows.filter((row) => row.cells[activeStage1DocCode].applicable);
+
     const q = searchQuery.toLowerCase().trim();
     if (!q) return tabFiltered;
+
     return tabFiltered.filter(
-      (col) =>
-        col.label.toLowerCase().includes(q) ||
-        col.fieldName.toLowerCase().includes(q) ||
-        col.sampleValues.Invoice.toLowerCase().includes(q) ||
-        col.sampleValues.PL.toLowerCase().includes(q) ||
-        col.sampleValues.BL.toLowerCase().includes(q)
+      (row) =>
+        row.label.toLowerCase().includes(q) ||
+        row.fieldName.toLowerCase().includes(q) ||
+        row.number.toLowerCase().includes(q) ||
+        row.cells.Invoice.value.toLowerCase().includes(q) ||
+        row.cells.PL.value.toLowerCase().includes(q) ||
+        row.cells.BL.value.toLowerCase().includes(q)
     );
-  }, [isStage1Mode, stage1TableColumns, isAllSelected, activeStage1DocCode, searchQuery]);
+  }, [isStage1Mode, stage1TableRows, isAllSelected, activeStage1DocCode, searchQuery]);
 
   const stage1SummaryCounts = useMemo(() => {
-    const headerMatched = stage1Rows.filter((r) => r.status === "MATCH").length;
-    const headerMismatched = stage1Rows.filter((r) => r.status === "MISMATCH").length;
-    const itemMatched =
-      stage1ItemRows.filter((ir) => ir.status === "MATCH").length +
-      stage1BlSummaryRows.filter((sr) => sr.status === "MATCH").length;
-    const itemMismatched =
-      stage1ItemRows.filter((ir) => ir.status === "MISMATCH").length +
-      stage1BlSummaryRows.filter((sr) => sr.status === "MISMATCH").length;
-    const matched = headerMatched + itemMatched;
-    const mismatched = headerMismatched + itemMismatched;
-    const info = stage1Rows.filter((r) => r.status === "NEUTRAL").length;
+    const combined = [...stage1Rows, ...stage1TableRows];
+    const matched = combined.filter((r) => r.status === "MATCH").length;
+    const mismatched = combined.filter((r) => r.status === "MISMATCH").length;
+    const info = combined.filter((r) => r.status === "NEUTRAL").length;
     return {
       matched,
       mismatched,
       info,
       comparableTotal: matched + mismatched,
-      total: stage1Rows.length + stage1ItemRows.length + stage1BlSummaryRows.length,
+      total: combined.length,
     };
-  }, [stage1Rows, stage1ItemRows, stage1BlSummaryRows]);
+  }, [stage1Rows, stage1TableRows]);
 
   const totalAllFieldsCount = useMemo(() => {
     if (isStage1Mode) return stage1SummaryCounts.comparableTotal;
@@ -531,49 +456,35 @@ export default function ComparisonPanel({
 
   const tabItems = useMemo(() => {
     if (isStage1Mode) {
+      const combined = [...stage1Rows, ...stage1TableRows];
       const anyMismatch = stage1SummaryCounts.mismatched > 0;
       return [
         {
           code: "ALL",
           label: "Semua",
-          count: stage1Rows.length + stage1ItemRows.length + stage1BlSummaryRows.length,
+          count: combined.length,
           isMatch: !anyMismatch,
           isActive: isAllSelected,
           title: `Semua: ${stage1Rows.length} field header${
-            stage1ItemRows.length > 0 ? ` + ${stage1ItemRows.length} item` : ""
-          }${stage1BlSummaryRows.length > 0 ? ` + ${stage1BlSummaryRows.length} ringkasan B/L` : ""} Stage 1`,
+            stage1TableRows.length > 0 ? ` + ${stage1TableRows.length} field table` : ""
+          } Stage 1`,
         },
         ...STAGE1_DOC_ORDER.map((docCode) => {
-          const docRows = stage1Rows.filter((r) => r.cells[docCode].applicable);
-          const blHasSummary = stage1BlSummaryRows.length > 0;
-          const blHasItems = stage1ItemRows.some((ir) => ir.blApplicable);
-          const itemCountForTab =
-            docCode === "Invoice" || docCode === "PL"
-              ? stage1ItemRows.length
-              : docCode === "BL" && blHasSummary
-              ? stage1BlSummaryRows.length
-              : docCode === "BL" && blHasItems
-              ? stage1ItemRows.filter((ir) => ir.bl.present).length
-              : 0;
-          const itemMisForTab =
-            docCode === "Invoice" || docCode === "PL"
-              ? stage1ItemRows.filter((ir) => ir.status === "MISMATCH").length
-              : docCode === "BL" && blHasSummary
-              ? stage1BlSummaryRows.filter((sr) => sr.status === "MISMATCH").length
-              : docCode === "BL" && blHasItems
-              ? stage1ItemRows.filter((ir) => ir.status === "MISMATCH" && ir.bl.present).length
-              : 0;
-          const docMismatches = docRows.filter((r) => r.status === "MISMATCH").length + itemMisForTab;
+          const docRows = combined.filter((r) => r.cells[docCode].applicable);
+          const docMismatches = docRows.filter(
+            (r) =>
+              r.status === "MISMATCH" &&
+              (!r.disagreeingDocs || r.disagreeingDocs.includes(docCode))
+          ).length;
           const isDocMatch = docMismatches === 0;
           const label = STAGE1_DOC_LABELS[docCode];
-          const totalTabCount = docRows.length + itemCountForTab;
           return {
             code: docCode,
             label,
-            count: totalTabCount,
+            count: docRows.length,
             isMatch: isDocMatch,
             isActive: !isAllSelected && activeStage1DocCode === docCode,
-            title: `${label}: ${totalTabCount} baris (${
+            title: `${label}: ${docRows.length} field (${
               isDocMatch ? "Semua Match" : `${docMismatches} Mismatch`
             })`,
           };
@@ -610,8 +521,7 @@ export default function ComparisonPanel({
   }, [
     isStage1Mode,
     stage1Rows,
-    stage1ItemRows,
-    stage1BlSummaryRows,
+    stage1TableRows,
     stage1SummaryCounts.mismatched,
     activeStage1DocCode,
     groups,
@@ -643,7 +553,7 @@ export default function ComparisonPanel({
 
   const allVisibleMismatchTargets = useMemo<MismatchNavTarget[]>(() => {
     if (isStage1Mode) {
-      const hdrTargets = filteredStage1Rows
+      return [...filteredStage1Rows, ...filteredStage1TableRows]
         .filter((r) => r.status === "MISMATCH")
         .map((row) => {
           const preferredCell =
@@ -662,29 +572,6 @@ export default function ComparisonPanel({
             page: preferredCell?.bbox?.page || preferredCell?.page || 1,
           };
         });
-      const itemTargets = filteredStage1ItemRows
-        .filter((ir) => ir.status === "MISMATCH")
-        .map((ir) => {
-          const side =
-            activeStage1DocCode === "PL" && ir.pl.present
-              ? { docCode: "PL", side: ir.pl }
-              : ir.invoice.present
-              ? { docCode: "Invoice", side: ir.invoice }
-              : { docCode: "PL", side: ir.pl };
-          return {
-            fieldId: ir.id,
-            docCode: side.docCode,
-            page: side.side.bbox?.page || side.side.page || 1,
-          };
-        });
-      const blSummaryTargets = filteredStage1BlSummaryRows
-        .filter((sr) => sr.status === "MISMATCH")
-        .map((sr) => ({
-          fieldId: sr.id,
-          docCode: "BL",
-          page: sr.bl.bbox?.page || sr.bl.page || 1,
-        }));
-      return [...hdrTargets, ...itemTargets, ...blSummaryTargets];
     }
 
     return filteredGroups.flatMap((group) =>
@@ -701,7 +588,7 @@ export default function ComparisonPanel({
           return { fieldId: field.id, docCode, page };
         })
     );
-  }, [isStage1Mode, filteredStage1Rows, filteredStage1ItemRows, filteredStage1BlSummaryRows, activeStage1DocCode, filteredGroups]);
+  }, [isStage1Mode, filteredStage1Rows, filteredStage1TableRows, activeStage1DocCode, filteredGroups]);
 
   const handleCycleMismatchTargets = (targets: MismatchNavTarget[]) => {
     const next = getNextMismatchTarget(
@@ -736,12 +623,14 @@ export default function ComparisonPanel({
       fieldLabel: string;
       docLabel: string;
       currentValue: string;
+      targetLevel?: "field" | "table";
     }
   ) => {
     e.stopPropagation();
     if (isReadOnly || !params.detailId) return;
     const cleanVal =
       params.currentValue === "Tidak ada di dokumen ini" ||
+      params.currentValue === "Tidak ada di tabel ini" ||
       params.currentValue === "Dokumen belum diunggah" ||
       params.currentValue === "Memproses OCR..."
         ? ""
@@ -754,6 +643,7 @@ export default function ComparisonPanel({
       fieldLabel: params.fieldLabel,
       docLabel: params.docLabel,
       currentValue: cleanVal,
+      targetLevel: params.targetLevel,
     });
     setEditValue(cleanVal);
     setEditError(null);
@@ -796,6 +686,7 @@ export default function ComparisonPanel({
           fieldName: editingField.fieldName,
           newValue: editValue,
           oldValue: editingField.currentValue,
+          ...(editingField.targetLevel ? { targetLevel: editingField.targetLevel } : {}),
         }),
       });
 
@@ -1110,10 +1001,12 @@ export default function ComparisonPanel({
       (currentLoadedDoc?.code || "").toUpperCase() === cell.docCode.toUpperCase();
     const isMutedVal =
       cell.value === "Tidak ada di dokumen ini" ||
+      cell.value === "Tidak ada di tabel ini" ||
       cell.value === "Dokumen belum diunggah" ||
       cell.value === "Memproses OCR...";
 
-    const kuncianField = stage1Kuncian?.byFieldName?.[row.fieldName];
+    const lockKey = row.kuncianKey || row.fieldName;
+    const kuncianField = stage1Kuncian?.byFieldName?.[lockKey];
     const isKuncianChosen =
       row.isComparable &&
       Boolean(kuncianField?.sourceDoc && kuncianField.sourceDoc === cell.docCode) &&
@@ -1124,8 +1017,9 @@ export default function ComparisonPanel({
       cell.docPresent &&
       !isMutedVal &&
       Boolean(onSelectKuncianSource);
-    const cellBusyKey = `${row.fieldName}:${cell.docCode}`;
+    const cellBusyKey = `${lockKey}:${cell.docCode}`;
     const isUpdatingThisKuncian = updatingKuncianKey === cellBusyKey;
+    const isMultilineTable = row.rowType === "TABLE" && !isMutedVal && cell.value.includes("\n");
 
     return (
       <div
@@ -1168,6 +1062,11 @@ export default function ComparisonPanel({
                   <span>Kuncian</span>
                 </span>
               )}
+              {cell.rowCount && cell.rowCount > 1 && !isMutedVal ? (
+                <span className="text-[8.5px] font-mono text-slate-500 bg-slate-100 px-1 py-0.2 rounded shrink-0">
+                  {cell.rowCount} baris
+                </span>
+              ) : null}
             </div>
             {cell.docPresent && cell.page && !isMutedVal ? (
               <span className="text-[9px] font-semibold text-blue-700 bg-blue-50 border border-blue-100 px-1.5 py-0.2 rounded shrink-0">
@@ -1178,6 +1077,8 @@ export default function ComparisonPanel({
 
           <div
             className={`text-xs break-words whitespace-pre-line leading-snug ${
+              isMultilineTable ? "max-h-36 overflow-y-auto pr-1 font-mono text-[11px]" : ""
+            } ${
               isMutedVal
                 ? "text-slate-400 italic font-normal"
                 : "font-semibold text-slate-800"
@@ -1192,7 +1093,9 @@ export default function ComparisonPanel({
           </div>
 
           {cell.isDataAction && cell.originalValue && (
-            <div className="mt-1.5 px-2 py-1 bg-slate-50 border border-slate-200/90 rounded-md text-[10px] text-slate-700 leading-snug">
+            <div className={`mt-1.5 px-2 py-1 bg-slate-50 border border-slate-200/90 rounded-md text-[10px] text-slate-700 leading-snug ${
+              isMultilineTable ? "max-h-20 overflow-y-auto whitespace-pre-line" : ""
+            }`}>
               <span className="font-semibold text-slate-800">Data Action:</span>{" "}
               <span className="text-slate-500 line-through font-mono">{cell.originalValue}</span>{" "}
               <span className="text-slate-400">{"->"}</span>{" "}
@@ -1216,7 +1119,7 @@ export default function ComparisonPanel({
                   disabled={Boolean(updatingKuncianKey)}
                   onClick={(e) => {
                     e.stopPropagation();
-                    void onSelectKuncianSource?.(row.fieldName, cell.docCode);
+                    void onSelectKuncianSource?.(lockKey, cell.docCode);
                   }}
                   className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-medium text-slate-600 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 border border-slate-200 transition-colors cursor-pointer disabled:opacity-50"
                   title={`Jadikan nilai ${cell.docLabel} sebagai Data Kuncian Stage 1`}
@@ -1239,9 +1142,13 @@ export default function ComparisonPanel({
                     target: cell.docCode,
                     detailId: cell.detailId,
                     fieldName: row.fieldName,
-                    fieldLabel: `${row.number}. ${row.label}`,
+                    fieldLabel:
+                      row.rowType === "TABLE"
+                        ? `Table ${row.number}. ${row.label}`
+                        : `${row.number}. ${row.label}`,
                     docLabel: cell.docLabel,
                     currentValue: cell.value,
+                    targetLevel: row.rowType === "TABLE" ? "table" : "field",
                   })
                 }
                 className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
@@ -1252,6 +1159,126 @@ export default function ComparisonPanel({
             )}
           </div>
         )}
+      </div>
+    );
+  };
+
+  const renderStage1AlignedCard = (row: Stage1AlignedRowModel) => {
+    const isActive = activeFieldId === row.id;
+    const isMatch = row.status === "MATCH";
+    const isMismatch = row.status === "MISMATCH";
+    const lockKey = row.kuncianKey || row.fieldName;
+    const displayTitle =
+      row.rowType === "TABLE" ? `Table ${row.number}. ${row.label}` : `${row.number}. ${row.label}`;
+
+    let cardBgBorder = "border-slate-200/90 bg-white hover:border-slate-300 shadow-2xs";
+    if (isActive) {
+      cardBgBorder = "border-blue-500 bg-blue-50/20 ring-1 ring-blue-400 shadow-2xs";
+    } else if (isMatch) {
+      cardBgBorder =
+        "border-slate-200/90 border-l-3 border-l-emerald-500 bg-white hover:border-slate-300 shadow-2xs";
+    } else if (isMismatch) {
+      cardBgBorder =
+        "border-slate-200/90 border-l-3 border-l-rose-500 bg-white hover:border-slate-300 shadow-2xs";
+    }
+
+    const jumpTargetCell =
+      (activeStage1DocCode && row.cells[activeStage1DocCode].docPresent
+        ? row.cells[activeStage1DocCode]
+        : null) ||
+      STAGE1_DOC_ORDER.map((c) => row.cells[c]).find((c) => c.applicable && c.docPresent);
+
+    const kf = stage1Kuncian?.byFieldName?.[lockKey];
+
+    return (
+      <div
+        key={row.id}
+        ref={(el) => {
+          cardRefs.current[row.id] = el;
+        }}
+        onClick={() => {
+          if (jumpTargetCell) {
+            onSelectField(row.id, jumpTargetCell.docCode);
+            onNavigateToDoc?.(jumpTargetCell.docCode, jumpTargetCell.page || 1);
+          } else {
+            onSelectField(row.id);
+          }
+        }}
+        className={`scroll-mt-24 rounded-xl border p-3 transition-all cursor-pointer ${cardBgBorder}`}
+      >
+        {/* Row Title + Exact Field Key + Status Badge + Manual Confirm */}
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+            <span className="font-bold text-xs text-slate-900 tracking-tight">
+              {row.number}. {row.label}
+            </span>
+            <span className="text-[10px] font-mono text-slate-500 bg-slate-100 border border-slate-200/80 px-1.5 py-0.2 rounded">
+              {row.fieldName}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {renderFieldStatusBadge(row.status, row.isManualConfirmed, "Info")}
+            {row.isComparable &&
+              renderManualConfirmControl({
+                fieldId: row.id,
+                detailId: row.primaryDetailId,
+                fieldName: lockKey,
+                fieldLabel: row.rowType === "TABLE" ? `Table: ${row.label}` : row.label,
+                docCode: row.primaryDocCode,
+                isMatch,
+                isManualConfirmed: row.isManualConfirmed,
+              })}
+          </div>
+        </div>
+
+        {row.matchReason && (
+          <p
+            className={`text-[10px] font-medium mt-0.5 italic flex items-center gap-1 ${
+              isMatch ? "text-emerald-700" : isMismatch ? "text-rose-700" : "text-slate-500"
+            }`}
+          >
+            <span>{row.matchReason}</span>
+            {row.manualConfirmedBy && (
+              <span className="not-italic text-emerald-600 text-[9.5px]">
+                (oleh {row.manualConfirmedBy})
+              </span>
+            )}
+          </p>
+        )}
+
+        {kf && (
+          <div className="mt-1.5 flex items-center justify-between gap-2 flex-wrap px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200/80 text-[10.5px]">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <KeyRound className="w-3 h-3 text-slate-500 shrink-0" />
+              <span className="font-semibold text-slate-600 shrink-0">Kuncian S1:</span>
+              <span className="font-mono font-semibold text-slate-900 truncate">
+                {kf.value.includes("\n") ? `${kf.value.split("\n")[0]} (+${kf.value.split("\n").length - 1} baris)` : kf.value}
+              </span>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              {kf.sourceDocLabel !== "-" && (
+                <span className="px-1.5 py-0.2 rounded bg-white border border-slate-200 text-[9.5px] font-semibold text-slate-700">
+                  {kf.sourceDocLabel}
+                </span>
+              )}
+              <span className="text-[9.5px] text-slate-500">• {kf.resolutionLabel}</span>
+            </div>
+          </div>
+        )}
+
+        {/* 3-Column Side-by-Side Inner Cells: Invoice | Packing List | B/L */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2 mt-2.5">
+          {STAGE1_DOC_ORDER.map((docCode) => renderStage1CellBox(row, row.cells[docCode]))}
+        </div>
+
+        {renderChangeHistoryAccordion(row.id, row.changeHistory)}
+        {renderManualNotesBlock({
+          notes: row.manualNotes,
+          fieldName: lockKey,
+          fieldDisplayTitle: displayTitle,
+          docCode: row.primaryDocCode,
+          detailId: row.primaryDetailId,
+        })}
       </div>
     );
   };
@@ -1303,7 +1330,13 @@ export default function ComparisonPanel({
               const hasMismatch = isStage1Mode
                 ? isAllSelected
                   ? stage1SummaryCounts.mismatched > 0
-                  : filteredStage1Rows.some((r) => r.status === "MISMATCH")
+                  : [...filteredStage1Rows, ...filteredStage1TableRows].some(
+                      (r) =>
+                        r.status === "MISMATCH" &&
+                        (!activeStage1DocCode ||
+                          !r.disagreeingDocs ||
+                          r.disagreeingDocs.includes(activeStage1DocCode))
+                    )
                 : isAllSelected
                 ? groups.some((g) => g.mismatchedCount > 0)
                 : (currentGroup?.mismatchedCount ?? 0) > 0;
@@ -1511,10 +1544,7 @@ export default function ComparisonPanel({
       {/* 2. Scrollable Body */}
       <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-3.5 pb-4 pt-0 space-y-6 bg-slate-50/40">
         {isStage1Mode ? (
-          filteredStage1Rows.length === 0 &&
-          filteredStage1ItemRows.length === 0 &&
-          filteredStage1BlSummaryRows.length === 0 &&
-          filteredStage1TableColumns.length === 0 ? (
+          filteredStage1Rows.length === 0 && filteredStage1TableRows.length === 0 ? (
             <div className="p-8 text-center text-slate-400 italic text-xs bg-white rounded-xl border border-dashed border-slate-200 mt-3.5">
               Tidak ada field Stage 1 yang sesuai dengan kata kunci pencarian.
             </div>
@@ -1522,15 +1552,20 @@ export default function ComparisonPanel({
             const visibleMatchCount = filteredStage1Rows.filter((r) => r.status === "MATCH").length;
             const visibleMismatchCount = filteredStage1Rows.filter((r) => r.status === "MISMATCH").length;
             const visibleInfoCount = filteredStage1Rows.filter((r) => r.status === "NEUTRAL").length;
-            const itemMatchCount = filteredStage1ItemRows.filter((ir) => ir.status === "MATCH").length;
-            const itemMismatchCount = filteredStage1ItemRows.filter((ir) => ir.status === "MISMATCH").length;
-            const blSummaryMatchCount = filteredStage1BlSummaryRows.filter((sr) => sr.status === "MATCH").length;
-            const blSummaryMismatchCount = filteredStage1BlSummaryRows.filter((sr) => sr.status === "MISMATCH").length;
+            const tableMatchCount = filteredStage1TableRows.filter((r) => r.status === "MATCH").length;
+            const tableMismatchCount = filteredStage1TableRows.filter((r) => r.status === "MISMATCH").length;
+            const tableInfoCount = filteredStage1TableRows.filter((r) => r.status === "NEUTRAL").length;
+            const headerMismatchTargets = allVisibleMismatchTargets.filter((t) =>
+              filteredStage1Rows.some((r) => r.id === t.fieldId)
+            );
+            const tableMismatchTargets = allVisibleMismatchTargets.filter((t) =>
+              filteredStage1TableRows.some((r) => r.id === t.fieldId)
+            );
             return (
               <div className="space-y-6">
                 {filteredStage1Rows.length > 0 && (
                   <div className="space-y-3">
-                    {/* Sticky Stage 1 Sub-header & Column Strip */}
+                    {/* Sticky Stage 1 Header Sub-header & Column Strip */}
                     <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-xs py-2.5 -mx-3.5 px-3.5 border-b border-slate-200/80 shadow-2xs space-y-2">
                       <div className="flex items-center justify-between gap-2 flex-wrap">
                         <div className="flex items-center gap-2">
@@ -1548,10 +1583,10 @@ export default function ComparisonPanel({
                           {visibleMismatchCount > 0 && (
                             <button
                               type="button"
-                              onClick={() => handleCycleMismatchTargets(allVisibleMismatchTargets)}
-                              disabled={allVisibleMismatchTargets.length === 0}
+                              onClick={() => handleCycleMismatchTargets(headerMismatchTargets)}
+                              disabled={headerMismatchTargets.length === 0}
                               className={`text-[10px] font-semibold text-rose-800 bg-rose-50 border border-rose-200/80 px-2 py-0.5 rounded-full transition-all ${
-                                allVisibleMismatchTargets.length > 0
+                                headerMismatchTargets.length > 0
                                   ? "cursor-pointer hover:bg-rose-100 hover:border-rose-300 active:scale-95"
                                   : "opacity-60 cursor-default"
                               }`}
@@ -1576,628 +1611,62 @@ export default function ComparisonPanel({
                       </div>
                     </div>
 
-                    {/* Aligned Side-by-Side Row Cards */}
                     <div className="space-y-2.5 pt-1">
-                      {filteredStage1Rows.map((row) => {
-                        const isActive = activeFieldId === row.id;
-                        const isMatch = row.status === "MATCH";
-                        const isMismatch = row.status === "MISMATCH";
-
-                        let cardBgBorder =
-                          "border-slate-200/90 bg-white hover:border-slate-300 shadow-2xs";
-                        if (isActive) {
-                          cardBgBorder =
-                            "border-blue-500 bg-blue-50/20 ring-1 ring-blue-400 shadow-2xs";
-                        } else if (isMatch) {
-                          cardBgBorder =
-                            "border-slate-200/90 border-l-3 border-l-emerald-500 bg-white hover:border-slate-300 shadow-2xs";
-                        } else if (isMismatch) {
-                          cardBgBorder =
-                            "border-slate-200/90 border-l-3 border-l-rose-500 bg-white hover:border-slate-300 shadow-2xs";
-                        }
-
-                        const jumpTargetCell =
-                          (activeStage1DocCode && row.cells[activeStage1DocCode].docPresent
-                            ? row.cells[activeStage1DocCode]
-                            : null) ||
-                          STAGE1_DOC_ORDER.map((c) => row.cells[c]).find(
-                            (c) => c.applicable && c.docPresent
-                          );
-
-                        return (
-                          <div
-                            key={row.id}
-                            ref={(el) => {
-                              cardRefs.current[row.id] = el;
-                            }}
-                            onClick={() => {
-                              if (jumpTargetCell) {
-                                onSelectField(row.id, jumpTargetCell.docCode);
-                                onNavigateToDoc?.(jumpTargetCell.docCode, jumpTargetCell.page || 1);
-                              } else {
-                                onSelectField(row.id);
-                              }
-                            }}
-                            className={`scroll-mt-24 rounded-xl border p-3 transition-all cursor-pointer ${cardBgBorder}`}
-                          >
-                            {/* Row Title + Exact Field Key + Status Badge + Manual Confirm */}
-                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                                <span className="font-bold text-xs text-slate-900 tracking-tight">
-                                  {row.number}. {row.label}
-                                </span>
-                                <span className="text-[10px] font-mono text-slate-500 bg-slate-100 border border-slate-200/80 px-1.5 py-0.2 rounded">
-                                  {row.fieldName}
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                {renderFieldStatusBadge(row.status, row.isManualConfirmed, "Info")}
-                                {row.isComparable &&
-                                  renderManualConfirmControl({
-                                    fieldId: row.id,
-                                    detailId: row.primaryDetailId,
-                                    fieldName: row.fieldName,
-                                    fieldLabel: row.label,
-                                    docCode: row.primaryDocCode,
-                                    isMatch,
-                                    isManualConfirmed: row.isManualConfirmed,
-                                  })}
-                              </div>
-                            </div>
-
-                            {row.matchReason && (
-                              <p
-                                className={`text-[10px] font-medium mt-0.5 italic flex items-center gap-1 ${
-                                  isMatch
-                                    ? "text-emerald-700"
-                                    : isMismatch
-                                    ? "text-rose-700"
-                                    : "text-slate-500"
-                                }`}
-                              >
-                                <span>{row.matchReason}</span>
-                                {row.manualConfirmedBy && (
-                                  <span className="not-italic text-emerald-600 text-[9.5px]">
-                                    (oleh {row.manualConfirmedBy})
-                                  </span>
-                                )}
-                              </p>
-                            )}
-
-                            {stage1Kuncian?.byFieldName?.[row.fieldName] && (() => {
-                              const kf = stage1Kuncian.byFieldName[row.fieldName]!;
-                              return (
-                                <div className="mt-1.5 flex items-center justify-between gap-2 flex-wrap px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200/80 text-[10.5px]">
-                                  <div className="flex items-center gap-1.5 min-w-0">
-                                    <KeyRound className="w-3 h-3 text-slate-500 shrink-0" />
-                                    <span className="font-semibold text-slate-600 shrink-0">
-                                      Kuncian S1:
-                                    </span>
-                                    <span className="font-mono font-semibold text-slate-900 truncate">
-                                      {kf.value}
-                                    </span>
-                                  </div>
-                                  <div className="flex items-center gap-1 shrink-0">
-                                    {kf.sourceDocLabel !== "-" && (
-                                      <span className="px-1.5 py-0.2 rounded bg-white border border-slate-200 text-[9.5px] font-semibold text-slate-700">
-                                        {kf.sourceDocLabel}
-                                      </span>
-                                    )}
-                                    <span className="text-[9.5px] text-slate-500">
-                                      • {kf.resolutionLabel}
-                                    </span>
-                                  </div>
-                                </div>
-                              );
-                            })()}
-
-                            {/* 3-Column Side-by-Side Inner Cells: Invoice | Packing List | B/L */}
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-2 mt-2.5">
-                              {STAGE1_DOC_ORDER.map((docCode) =>
-                                renderStage1CellBox(row, row.cells[docCode])
-                              )}
-                            </div>
-
-                            {renderChangeHistoryAccordion(row.id, row.changeHistory)}
-                            {renderManualNotesBlock({
-                              notes: row.manualNotes,
-                              fieldName: row.fieldName,
-                              fieldDisplayTitle: `${row.number}. ${row.label}`,
-                              docCode: row.primaryDocCode,
-                              detailId: row.primaryDetailId,
-                            })}
-                          </div>
-                        );
-                      })}
+                      {filteredStage1Rows.map((row) => renderStage1AlignedCard(row))}
                     </div>
                   </div>
                 )}
 
-                {/* Stage 1 canonical 10-Column Table Matrix (matches STAGE1_TABLE_DEFS 1..10) */}
-                {filteredStage1TableColumns.length > 0 && (
-                  <div className="space-y-2.5">
-                    <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-xs py-2.5 -mx-3.5 px-3.5 border-y border-slate-200/80 shadow-2xs flex items-center justify-between gap-2 flex-wrap">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-[10px] uppercase tracking-wider text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded">
-                          Table Stage 1
-                        </span>
-                        <span className="text-xs font-semibold text-slate-700">
-                          Matriks {filteredStage1TableColumns.length} Kolom Tabel ({filteredStage1ItemRows.length > 0 ? `${filteredStage1ItemRows.length} baris` : `${stage1ItemRows.length} baris`})
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5 text-xs font-semibold">
-                        <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full">
-                          {filteredStage1TableColumns.filter((c) => c.status === "MATCH").length} Match
-                        </span>
-                        {filteredStage1TableColumns.some((c) => c.status === "MISMATCH") && (
-                          <span className="text-[10px] font-semibold text-rose-800 bg-rose-50 border border-rose-200/80 px-2 py-0.5 rounded-full">
-                            {filteredStage1TableColumns.filter((c) => c.status === "MISMATCH").length} Mismatch
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl border border-slate-200/90 bg-white overflow-x-auto shadow-2xs">
-                      <table className="w-full text-left border-collapse text-[11px]">
-                        <thead>
-                          <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                            <th className="py-2 px-2.5 w-8 text-center">#</th>
-                            <th className="py-2 px-2.5">Field Table Stage 1</th>
-                            <th className="py-2 px-2.5">Invoice</th>
-                            <th className="py-2 px-2.5">Packing List</th>
-                            <th className="py-2 px-2.5">B/L</th>
-                            <th className="py-2 px-2.5 text-center w-24">Status</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {filteredStage1TableColumns.map((col) => {
-                            const isMatch = col.status === "MATCH";
-                            const isMismatch = col.status === "MISMATCH";
-                            const invOpt = col.optionalDocs.includes("Invoice");
-                            const plOpt = col.optionalDocs.includes("PL");
-                            const blOpt = col.optionalDocs.includes("BL");
-                            return (
-                              <tr
-                                key={col.id}
-                                className={
-                                  isMismatch
-                                    ? "bg-rose-50/25 hover:bg-rose-50/40"
-                                    : isMatch
-                                    ? "hover:bg-emerald-50/20"
-                                    : "hover:bg-slate-50/60"
-                                }
-                              >
-                                <td className="py-2 px-2.5 text-center font-mono text-slate-500 font-semibold">
-                                  {col.number}
-                                </td>
-                                <td className="py-2 px-2.5">
-                                  <div className="font-semibold text-slate-900 leading-tight">{col.label}</div>
-                                  <div className="text-[10px] font-mono text-slate-500">{col.fieldName}</div>
-                                  <div className="text-[10px] text-slate-500 italic mt-0.5">{col.matchReason}</div>
-                                </td>
-                                <td className="py-2 px-2.5 font-mono text-[10.5px] align-top">
-                                  {!col.applicableDocs.includes("Invoice") ? (
-                                    <span className="text-slate-400">-</span>
-                                  ) : (
-                                    <div>
-                                      <span className={col.sampleValues.Invoice === "Tidak ada di tabel ini" ? "text-slate-400 italic" : "text-slate-800"}>
-                                        {col.sampleValues.Invoice}
-                                      </span>
-                                      {invOpt && (
-                                        <span className="ml-1 text-[9px] text-slate-500 bg-slate-100 px-1 rounded">opsional</span>
-                                      )}
-                                    </div>
-                                  )}
-                                </td>
-                                <td className="py-2 px-2.5 font-mono text-[10.5px] align-top">
-                                  {!col.applicableDocs.includes("PL") ? (
-                                    <span className="text-slate-400">-</span>
-                                  ) : (
-                                    <div>
-                                      <span className={col.sampleValues.PL === "Tidak ada di tabel ini" ? "text-slate-400 italic" : "text-slate-800"}>
-                                        {col.sampleValues.PL}
-                                      </span>
-                                      {plOpt && (
-                                        <span className="ml-1 text-[9px] text-slate-500 bg-slate-100 px-1 rounded">opsional</span>
-                                      )}
-                                    </div>
-                                  )}
-                                </td>
-                                <td className="py-2 px-2.5 font-mono text-[10.5px] align-top">
-                                  {!col.applicableDocs.includes("BL") ? (
-                                    <span className="text-slate-400">-</span>
-                                  ) : (
-                                    <div>
-                                      <span className={col.sampleValues.BL === "Tidak ada di tabel ini" ? "text-slate-400 italic" : "text-slate-800 whitespace-pre-line"}>
-                                        {col.sampleValues.BL}
-                                      </span>
-                                      {blOpt && (
-                                        <span className="ml-1 text-[9px] text-slate-500 bg-slate-100 px-1 rounded">opsional</span>
-                                      )}
-                                    </div>
-                                  )}
-                                </td>
-                                <td className="py-2 px-2.5 text-center align-top">
-                                  {renderFieldStatusBadge(col.status, false, "Info")}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                )}
-
-                {/* Stage 1 Compact Line-Item Table (Invoice | Packing List | optional 1-to-1 B/L) */}
-                {filteredStage1ItemRows.length > 0 && (() => {
-                  const hasBlItemCol = filteredStage1ItemRows.some((ir) => ir.blApplicable || ir.bl.present);
-                  return (
-                  <div className="space-y-2.5">
-                    <div className="bg-white py-2 px-3 rounded-xl border border-slate-200/80 shadow-2xs flex items-center justify-between gap-2 flex-wrap">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-[10px] uppercase tracking-wider text-slate-700 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded">
-                          Rincian Baris
-                        </span>
-                        <span className="text-xs font-semibold text-slate-700">
-                          {filteredStage1ItemRows.length} baris •{" "}
-                          {hasBlItemCol ? "Invoice | Packing List | B/L" : "Invoice vs Packing List"}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5 text-xs font-semibold">
-                        <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full">
-                          {itemMatchCount} Match
-                        </span>
-                        {itemMismatchCount > 0 && (
-                          <span className="text-[10px] font-semibold text-rose-800 bg-rose-50 border border-rose-200/80 px-2 py-0.5 rounded-full">
-                            {itemMismatchCount} Mismatch
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl border border-slate-200/90 bg-white overflow-x-auto shadow-2xs">
-                      <table className="w-full text-left border-collapse text-[10.5px]">
-                        <thead>
-                          <tr className="bg-slate-50 border-b border-slate-200 text-[9.5px] font-semibold uppercase tracking-wide text-slate-500">
-                            <th className="py-1.5 px-2 w-8 text-center">#</th>
-                            <th className="py-1.5 px-2">Dok</th>
-                            <th className="py-1.5 px-2">Spesifikasi & Ukuran</th>
-                            <th className="py-1.5 px-2">Komoditi</th>
-                            <th className="py-1.5 px-2 text-right">Coil</th>
-                            <th className="py-1.5 px-2 text-right">Net Wt</th>
-                            <th className="py-1.5 px-2 text-right">Gross Wt</th>
-                            <th className="py-1.5 px-2">SC / PO</th>
-                            <th className="py-1.5 px-2 text-right">Harga / Nilai</th>
-                            <th className="py-1.5 px-2 text-center w-24">Status</th>
-                          </tr>
-                        </thead>
-                        {filteredStage1ItemRows.map((itemRow) => {
-                          const isActive = activeFieldId === itemRow.id;
-                          const isMatch = itemRow.status === "MATCH";
-                          const isMismatch = itemRow.status === "MISMATCH";
-                          const sides = [
-                            { code: "Invoice" as const, shortLabel: "Inv", side: itemRow.invoice, isBlSide: false },
-                            { code: "PL" as const, shortLabel: "PL", side: itemRow.pl, isBlSide: false },
-                            ...(hasBlItemCol
-                              ? [{ code: "BL" as const, shortLabel: "B/L", side: itemRow.bl, isBlSide: true }]
-                              : []),
-                          ];
-
-                          const titleSpec =
-                            itemRow.invoice.values.spesifikasi !== "-"
-                              ? itemRow.invoice.values.spesifikasi
-                              : itemRow.pl.values.spesifikasi;
-
-                          return (
-                            <tbody
-                              key={itemRow.id}
-                              ref={(el) => {
-                                cardRefs.current[itemRow.id] = el as unknown as HTMLDivElement | null;
-                              }}
-                              className={`border-t border-slate-200 ${
-                                isActive
-                                  ? "bg-blue-50/35"
-                                  : isMismatch
-                                  ? "bg-rose-50/20"
-                                  : "bg-white hover:bg-slate-50/40"
-                              }`}
-                            >
-                              {sides.map(({ code, shortLabel, side, isBlSide }, sIdx) => {
-                                const v = side.values;
-                                const scPo = [v.noSc, v.poNumber].filter(Boolean).join(" / ") || "-";
-                                const hargaNilai =
-                                  code === "Invoice"
-                                    ? [v.hargaSatuan, v.nilaiBarang].filter(Boolean).join(" / ") || "-"
-                                    : "-";
-                                const isSideActive =
-                                  isActive && (currentLoadedDoc?.code || "").toUpperCase() === code.toUpperCase();
-                                return (
-                                  <tr
-                                    key={`${itemRow.id}-${code}`}
-                                    onClick={() => {
-                                      if (!side.present) return;
-                                      onSelectField(itemRow.id, code);
-                                      onNavigateToDoc?.(code, side.page || 1);
-                                      onLoadSupportingInViewer(itemRow.id, code);
-                                    }}
-                                    className={`${side.present ? "cursor-pointer hover:bg-blue-50/30" : "opacity-65"} ${
-                                      isSideActive ? "ring-1 ring-inset ring-blue-400 bg-blue-50/40" : ""
-                                    } ${sIdx > 0 ? "border-t border-slate-100/80" : ""}`}
-                                  >
-                                    {sIdx === 0 && (
-                                      <td
-                                        rowSpan={sides.length}
-                                        className={`py-1.5 px-2 text-center font-bold text-slate-700 align-top border-r border-slate-100 ${
-                                          isMatch ? "border-l-3 border-l-emerald-500" : isMismatch ? "border-l-3 border-l-rose-500" : ""
-                                        }`}
-                                      >
-                                        #{itemRow.number}
-                                      </td>
-                                    )}
-                                    <td className="py-1 px-2 whitespace-nowrap font-semibold text-slate-600">
-                                      <span>{shortLabel}</span>
-                                      {side.present && side.page && (
-                                        <span className="ml-1 text-[9px] text-blue-700 bg-blue-50 border border-blue-100 px-1 rounded">
-                                          p.{side.page}
-                                        </span>
-                                      )}
-                                    </td>
-                                    {!side.present ? (
-                                      <td colSpan={7} className="py-1 px-2 italic text-slate-400">
-                                        {isBlSide && !itemRow.blApplicable ? "Dokumen belum diunggah" : "Baris tidak ditemukan"}
-                                      </td>
-                                    ) : (
-                                      <>
-                                        <td className="py-1 px-2 font-mono text-slate-800">
-                                          {isBlSide ? (
-                                            <span className="text-slate-400">-</span>
-                                          ) : (
-                                            <span>
-                                              {v.spesifikasi}
-                                              {v.ukuranBarang !== "-" ? ` • ${v.ukuranBarang}` : ""}
-                                            </span>
-                                          )}
-                                        </td>
-                                        <td className="py-1 px-2 text-slate-700 max-w-[180px] truncate" title={v.namaKomoditi}>
-                                          {v.namaKomoditi}
-                                        </td>
-                                        <td className="py-1 px-2 text-right font-mono text-slate-800 whitespace-nowrap">
-                                          {v.jumlahCoil}
-                                        </td>
-                                        <td className="py-1 px-2 text-right font-mono text-slate-800 whitespace-nowrap">
-                                          {v.netWeight}
-                                        </td>
-                                        <td className="py-1 px-2 text-right font-mono text-slate-800 whitespace-nowrap">
-                                          {v.grossWeight}
-                                        </td>
-                                        <td className="py-1 px-2 font-mono text-slate-600 whitespace-nowrap">
-                                          {isBlSide ? <span className="text-slate-400">-</span> : scPo}
-                                        </td>
-                                        <td className="py-1 px-2 text-right font-mono text-slate-600 whitespace-nowrap">
-                                          {hargaNilai}
-                                        </td>
-                                      </>
-                                    )}
-                                    {sIdx === 0 && (
-                                      <td
-                                        rowSpan={sides.length}
-                                        onClick={(e) => e.stopPropagation()}
-                                        className="py-1.5 px-2 text-center align-top border-l border-slate-100"
-                                      >
-                                        <div className="inline-flex items-center gap-1">
-                                          {renderFieldStatusBadge(itemRow.status, itemRow.isManualConfirmed, "Info")}
-                                          {renderManualConfirmControl({
-                                            fieldId: itemRow.id,
-                                            detailId: itemRow.primaryDetailId,
-                                            fieldName: itemRow.id,
-                                            fieldLabel: `Item #${itemRow.number} (${titleSpec})`,
-                                            docCode: itemRow.primaryDocCode,
-                                            isMatch,
-                                            isManualConfirmed: itemRow.isManualConfirmed,
-                                          })}
-                                        </div>
-                                        {isMismatch && itemRow.matchReason && (
-                                          <div className="text-[9.5px] text-rose-700 italic text-left mt-1 max-w-[200px] leading-tight">
-                                            {itemRow.matchReason}
-                                          </div>
-                                        )}
-                                      </td>
-                                    )}
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          );
-                        })}
-                      </table>
-                    </div>
-                  </div>
-                  );
-                })()}
-
-                {/* Ringkasan Tabel B/L vs Akumulasi Invoice/PL (when B/L summarizes multiple Invoice/PL rows) */}
-                {filteredStage1BlSummaryRows.length > 0 && (
+                {filteredStage1TableRows.length > 0 && (
                   <div className="space-y-3">
+                    {/* Sticky Table Stage 1 Sub-header & Column Strip */}
                     <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-xs py-2.5 -mx-3.5 px-3.5 border-y border-slate-200/80 shadow-2xs space-y-2">
                       <div className="flex items-center justify-between gap-2 flex-wrap">
                         <div className="flex items-center gap-2">
-                          <span className="font-bold text-[10px] uppercase tracking-wider text-slate-800 bg-slate-100 border border-slate-300 px-2 py-0.5 rounded">
-                            Ringkasan B/L
+                          <span className="font-bold text-[10px] uppercase tracking-wider text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded">
+                            Table Stage 1
                           </span>
                           <span className="text-xs font-semibold text-slate-700">
-                            Akumulasi Invoice / PL vs Tabel B/L ({filteredStage1BlSummaryRows.length} baris)
+                            Kolom Tabel ({filteredStage1TableRows.length} field sejajar)
                           </span>
                         </div>
                         <div className="flex items-center gap-1.5 text-xs font-semibold">
                           <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full">
-                            {blSummaryMatchCount} Match
+                            {tableMatchCount} Match
                           </span>
-                          {blSummaryMismatchCount > 0 && (
-                            <span className="text-[10px] font-semibold text-rose-800 bg-rose-50 border border-rose-200/80 px-2 py-0.5 rounded-full">
-                              {blSummaryMismatchCount} Mismatch
+                          {tableMismatchCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleCycleMismatchTargets(tableMismatchTargets)}
+                              disabled={tableMismatchTargets.length === 0}
+                              className={`text-[10px] font-semibold text-rose-800 bg-rose-50 border border-rose-200/80 px-2 py-0.5 rounded-full transition-all ${
+                                tableMismatchTargets.length > 0
+                                  ? "cursor-pointer hover:bg-rose-100 hover:border-rose-300 active:scale-95"
+                                  : "opacity-60 cursor-default"
+                              }`}
+                              title="Klik untuk mengarahkan ke field tabel mismatch secara berurutan"
+                            >
+                              {tableMismatchCount} Mismatch
+                            </button>
+                          )}
+                          {tableInfoCount > 0 && (
+                            <span className="text-[10px] font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full">
+                              {tableInfoCount} Info
                             </span>
                           )}
                         </div>
                       </div>
-                      <div className="hidden md:grid md:grid-cols-2 gap-2 text-[10.5px] font-semibold text-slate-500 pt-1 border-t border-slate-100">
-                        <div className="px-2 py-0.5 rounded bg-slate-50 border border-slate-200/70 text-center text-slate-700">
-                          Akumulasi Invoice / Packing List
-                        </div>
-                        <div className="px-2 py-0.5 rounded bg-slate-50 border border-slate-200/70 text-center text-slate-700">
-                          B/L
-                        </div>
+                      <div className="hidden md:grid md:grid-cols-3 gap-2 text-[10.5px] font-semibold text-slate-500 pt-1 border-t border-slate-100">
+                        {STAGE1_DOC_ORDER.map((docCode) => (
+                          <div key={docCode} className="px-2 py-0.5 rounded bg-slate-50 border border-slate-200/70 text-center text-slate-700">
+                            {STAGE1_DOC_LABELS[docCode]}
+                          </div>
+                        ))}
                       </div>
                     </div>
 
-                    <div className="space-y-2 pt-1">
-                      {filteredStage1BlSummaryRows.map((sr) => {
-                        const isActive = activeFieldId === sr.id;
-                        const isMatch = sr.status === "MATCH";
-                        const isMismatch = sr.status === "MISMATCH";
-
-                        let cardBorder = "border-slate-200/90 bg-white hover:border-slate-300 shadow-2xs";
-                        if (isActive) {
-                          cardBorder = "border-blue-500 bg-blue-50/20 ring-1 ring-blue-400 shadow-2xs";
-                        } else if (isMatch) {
-                          cardBorder = "border-slate-200/90 border-l-3 border-l-emerald-500 bg-white hover:border-slate-300 shadow-2xs";
-                        } else if (isMismatch) {
-                          cardBorder = "border-slate-200/90 border-l-3 border-l-rose-500 bg-white hover:border-slate-300 shadow-2xs";
-                        }
-
-                        return (
-                          <div
-                            key={sr.id}
-                            ref={(el) => {
-                              cardRefs.current[sr.id] = el;
-                            }}
-                            onClick={() => {
-                              if (sr.bl.present) {
-                                onSelectField(sr.id, "BL");
-                                onNavigateToDoc?.("BL", sr.bl.page || 1);
-                                onLoadSupportingInViewer(sr.id, "BL");
-                              }
-                            }}
-                            className={`scroll-mt-24 rounded-xl border p-3 transition-all cursor-pointer ${cardBorder}`}
-                          >
-                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                                <span className="font-bold text-xs text-slate-900">
-                                  Ringkasan B/L #{sr.number}
-                                </span>
-                                <span className="text-[10px] font-medium text-slate-600 bg-slate-100 border border-slate-200 px-1.5 py-0.2 rounded">
-                                  {sr.mode === "TOTAL"
-                                    ? `Total ${sr.sourceRowCount} baris Invoice/PL`
-                                    : `Per Komoditi (${sr.sourceRowCount} baris)`}
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                {renderFieldStatusBadge(sr.status, sr.isManualConfirmed, "Info")}
-                                {renderManualConfirmControl({
-                                  fieldId: sr.id,
-                                  detailId: sr.primaryDetailId,
-                                  fieldName: sr.id,
-                                  fieldLabel: `Ringkasan Tabel B/L #${sr.number}`,
-                                  docCode: "BL",
-                                  isMatch,
-                                  isManualConfirmed: sr.isManualConfirmed,
-                                })}
-                              </div>
-                            </div>
-
-                            {sr.matchReason && isMismatch && (
-                              <p className="text-[10px] font-medium mt-1 italic text-rose-700">
-                                {sr.matchReason}
-                              </p>
-                            )}
-
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mt-2">
-                              <div className="border rounded-lg p-2.5 text-[11px] border-slate-200 bg-slate-50/50">
-                                <div className="flex items-center justify-between gap-1 mb-1.5">
-                                  <span className="text-[10px] font-semibold text-slate-600">
-                                    Akumulasi Invoice / PL ({sr.sourceRowCount} baris)
-                                  </span>
-                                  {sr.aggregated.grossWeightSource !== "-" && (
-                                    <span className="text-[9px] text-slate-500">
-                                      GW: {sr.aggregated.grossWeightSource}
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="grid grid-cols-3 gap-x-2 gap-y-1.5 text-[10.5px]">
-                                  <div>
-                                    <span className="text-slate-400 block text-[9px]">Total Coil</span>
-                                    <span className="font-mono font-semibold text-slate-800">{sr.aggregated.jumlahCoil}</span>
-                                  </div>
-                                  <div>
-                                    <span className="text-slate-400 block text-[9px]">Total Gross Wt</span>
-                                    <span className="font-mono font-semibold text-slate-800">{sr.aggregated.grossWeight}</span>
-                                  </div>
-                                  <div>
-                                    <span className="text-slate-400 block text-[9px]">Total Net Wt</span>
-                                    <span className="font-mono font-semibold text-slate-800">
-                                      {sr.blHasNetWeight ? sr.aggregated.netWeight : "-"}
-                                    </span>
-                                  </div>
-                                  <div className="col-span-3">
-                                    <span className="text-slate-400 block text-[9px]">Komoditi</span>
-                                    <span className="text-slate-700 whitespace-pre-line">{sr.aggregated.namaKomoditi}</span>
-                                  </div>
-                                </div>
-                              </div>
-
-                              <div
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  if (!sr.bl.present) return;
-                                  onSelectField(sr.id, "BL");
-                                  onNavigateToDoc?.("BL", sr.bl.page || 1);
-                                  onLoadSupportingInViewer(sr.id, "BL");
-                                }}
-                                className={`border rounded-lg p-2.5 text-[11px] transition-all ${
-                                  sr.bl.present ? "cursor-pointer hover:border-blue-400 bg-white" : "opacity-70 bg-slate-50/70"
-                                } ${
-                                  activeFieldId === sr.id && (currentLoadedDoc?.code || "").toUpperCase() === "BL"
-                                    ? "border-blue-500 bg-blue-50/25 ring-1 ring-blue-400"
-                                    : "border-slate-200"
-                                }`}
-                              >
-                                <div className="flex items-center justify-between gap-1 mb-1.5">
-                                  <span className="text-[10px] font-semibold text-slate-500">B/L</span>
-                                  {sr.bl.present && sr.bl.page && (
-                                    <span className="text-[9px] font-semibold text-blue-700 bg-blue-50 border border-blue-100 px-1.5 py-0.2 rounded">
-                                      Hal. {sr.bl.page}
-                                    </span>
-                                  )}
-                                </div>
-                                {!sr.bl.present ? (
-                                  <div className="text-rose-700 italic text-[10.5px]">
-                                    Tabel B/L kosong (0 baris terekstrak)
-                                  </div>
-                                ) : (
-                                  <div className="grid grid-cols-3 gap-x-2 gap-y-1.5 text-[10.5px]">
-                                    <div>
-                                      <span className="text-slate-400 block text-[9px]">Coil</span>
-                                      <span className="font-mono font-semibold text-slate-800">{sr.bl.values.jumlahCoil}</span>
-                                    </div>
-                                    <div>
-                                      <span className="text-slate-400 block text-[9px]">Gross Wt</span>
-                                      <span className="font-mono font-semibold text-slate-800">{sr.bl.values.grossWeight}</span>
-                                    </div>
-                                    <div>
-                                      <span className="text-slate-400 block text-[9px]">Net Wt</span>
-                                      <span className="font-mono font-semibold text-slate-800">{sr.bl.values.netWeight}</span>
-                                    </div>
-                                    <div className="col-span-3">
-                                      <span className="text-slate-400 block text-[9px]">Komoditi</span>
-                                      <span className="text-slate-700 whitespace-pre-line">{sr.bl.values.namaKomoditi}</span>
-                                    </div>
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
+                    <div className="space-y-2.5 pt-1">
+                      {filteredStage1TableRows.map((row) => renderStage1AlignedCard(row))}
                     </div>
                   </div>
                 )}
@@ -2577,7 +2046,7 @@ export default function ComparisonPanel({
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Nilai saat ini:
                 </label>
-                <div className="px-3 py-2 bg-slate-50 rounded-xl text-xs text-slate-600 font-mono border border-slate-200">
+                <div className="px-3 py-2 bg-slate-50 rounded-xl text-xs text-slate-600 font-mono border border-slate-200 max-h-32 overflow-y-auto whitespace-pre-wrap">
                   {editingField.currentValue || "(kosong)"}
                 </div>
               </div>
@@ -2586,14 +2055,32 @@ export default function ComparisonPanel({
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Nilai baru:
                 </label>
-                <input
-                  type="text"
-                  value={editValue}
-                  onChange={(e) => setEditValue(e.target.value)}
-                  placeholder="Masukkan nilai yang benar..."
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-xl text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-900"
-                  autoFocus
-                />
+                {editingField.targetLevel === "table" || editingField.currentValue.includes("\n") ? (
+                  <div className="space-y-1">
+                    <textarea
+                      value={editValue}
+                      onChange={(e) => setEditValue(e.target.value)}
+                      rows={Math.min(10, Math.max(3, editValue.split("\n").length + 1))}
+                      placeholder="Masukkan nilai (1 baris per row tabel)..."
+                      className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-xl text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-900"
+                      autoFocus
+                    />
+                    {editingField.targetLevel === "table" && (
+                      <p className="text-[10px] text-slate-500">
+                        Setiap baris mewakili 1 row pada tabel dokumen ini (pisahkan dengan Enter).
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <input
+                    type="text"
+                    value={editValue}
+                    onChange={(e) => setEditValue(e.target.value)}
+                    placeholder="Masukkan nilai yang benar..."
+                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-xl text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-900"
+                    autoFocus
+                  />
+                )}
               </div>
 
               {editError && (

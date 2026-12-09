@@ -3,6 +3,7 @@ import {
   STAGE1_DOC_LABELS,
   STAGE1_DOC_ORDER,
   STAGE1_FIELD_DEFS,
+  STAGE1_TOTAL_FIELD_COUNT,
   type Stage1DocCode,
   type Stage1DocLabel,
 } from "./stage1Config";
@@ -17,7 +18,9 @@ export type KuncianResolutionMode =
 
 export interface Stage1KuncianField {
   number: string;
+  rowType?: "FIELD" | "TABLE";
   fieldName: string;
+  displayFieldName?: string;
   label: string;
   value: string;
   rawValue: string;
@@ -97,6 +100,7 @@ function isRealValue(val?: string | null): boolean {
     trimmed !== "" &&
     trimmed !== "-" &&
     trimmed !== "Tidak ada di dokumen ini" &&
+    trimmed !== "Tidak ada di tabel ini" &&
     trimmed !== "Dokumen belum diunggah" &&
     trimmed !== "Memproses OCR..."
   );
@@ -165,8 +169,12 @@ export function resolveStage1Kuncian(
   const byFieldName: Record<string, Stage1KuncianField> = {};
 
   for (const row of stage1Rows) {
-    const persistedField = isLocked ? payload.fields?.[row.fieldName] : undefined;
-    const overrideDoc = overrides[row.fieldName];
+    const lockKey = row.kuncianKey || row.fieldName;
+    const persistedField = isLocked
+      ? payload.fields?.[lockKey] ||
+        (row.rowType !== "TABLE" ? payload.fields?.[row.fieldName] : undefined)
+      : undefined;
+    const overrideDoc = overrides[lockKey];
 
     const availableCells: Stage1CellData[] = STAGE1_DOC_ORDER.map(
       (code) => row.cells[code]
@@ -218,7 +226,9 @@ export function resolveStage1Kuncian(
     if (persistedField && isRealValue(persistedField.value)) {
       const item: Stage1KuncianField = {
         number: row.number,
-        fieldName: row.fieldName,
+        rowType: row.rowType,
+        fieldName: lockKey,
+        displayFieldName: row.fieldName,
         label: row.label,
         value: persistedField.value,
         rawValue: persistedField.rawValue || "-",
@@ -236,13 +246,15 @@ export function resolveStage1Kuncian(
         isPersistedLocked: true,
       };
       fields.push(item);
-      byFieldName[row.fieldName] = item;
+      byFieldName[lockKey] = item;
       continue;
     }
 
     const item: Stage1KuncianField = {
       number: row.number,
-      fieldName: row.fieldName,
+      rowType: row.rowType,
+      fieldName: lockKey,
+      displayFieldName: row.fieldName,
       label: row.label,
       value: chosenCell ? chosenCell.value : "-",
       rawValue: chosenCell?.rawValue || "-",
@@ -257,7 +269,7 @@ export function resolveStage1Kuncian(
       isPersistedLocked: Boolean(persistedField),
     };
     fields.push(item);
-    byFieldName[row.fieldName] = item;
+    byFieldName[lockKey] = item;
   }
 
   const filledFields = fields.filter((f) => isRealValue(f.value)).length;
@@ -275,7 +287,7 @@ export function resolveStage1Kuncian(
     lockedByName: record?.lockedByName || null,
     version: Number(record?.version || 1),
     summary: {
-      totalFields: fields.length || STAGE1_FIELD_DEFS.length,
+      totalFields: fields.length || STAGE1_TOTAL_FIELD_COUNT || STAGE1_FIELD_DEFS.length,
       filledFields,
       matchedCount,
       mismatchedCount,

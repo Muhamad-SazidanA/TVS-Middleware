@@ -16,6 +16,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import type { ColumnVisibility } from "./MatchingTabsToolbar";
+import { STAGE1_TOTAL_FIELD_COUNT } from "~/utils/stage1Config";
 
 export interface DocumentStatusCell {
   status: "Match" | "Mismatch" | "Proses" | "-";
@@ -322,7 +323,7 @@ export default function MatchingTable({
                     : "OCR diproses • Terkunci";
 
                 const kuncianFilled = batch.stageProgress?.kuncianFilled ?? 0;
-                const kuncianTotal = batch.stageProgress?.kuncianTotal ?? 34;
+                const kuncianTotal = batch.stageProgress?.kuncianTotal ?? STAGE1_TOTAL_FIELD_COUNT;
 
                 const subInfo = isPendingLocked
                   ? { label: pendingProgressLabel, className: "text-slate-400" }
