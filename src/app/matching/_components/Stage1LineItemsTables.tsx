@@ -830,8 +830,8 @@ export default function Stage1LineItemsTables({
               </button>
             </div>
 
-            {/* Per-table Isolated Horizontal Scroll Container (vertical scrollbar suppressed, slim horizontal bar) */}
-            <div className="relative w-full max-w-full overflow-x-auto overflow-y-hidden slim-x-scrollbar">
+            {/* Per-table Scroll Container (bounded height with visible slim horizontal + vertical scrollbars) */}
+            <div className="relative w-full max-w-full overflow-auto max-h-[420px] slim-scrollbar">
               <table
                 className={`border-collapse text-left text-[11px] ${
                   isExpanded ? "w-full min-w-full" : "w-max min-w-full"

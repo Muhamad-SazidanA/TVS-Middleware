@@ -50,34 +50,45 @@
   scrollbar-width: none; /* Firefox & Chromium 121+ */
 }
 
-/* Sleek, slim horizontal-only scrollbar for Stage 1 data tables */
-.slim-x-scrollbar {
+/* Sleek, slim horizontal-only scrollbar & dual-axis table scrollbar */
+.slim-x-scrollbar,
+.slim-scrollbar {
   scrollbar-width: auto;
   scrollbar-color: auto;
   -ms-overflow-style: auto;
 }
 .slim-x-scrollbar::-webkit-scrollbar {
   width: 0px;
-  height: 4px;
+  height: 6px;
 }
-.slim-x-scrollbar::-webkit-scrollbar-button {
+.slim-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.slim-x-scrollbar::-webkit-scrollbar-button,
+.slim-scrollbar::-webkit-scrollbar-button {
   display: none;
   width: 0;
   height: 0;
 }
-.slim-x-scrollbar::-webkit-scrollbar-track {
-  background: transparent;
-}
-.slim-x-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.55);
+.slim-x-scrollbar::-webkit-scrollbar-track,
+.slim-scrollbar::-webkit-scrollbar-track {
+  background: rgba(241, 245, 249, 0.7);
   border-radius: 9999px;
 }
-.slim-x-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.85);
+.slim-x-scrollbar::-webkit-scrollbar-thumb,
+.slim-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.75);
+  border-radius: 9999px;
+}
+.slim-x-scrollbar::-webkit-scrollbar-thumb:hover,
+.slim-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.95);
 }
 @supports not selector(::-webkit-scrollbar) {
-  .slim-x-scrollbar {
+  .slim-x-scrollbar,
+  .slim-scrollbar {
     scrollbar-width: thin;
-    scrollbar-color: rgba(148, 163, 184, 0.65) transparent;
+    scrollbar-color: rgba(148, 163, 184, 0.85) transparent;
   }
 }

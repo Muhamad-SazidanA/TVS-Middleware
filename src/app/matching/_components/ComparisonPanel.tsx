@@ -1890,7 +1890,7 @@ export default function ComparisonPanel({
                   >
                     <div
                       ref={stage1TableScrollRef}
-                      className="h-full min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar px-3 py-2.5 bg-slate-50/40"
+                      className="h-full min-h-0 overflow-y-auto overflow-x-hidden slim-scrollbar px-3 py-2.5 bg-slate-50/40"
                     >
                       <Stage1LineItemsTables
                         itemRows={stage1ItemRows}
