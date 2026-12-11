@@ -32,6 +32,10 @@ import type {
   Stage1BlSummaryRowModel,
   Stage1CellData,
 } from "./detailTypes";
+import {
+  getStage1CellComparisonStatus,
+  isStage1CellValuePresent,
+} from "./detailAdapter";
 import Stage1LineItemsTables, {
   doesStage1ItemRowBelongToDoc,
   filterStage1BlSummaryRows,
@@ -1146,11 +1150,8 @@ export default function ComparisonPanel({
     const isCellActive =
       activeFieldId === row.id &&
       (currentLoadedDoc?.code || "").toUpperCase() === cell.docCode.toUpperCase();
-    const isMutedVal =
-      cell.value === "Tidak ada di dokumen ini" ||
-      cell.value === "Tidak ada di tabel ini" ||
-      cell.value === "Dokumen belum diunggah" ||
-      cell.value === "Memproses OCR...";
+    const isMutedVal = !isStage1CellValuePresent(cell.value);
+    const cellStatus = getStage1CellComparisonStatus(row, cell);
 
     const lockKey = row.kuncianKey || row.fieldName;
     const kuncianField = stage1Kuncian?.byFieldName?.[lockKey];
@@ -1168,6 +1169,16 @@ export default function ComparisonPanel({
     const isUpdatingThisKuncian = updatingKuncianKey === cellBusyKey;
     const isMultilineTable = row.rowType === "TABLE" && !isMutedVal && cell.value.includes("\n");
 
+    const cellBorderClass = isCellActive
+      ? "border-blue-500 bg-blue-50/25 ring-1 ring-blue-400 shadow-2xs"
+      : cellStatus === "MATCH"
+      ? "border-emerald-500/80 bg-white hover:border-emerald-600 hover:ring-1 hover:ring-emerald-200 shadow-2xs"
+      : cellStatus === "MISMATCH"
+      ? "border-rose-500/80 bg-white hover:border-rose-600 hover:ring-1 hover:ring-rose-200 shadow-2xs"
+      : isKuncianChosen
+      ? "border-slate-400 bg-white hover:border-blue-400 hover:ring-1 hover:ring-blue-300 shadow-2xs"
+      : "border-slate-300 bg-white hover:border-blue-400 hover:ring-1 hover:ring-blue-300 hover:shadow-2xs";
+
     return (
       <div
         key={cell.docCode}
@@ -1181,13 +1192,7 @@ export default function ComparisonPanel({
         }}
         className={`border rounded-lg p-2.5 flex flex-col justify-between transition-all min-h-[76px] ${
           cell.docPresent ? "cursor-pointer" : "cursor-default opacity-80"
-        } ${
-          isCellActive
-            ? "border-blue-500 bg-blue-50/25 ring-1 ring-blue-400 shadow-2xs"
-            : isKuncianChosen
-            ? "border-slate-400 bg-white hover:border-blue-400 hover:ring-1 hover:ring-blue-300 shadow-2xs"
-            : "border-slate-300 bg-white hover:border-blue-400 hover:ring-1 hover:ring-blue-300 hover:shadow-2xs"
-        }`}
+        } ${cellBorderClass}`}
         title={
           cell.docPresent
             ? `Klik untuk melihat ${cell.docLabel} pada viewer`

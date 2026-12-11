@@ -931,7 +931,7 @@ export function buildAllComparisonGroups(
   });
 }
 
-function isStage1CellValuePresent(val?: string | null): boolean {
+export function isStage1CellValuePresent(val?: string | null): boolean {
   if (!val) return false;
   const trimmed = String(val).trim();
   return (
@@ -942,6 +942,41 @@ function isStage1CellValuePresent(val?: string | null): boolean {
     trimmed !== "Dokumen belum diunggah" &&
     trimmed !== "Memproses OCR..."
   );
+}
+
+/**
+ * Determines the comparison status ("MATCH" | "MISMATCH" | "NEUTRAL") for an
+ * individual document sub-card (Invoice, PL, or BL) inside a Stage 1 Header field.
+ *
+ * When 2 of 3 documents agree and 1 disagrees, the matching pair returns "MATCH"
+ * while the differing document returns "MISMATCH". When all 3 differ, all 3 return "MISMATCH".
+ */
+export function getStage1CellComparisonStatus(
+  row: Pick<
+    Stage1AlignedRowModel,
+    "isComparable" | "status" | "isManualConfirmed" | "disagreeingDocs" | "optionalDocs"
+  >,
+  cell: Pick<Stage1CellData, "applicable" | "docPresent" | "docCode" | "value">
+): FieldMatchStatus {
+  if (!cell.applicable || !row.isComparable || row.status === "NEUTRAL") {
+    return "NEUTRAL";
+  }
+
+  const hasValue = isStage1CellValuePresent(cell.value);
+  const isOptionalEmpty = Boolean(row.optionalDocs?.includes(cell.docCode)) && !hasValue;
+
+  if (row.isManualConfirmed || row.status === "MATCH") {
+    if (isOptionalEmpty || !cell.docPresent) return "NEUTRAL";
+    return "MATCH";
+  }
+
+  if (row.disagreeingDocs?.includes(cell.docCode)) {
+    return "MISMATCH";
+  }
+  if (cell.docPresent && hasValue) {
+    return "MATCH";
+  }
+  return "NEUTRAL";
 }
 
 function resolveStage1Docs(batchModel: BatchComparisonModel): Partial<Record<Stage1DocCode, BatchDocumentModel>> {

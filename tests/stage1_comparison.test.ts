@@ -5,6 +5,7 @@ import {
   buildComparisonFields,
   buildStage1ComparisonRows,
   evaluateBatchComparison,
+  getStage1CellComparisonStatus,
 } from "../src/app/matching/_components/detailAdapter";
 import { filterCategoryData } from "../src/utils/nanonetsFilter";
 import { STAGE1_FIELD_DEFS, STAGE1_TABLE_DEFS, getStage1TableColsForDoc } from "../src/utils/stage1Config";
@@ -1151,4 +1152,98 @@ test("Stage 1 B/L summary & commodity-grouped table comparison aggregates multip
   assert.equal(evalIso.stage1Kuncian?.byFieldName.Gross_Weight?.value, "100.000");
   assert.equal(evalIso.stage1Kuncian?.byFieldName.Table_Gross_Weight?.value, "18.504\n21.961\n19.772");
   assert.equal(evalIso.stage1Kuncian?.fields.length, 39);
+});
+
+test("Stage 1 Field sub-card status highlights 2 matching green + 1 differing red, all 3 red, all 3 green on manual match, and neutral on Info", () => {
+  const batch = {
+    id: "9001",
+    totalFile: 3,
+    details: [
+      {
+        id: 101,
+        fileType: "Invoice",
+        isi: JSON.stringify({
+          ocrPending: false,
+          fields: {
+            Vessel_Name: "ASL TRINITY",
+            Pelabuhan_Asal: "KWANGYANG KOREA",
+            Pelabuhan_Tujuan: "JAKARTA",
+            Gross_Weight: "100.000",
+            Mata_Uang: "USD",
+            No_Invoice: "INV-01",
+          },
+          table: [],
+        }),
+      },
+      {
+        id: 102,
+        fileType: "Packing_List",
+        isi: JSON.stringify({
+          ocrPending: false,
+          fields: {
+            Vessel_Name: "ASL TRINITY",
+            Pelabuhan_Asal: "KWANGYANG KOREA",
+            Pelabuhan_Tujuan: "SURABAYA",
+            Gross_Weight: "200.000",
+            No_Invoice: "INV-01",
+          },
+          table: [],
+        }),
+      },
+      {
+        id: 103,
+        fileType: "BL",
+        isi: JSON.stringify({
+          ocrPending: false,
+          fields: {
+            Vessel_Name: "ASL TRINITY",
+            Pelabuhan_Asal: "BUSAN KOREA",
+            Pelabuhan_Tujuan: "SEMARANG",
+            Gross_Weight: "300.000",
+          },
+          table: [],
+        }),
+      },
+    ],
+  };
+
+  const evalRes = evaluateBatchComparison(batch);
+  const byField = Object.fromEntries((evalRes.stage1Rows || []).map((r) => [r.fieldName, r]));
+
+  // 1. All 3 match -> all 3 green
+  assert.equal(getStage1CellComparisonStatus(byField.Vessel_Name!, byField.Vessel_Name!.cells.Invoice), "MATCH");
+  assert.equal(getStage1CellComparisonStatus(byField.Vessel_Name!, byField.Vessel_Name!.cells.PL), "MATCH");
+  assert.equal(getStage1CellComparisonStatus(byField.Vessel_Name!, byField.Vessel_Name!.cells.BL), "MATCH");
+
+  // 2. 2 match (Invoice & PL) + 1 differs (BL) -> 2 green + 1 red
+  assert.equal(getStage1CellComparisonStatus(byField.Pelabuhan_Asal!, byField.Pelabuhan_Asal!.cells.Invoice), "MATCH");
+  assert.equal(getStage1CellComparisonStatus(byField.Pelabuhan_Asal!, byField.Pelabuhan_Asal!.cells.PL), "MATCH");
+  assert.equal(getStage1CellComparisonStatus(byField.Pelabuhan_Asal!, byField.Pelabuhan_Asal!.cells.BL), "MISMATCH");
+
+  // 3. All 3 differ -> all 3 red
+  assert.equal(getStage1CellComparisonStatus(byField.Pelabuhan_Tujuan!, byField.Pelabuhan_Tujuan!.cells.Invoice), "MISMATCH");
+  assert.equal(getStage1CellComparisonStatus(byField.Pelabuhan_Tujuan!, byField.Pelabuhan_Tujuan!.cells.PL), "MISMATCH");
+  assert.equal(getStage1CellComparisonStatus(byField.Pelabuhan_Tujuan!, byField.Pelabuhan_Tujuan!.cells.BL), "MISMATCH");
+
+  // 4. Single-doc Info field (Mata_Uang) & skipped optional empty doc (No_Invoice on BL) stay NEUTRAL
+  assert.equal(getStage1CellComparisonStatus(byField.Mata_Uang!, byField.Mata_Uang!.cells.Invoice), "NEUTRAL");
+  assert.equal(getStage1CellComparisonStatus(byField.Mata_Uang!, byField.Mata_Uang!.cells.PL), "NEUTRAL");
+  assert.equal(getStage1CellComparisonStatus(byField.No_Invoice!, byField.No_Invoice!.cells.Invoice), "MATCH");
+  assert.equal(getStage1CellComparisonStatus(byField.No_Invoice!, byField.No_Invoice!.cells.PL), "MATCH");
+  assert.equal(getStage1CellComparisonStatus(byField.No_Invoice!, byField.No_Invoice!.cells.BL), "NEUTRAL");
+
+  // 5. Manual confirmation turns all compared cards green
+  const confirmedBatch = structuredClone(batch);
+  confirmedBatch.details[0]!.isi = JSON.stringify({
+    ...JSON.parse(confirmedBatch.details[0]!.isi),
+    manualMatches: {
+      stage1_Pelabuhan_Tujuan: { confirmed: true, confirmedBy: "Tester" },
+    },
+  });
+  const evalConfirmed = evaluateBatchComparison(confirmedBatch);
+  const confirmedRow = (evalConfirmed.stage1Rows || []).find((r) => r.fieldName === "Pelabuhan_Tujuan")!;
+  assert.equal(confirmedRow.isManualConfirmed, true);
+  assert.equal(getStage1CellComparisonStatus(confirmedRow, confirmedRow.cells.Invoice), "MATCH");
+  assert.equal(getStage1CellComparisonStatus(confirmedRow, confirmedRow.cells.PL), "MATCH");
+  assert.equal(getStage1CellComparisonStatus(confirmedRow, confirmedRow.cells.BL), "MATCH");
 });
