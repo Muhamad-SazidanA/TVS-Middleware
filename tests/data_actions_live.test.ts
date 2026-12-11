@@ -12,6 +12,7 @@ import {
   parseDocumentIsi,
 } from "../src/app/matching/_components/detailAdapter";
 import { buildBatchChangeLogs } from "../src/utils/changeLogBuilder";
+import { applyDataActionsToTableRows } from "../src/utils/workflowRunner";
 import type { WorkflowStep } from "../src/types/workflow";
 
 test("syncDataActionsConfigIfNeeded removes hidden legacy docScope=all rules once while keeping user rules", () => {
@@ -118,4 +119,55 @@ test("live empty dataActions strips stale phantom _action fields and emits zero 
 
   const logsWithRule = buildBatchChangeLogs(rawBatch, [], liveSteps);
   assert.equal(logsWithRule.filter((l) => l.category === "DATA_ACTION").length, 1);
+});
+
+test("number_formatting preserves fractional digits when OCR numbers contain internal whitespace", () => {
+  const steps: WorkflowStep[] = [
+    {
+      id: "step-num-fmt",
+      name: "Number formatting (CI)",
+      docScope: "ci",
+      targetField: "Gross_Weight, Net_Weight, Nilai_Barang",
+      targetFields: ["Gross_Weight", "Net_Weight", "Nilai_Barang"],
+      outputMode: "new_field",
+      outputFieldName: "Gross_Weight_action",
+      enabled: true,
+      action: {
+        type: "number_formatting",
+        config: {
+          thousandsSeparator: "dot",
+          decimalFormat: "dot",
+          roundDecimals: -1,
+          stripCurrency: false,
+          stripUnits: false,
+          removeCommas: false,
+        },
+      },
+    },
+  ];
+
+  const rows = applyDataActionsToTableRows(
+    [
+      {
+        Gross_Weight: "18. 504",
+        Net_Weight: "18. 360",
+        Nilai_Barang: "16 , 259. 80",
+      },
+      {
+        Gross_Weight: "77. 300",
+        Net_Weight: "1,053.689 MT",
+        Nilai_Barang: "919, 989. 49",
+      },
+    ],
+    "Invoice",
+    steps
+  );
+
+  assert.equal(rows[0]?.Gross_Weight, "18. 504");
+  assert.equal(rows[0]?.Gross_Weight_action, "18.504");
+  assert.equal(rows[0]?.Net_Weight_action, "18.360");
+  assert.equal(rows[0]?.Nilai_Barang_action, "16.259.80");
+  assert.equal(rows[1]?.Gross_Weight_action, "77.300");
+  assert.equal(rows[1]?.Net_Weight_action, "1.053.689");
+  assert.equal(rows[1]?.Nilai_Barang_action, "919.989.49");
 });

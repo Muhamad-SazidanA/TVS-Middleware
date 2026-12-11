@@ -138,8 +138,8 @@ export function applyWorkflowStep(
         }
 
         if (thousandsSeparator || removeCommas || (typeof roundDecimals === "number" && roundDecimals >= 0)) {
-          // Parse number cleanly
-          let cleanStr = val.trim();
+          // Strip whitespace inside numeric tokens (e.g. "18. 504" -> "18.504") before parsing
+          let cleanStr = val.replace(/([\d.,])\s+(?=[\d.,])/g, "$1").trim();
           // Detect European notation vs US notation
           if (cleanStr.includes(".") && cleanStr.includes(",")) {
             const lastDot = cleanStr.lastIndexOf(".");
@@ -172,12 +172,11 @@ export function applyWorkflowStep(
 
           const num = parseFloat(cleanStr);
           if (!isNaN(num)) {
+            const rawFracMatch = /\.(\d+)/.exec(cleanStr);
             const decPlaces =
               typeof roundDecimals === "number" && roundDecimals >= 0
                 ? roundDecimals
-                : cleanStr.includes(".")
-                ? cleanStr.split(".")[1]?.length || 0
-                : 0;
+                : rawFracMatch?.[1]?.length ?? 0;
 
             const fixedStr = decPlaces >= 0 ? num.toFixed(decPlaces) : String(num);
             const [intPart = "0", decPart] = fixedStr.split(".");
@@ -202,10 +201,11 @@ export function applyWorkflowStep(
                 : formattedInt;
           }
         } else {
+          const compactVal = val.replace(/([\d.,])\s+(?=[\d.,])/g, "$1").trim();
           if (decimalFormat === "dot") {
-            if (/\d+,\d{1,4}$/.test(val)) val = val.replace(",", ".");
+            if (/\d+,\d{1,4}$/.test(compactVal)) val = compactVal.replace(",", ".");
           } else if (decimalFormat === "comma") {
-            if (/\d+\.\d{1,4}$/.test(val)) val = val.replace(".", ",");
+            if (/\d+\.\d{1,4}$/.test(compactVal)) val = compactVal.replace(".", ",");
           }
         }
 
