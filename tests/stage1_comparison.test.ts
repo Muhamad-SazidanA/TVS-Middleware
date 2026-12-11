@@ -1485,3 +1485,130 @@ test("Nanonets filter and detailAdapter infer multi-page table coordinates when 
   const explicitRes = filterCategoryData(explicitPayload, "Invoice");
   assert.equal(explicitRes.coordinates?.No_SC?.page, 2);
 });
+
+test("filterCategoryData extracts multi-table Nanonets blocks and cells in strict reading order", () => {
+  // 1. Out-of-order multi-page result[] entries + same-page bottom table before top table
+  const outOfOrderResultPayload = {
+    result: [
+      {
+        page: 2,
+        prediction: [
+          {
+            type: "table",
+            label: "table",
+            xmin: 150,
+            ymin: 450,
+            xmax: 2000,
+            ymax: 900,
+            cells: [
+              { row: 1, col: 1, label: "Spesifikasi", text: "ROW-P3-1", xmin: 150, ymin: 460, xmax: 350, ymax: 500 },
+            ],
+          },
+        ],
+      },
+      {
+        page: 0,
+        prediction: [
+          {
+            type: "table",
+            label: "table",
+            xmin: 150,
+            ymin: 1800,
+            xmax: 2000,
+            ymax: 2400,
+            cells: [
+              { row: 1, col: 1, label: "Spesifikasi", text: "ROW-P1-BOTTOM", xmin: 150, ymin: 1820, xmax: 350, ymax: 1860 },
+            ],
+          },
+          {
+            type: "table",
+            label: "table",
+            xmin: 150,
+            ymin: 500,
+            xmax: 2000,
+            ymax: 1100,
+            cells: [
+              { row: 1, col: 1, label: "Spesifikasi", text: "ROW-P1-TOP", xmin: 150, ymin: 520, xmax: 350, ymax: 560 },
+            ],
+          },
+        ],
+      },
+      {
+        page: 1,
+        prediction: [
+          {
+            type: "table",
+            label: "table",
+            xmin: 150,
+            ymin: 450,
+            xmax: 2000,
+            ymax: 900,
+            cells: [
+              { row: 1, col: 1, label: "Spesifikasi", text: "ROW-P2-1", xmin: 150, ymin: 460, xmax: 350, ymax: 500 },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const orderedMultiPage = filterCategoryData(outOfOrderResultPayload, "Invoice");
+  assert.deepEqual(
+    orderedMultiPage.table.map((r) => r.Spesifikasi),
+    ["ROW-P1-TOP", "ROW-P1-BOTTOM", "ROW-P2-1", "ROW-P3-1"]
+  );
+
+  // 2. Numbered table blocks (table_2 before table_1 without page metadata) follow 1, 2, 3 order
+  const numberedTablesPayload = {
+    result: {
+      prediction: [
+        {
+          type: "table",
+          label: "table_2",
+          cells: [{ row: 1, label: "Spesifikasi", text: "FROM-TABLE-2" }],
+        },
+        {
+          type: "table",
+          label: "table_1",
+          cells: [{ row: 1, label: "Spesifikasi", text: "FROM-TABLE-1" }],
+        },
+        {
+          type: "table",
+          label: "table_3",
+          cells: [{ row: 1, label: "Spesifikasi", text: "FROM-TABLE-3" }],
+        },
+      ],
+    },
+  };
+  const orderedNumbered = filterCategoryData(numberedTablesPayload, "Packing List");
+  assert.deepEqual(
+    orderedNumbered.table.map((r) => r.Spesifikasi),
+    ["FROM-TABLE-1", "FROM-TABLE-2", "FROM-TABLE-3"]
+  );
+
+  // 3. Reused cell.row across cell.page inside one table + out-of-Y-order cell.row on same page
+  const singleBlockMixedCells = {
+    result: {
+      prediction: [
+        {
+          type: "table",
+          label: "table",
+          cells: [
+            { row: 1, page: 1, label: "Spesifikasi", text: "PAGE2-ROW1", xmin: 150, ymin: 480, xmax: 350, ymax: 520 },
+            { row: 1, page: 0, label: "Spesifikasi", text: "JSC270D", xmin: 150, ymin: 550, xmax: 350, ymax: 590 },
+            { row: 1, page: 0, label: "Gross_Weight", text: "25.000", xmin: 800, ymin: 1200, xmax: 900, ymax: 1230 },
+            { row: 2, page: 0, label: "Spesifikasi", text: "JSC270D", xmin: 150, ymin: 550, xmax: 350, ymax: 590 },
+            { row: 2, page: 0, label: "Gross_Weight", text: "15.000", xmin: 800, ymin: 600, xmax: 900, ymax: 630 },
+          ],
+        },
+      ],
+    },
+  };
+  const orderedMixedCells = filterCategoryData(singleBlockMixedCells, "Invoice");
+  assert.deepEqual(
+    orderedMixedCells.table.map((r) => r.Gross_Weight ?? r.Spesifikasi),
+    ["15.000", "25.000", "PAGE2-ROW1"]
+  );
+  assert.equal(orderedMixedCells.tableCoordinates?.[0]?.Gross_Weight?.page, 0);
+  assert.equal(orderedMixedCells.tableCoordinates?.[1]?.Gross_Weight?.page, 0);
+  assert.equal(orderedMixedCells.tableCoordinates?.[2]?.Spesifikasi?.page, 1);
+});

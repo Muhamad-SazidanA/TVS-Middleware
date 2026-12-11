@@ -272,9 +272,17 @@ export function inferMultiPageCoordinates(
   };
 }
 
+function parseTableLabelOrder(label: string): number | null {
+  const match = /^\s*(?:tab(?:le|el))\s*[_#-]?\s*(\d+)\s*$/i.exec(label);
+  if (!match?.[1]) return null;
+  const n = Number(match[1]);
+  return Number.isFinite(n) ? n : null;
+}
+
 /**
  * Extracts prediction array from Nanonets webhook/API response body.
- * Handles multi-page `result[]`, single object `result`, `prediction[]`, and root arrays.
+ * Handles multi-page `result[]` (reordering out-of-order pages by explicit page index),
+ * single object `result`, `prediction[]`, and root arrays.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function extractPredictions(webhookBody: any): any[] {
@@ -288,26 +296,46 @@ function extractPredictions(webhookBody: any): any[] {
   }
   if (Array.isArray(webhookBody?.result)) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const collected: any[] = [];
+    const rawEntries = webhookBody.result.map((entry: any, entryIdx: number) => ({
+      entry,
+      entryIdx,
+      explicitPage: parsePageIndex(entry),
+    }));
+    const hasAnyExplicitEntryPage = rawEntries.some((item: { explicitPage?: number }) => item.explicitPage !== undefined);
+    const orderedEntries = hasAnyExplicitEntryPage
+      ? [...rawEntries].sort((a, b) => {
+          const pa = a.explicitPage ?? a.entryIdx;
+          const pb = b.explicitPage ?? b.entryIdx;
+          if (pa !== pb) return pa - pb;
+          return a.entryIdx - b.entryIdx;
+        })
+      : rawEntries;
+
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    webhookBody.result.forEach((entry: any, entryIdx: number) => {
-      if (!Array.isArray(entry?.prediction)) return;
-      const explicitEntryPage = parsePageIndex(entry);
-      const entryPage =
-        explicitEntryPage !== undefined
-          ? explicitEntryPage
-          : webhookBody.result.length > 1
-          ? entryIdx
-          : undefined;
-      for (const pred of entry.prediction) {
-        if (!pred) continue;
-        collected.push(
-          entryPage !== undefined && parsePageIndex(pred) === undefined
-            ? { ...pred, page: entryPage }
-            : pred
-        );
+    const collected: any[] = [];
+    orderedEntries.forEach(
+      (
+        { entry, explicitPage }: { entry: { prediction?: unknown[] }; explicitPage?: number },
+        sortedIdx: number
+      ) => {
+        if (!Array.isArray(entry?.prediction)) return;
+        const entryPage =
+          explicitPage !== undefined
+            ? explicitPage
+            : orderedEntries.length > 1
+            ? sortedIdx
+            : undefined;
+        for (const pred of entry.prediction) {
+          if (!pred || typeof pred !== "object") continue;
+          const p = pred as Record<string, unknown>;
+          collected.push(
+            entryPage !== undefined && parsePageIndex(p) === undefined
+              ? { ...p, page: entryPage }
+              : p
+          );
+        }
       }
-    });
+    );
     if (collected.length > 0) return collected;
   }
   if (Array.isArray(webhookBody?.prediction)) {
@@ -395,11 +423,30 @@ export function filterCategoryData(webhookBody: any, categoryTitle?: string): {
 
   const fields: Record<string, string> = {};
   const coordinates: Record<string, { xmin: number; ymin: number; xmax: number; ymax: number; page?: number }> = {};
-  const tableRows: Record<string, string>[] = [];
-  const tableCoordinates: Array<Record<string, { xmin: number; ymin: number; xmax: number; ymax: number; page?: number }>> = [];
 
-  let lastTableMaxY = -1;
-  let inferredTablePage = 0;
+  interface ParsedTableRowEntry {
+    bucketPage: number;
+    rowIdx: number;
+    row: Record<string, string>;
+    rowCoords: Record<string, NormalizedBoxCoord>;
+    anchorY: number | null;
+  }
+
+  interface ParsedTableBlock {
+    originalOrder: number;
+    explicitPage?: number;
+    cumulativePage?: number;
+    tableNum: number | null;
+    rawMinY: number;
+    rawMaxY: number;
+    rawMinX: number;
+    normMinY: number;
+    normMinX: number;
+    entries: ParsedTableRowEntry[];
+  }
+
+  const parsedTableBlocks: ParsedTableBlock[] = [];
+  let tableOrderCounter = 0;
 
   for (const pred of predictions) {
     if (!pred) continue;
@@ -442,60 +489,276 @@ export function filterCategoryData(webhookBody: any, categoryTitle?: string): {
       }
     } else if (type === "table" && Array.isArray(pred.cells)) {
       const explicitPredPage = parsePageIndex(pred);
-      const hasExplicitPredPage = explicitPredPage !== undefined;
-      if (!hasExplicitPredPage) {
-        const predMinY = pred.ymin !== undefined ? Number(pred.ymin) : 0;
-        const predMaxY = pred.ymax !== undefined ? Number(pred.ymax) : 0;
-        if (lastTableMaxY > 1500 && predMinY < lastTableMaxY - 800) {
-          inferredTablePage += 1;
-        }
-        if (predMaxY > 0) {
-          lastTableMaxY = predMaxY;
-        }
-      } else {
-        inferredTablePage = explicitPredPage;
-      }
+      const rowMap: Record<string, Record<string, string>> = {};
+      const rowCoordsMap: Record<string, Record<string, NormalizedBoxCoord>> = {};
+      const rowMetaMap: Record<string, { bucketPage: number; rowIdx: number }> = {};
 
-      const rowMap: Record<number, Record<string, string>> = {};
-      const rowCoordsMap: Record<number, Record<string, { xmin: number; ymin: number; xmax: number; ymax: number; page?: number }>> = {};
+      let cellRawMinY = Number.POSITIVE_INFINITY;
+      let cellRawMaxY = 0;
+      let cellRawMinX = Number.POSITIVE_INFINITY;
+      let minExplicitCellPage: number | undefined;
+
       for (const cell of pred.cells) {
         if (!cell) continue;
         const cellLabel = (cell.label ?? cell.name ?? "").toString();
         if (!cellLabel.trim()) continue;
-        const rowIdx: number = cell.row ?? 0;
-        if (!rowMap[rowIdx]) rowMap[rowIdx] = {};
-        if (!rowCoordsMap[rowIdx]) rowCoordsMap[rowIdx] = {};
-        rowMap[rowIdx]![cellLabel] = (cell.text ?? cell.ocr_text ?? "").toString();
-        if (cell.xmin !== undefined && cell.ymin !== undefined && cell.xmax !== undefined && cell.ymax !== undefined) {
-          const explicitCellPage = parsePageIndex(cell);
-          const cellPage =
-            explicitCellPage !== undefined
+        const parsedRow = Number(cell.row);
+        const rowIdx = Number.isFinite(parsedRow) ? parsedRow : 0;
+        const explicitCellPage = parsePageIndex(cell);
+        if (explicitCellPage !== undefined) {
+          minExplicitCellPage =
+            minExplicitCellPage === undefined
               ? explicitCellPage
-              : explicitPredPage !== undefined
-              ? explicitPredPage
-              : inferredTablePage;
+              : Math.min(minExplicitCellPage, explicitCellPage);
+        }
+        const bucketPage = explicitCellPage ?? explicitPredPage ?? -1;
+        const groupKey = `${bucketPage}::${rowIdx}`;
+
+        if (!rowMap[groupKey]) {
+          rowMap[groupKey] = {};
+          rowCoordsMap[groupKey] = {};
+          rowMetaMap[groupKey] = { bucketPage, rowIdx };
+        }
+
+        const cellVal = (cell.text ?? cell.ocr_text ?? "").toString();
+        if (rowMap[groupKey]![cellLabel] === undefined || cellVal.trim() !== "") {
+          rowMap[groupKey]![cellLabel] = cellVal;
+        }
+
+        if (
+          cell.xmin !== undefined &&
+          cell.ymin !== undefined &&
+          cell.xmax !== undefined &&
+          cell.ymax !== undefined
+        ) {
+          const rawXmin = Number(cell.xmin);
+          const rawYmin = Number(cell.ymin);
+          const rawXmax = Number(cell.xmax);
+          const rawYmax = Number(cell.ymax);
           const coord = normalizeCoord({
-            xmin: Number(cell.xmin),
-            ymin: Number(cell.ymin),
-            xmax: Number(cell.xmax),
-            ymax: Number(cell.ymax),
-            page: cellPage,
+            xmin: rawXmin,
+            ymin: rawYmin,
+            xmax: rawXmax,
+            ymax: rawYmax,
+            page: explicitCellPage ?? explicitPredPage ?? 0,
           });
           if (!(coord.xmin === 0 && coord.ymin === 0 && coord.xmax === 0 && coord.ymax === 0)) {
-            rowCoordsMap[rowIdx]![cellLabel] = coord;
+            rowCoordsMap[groupKey]![cellLabel] = coord;
+            if (rawYmin > 0 && rawYmin < cellRawMinY) cellRawMinY = rawYmin;
+            if (rawYmax > cellRawMaxY) cellRawMaxY = rawYmax;
+            if (rawXmin > 0 && rawXmin < cellRawMinX) cellRawMinX = rawXmin;
           }
         }
       }
-      const sortedRowIndices = Object.keys(rowMap)
-        .map((k) => Number(k))
-        .sort((a, b) => a - b);
-      for (const rIdx of sortedRowIndices) {
-        const row = rowMap[rIdx];
-        if (row && Object.values(row).some((v) => String(v).trim() !== "")) {
-          tableRows.push(row);
-          tableCoordinates.push(rowCoordsMap[rIdx] || {});
+
+      const rawEntries: ParsedTableRowEntry[] = Object.keys(rowMap)
+        .filter((k) => {
+          const row = rowMap[k];
+          return Boolean(row && Object.values(row).some((v) => String(v).trim() !== ""));
+        })
+        .map((k) => {
+          const rowCoords = rowCoordsMap[k] || {};
+          const validCells = Object.entries(rowCoords).filter(([, c]) => isValidNormalizedBox(c));
+          const specificCells = validCells.filter(
+            ([colName]) => !/komoditi|spesifikasi/i.test(colName)
+          );
+          const yTarget = specificCells.length > 0 ? specificCells : validCells;
+          const anchorY =
+            yTarget.length > 0 ? Math.max(...yTarget.map(([, c]) => c.ymin)) : null;
+          return {
+            bucketPage: rowMetaMap[k]!.bucketPage,
+            rowIdx: rowMetaMap[k]!.rowIdx,
+            row: rowMap[k]!,
+            rowCoords,
+            anchorY,
+          };
+        })
+        .sort((a, b) => {
+          if (a.bucketPage !== b.bucketPage) return a.bucketPage - b.bucketPage;
+          return a.rowIdx - b.rowIdx;
+        });
+
+      if (rawEntries.length === 0) continue;
+
+      // Sort rows within each contiguous vertical page-slice if cell.row arrived out of visual order
+      const slices: ParsedTableRowEntry[][] = [];
+      let currentSlice: ParsedTableRowEntry[] = [];
+      let prevBucket: number | null = null;
+      let prevSliceY: number | null = null;
+      for (const item of rawEntries) {
+        const isPageSwitch =
+          (prevBucket !== null && item.bucketPage !== prevBucket) ||
+          (prevSliceY !== null &&
+            item.anchorY !== null &&
+            prevSliceY > 0.5 &&
+            item.anchorY < prevSliceY - 0.25);
+        if (isPageSwitch && currentSlice.length > 0) {
+          slices.push(currentSlice);
+          currentSlice = [];
+        }
+        currentSlice.push(item);
+        prevBucket = item.bucketPage;
+        if (item.anchorY !== null) prevSliceY = item.anchorY;
+      }
+      if (currentSlice.length > 0) slices.push(currentSlice);
+
+      const orderedEntries: ParsedTableRowEntry[] = slices.flatMap((slice) => {
+        if (slice.length <= 1) return slice;
+        const allHaveY = slice.every((r) => r.anchorY !== null);
+        if (!allHaveY) return slice;
+        return [...slice].sort((a, b) => {
+          const diffY = (a.anchorY ?? 0) - (b.anchorY ?? 0);
+          if (Math.abs(diffY) > 0.008) return diffY;
+          return a.rowIdx - b.rowIdx;
+        });
+      });
+
+      const predMinY = pred.ymin !== undefined ? Number(pred.ymin) : Number.NaN;
+      const predMaxY = pred.ymax !== undefined ? Number(pred.ymax) : Number.NaN;
+      const predMinX = pred.xmin !== undefined ? Number(pred.xmin) : Number.NaN;
+      const rawMinY =
+        Number.isFinite(predMinY) && predMinY > 0
+          ? predMinY
+          : Number.isFinite(cellRawMinY)
+          ? cellRawMinY
+          : 0;
+      const rawMaxY =
+        Number.isFinite(predMaxY) && predMaxY > 0 ? predMaxY : cellRawMaxY;
+      const rawMinX =
+        Number.isFinite(predMinX) && predMinX > 0
+          ? predMinX
+          : Number.isFinite(cellRawMinX)
+          ? cellRawMinX
+          : 0;
+
+      const explicitBlockPage = explicitPredPage ?? minExplicitCellPage;
+      const cumulativePage =
+        explicitBlockPage === undefined && rawMinY > pageH
+          ? Math.floor(rawMinY / pageH)
+          : undefined;
+      const effectiveBlockPage = explicitBlockPage ?? cumulativePage;
+      const normMinY =
+        effectiveBlockPage !== undefined && rawMinY > pageH
+          ? Number(((rawMinY - effectiveBlockPage * pageH) / pageH).toFixed(4))
+          : Number(((rawMinY > 1 ? rawMinY / pageH : rawMinY)).toFixed(4));
+      const normMinX = Number(((rawMinX > 1 ? rawMinX / pageW : rawMinX)).toFixed(4));
+
+      parsedTableBlocks.push({
+        originalOrder: tableOrderCounter++,
+        explicitPage: explicitBlockPage,
+        cumulativePage,
+        tableNum: parseTableLabelOrder(label),
+        rawMinY,
+        rawMaxY,
+        rawMinX,
+        normMinY,
+        normMinX,
+        entries: orderedEntries,
+      });
+    }
+  }
+
+  // Order multiple table blocks deterministically by reading order:
+  // 1) Explicit page or cumulative page if provided; 2) Numbered table labels (table_1, table_2...);
+  // 3) Disjoint tables on the same page sorted top-to-bottom while preserving overlapping cross-page progression.
+  const allHaveExplicitPage =
+    parsedTableBlocks.length > 0 &&
+    parsedTableBlocks.every((b) => b.explicitPage !== undefined || b.cumulativePage !== undefined);
+  const blocksWithNums = parsedTableBlocks.filter((b) => b.tableNum !== null).length;
+
+  let sortedTableBlocks: ParsedTableBlock[];
+  if (allHaveExplicitPage) {
+    sortedTableBlocks = [...parsedTableBlocks].sort((a, b) => {
+      const pa = a.explicitPage ?? a.cumulativePage ?? 0;
+      const pb = b.explicitPage ?? b.cumulativePage ?? 0;
+      if (pa !== pb) return pa - pb;
+      if (Math.abs(a.normMinY - b.normMinY) > 0.008) return a.normMinY - b.normMinY;
+      if (Math.abs(a.normMinX - b.normMinX) > 0.008) return a.normMinX - b.normMinX;
+      return a.originalOrder - b.originalOrder;
+    });
+  } else if (blocksWithNums >= 2) {
+    sortedTableBlocks = [...parsedTableBlocks].sort((a, b) => {
+      const na = a.tableNum ?? Number.MAX_SAFE_INTEGER;
+      const nb = b.tableNum ?? Number.MAX_SAFE_INTEGER;
+      if (na !== nb) return na - nb;
+      if (Math.abs(a.normMinY - b.normMinY) > 0.008) return a.normMinY - b.normMinY;
+      return a.originalOrder - b.originalOrder;
+    });
+  } else {
+    // Assign provisional pageGroup for unnumbered blocks without explicit page
+    let provisionalPage = 0;
+    let groupMaxY = -1;
+    let groupMinY = Number.POSITIVE_INFINITY;
+    const grouped = parsedTableBlocks.map((block) => {
+      const explicitOrCum = block.explicitPage ?? block.cumulativePage;
+      if (explicitOrCum !== undefined) {
+        provisionalPage = explicitOrCum;
+        groupMaxY = block.rawMaxY;
+        groupMinY = block.rawMinY;
+      } else {
+        if (groupMaxY > 1500 && block.rawMinY < groupMaxY - 800) {
+          const yOverlapsVertically =
+            Math.max(groupMinY, block.rawMinY) < Math.min(groupMaxY, block.rawMaxY) - 40;
+          if (yOverlapsVertically) {
+            provisionalPage += 1;
+            groupMaxY = block.rawMaxY;
+            groupMinY = block.rawMinY;
+          }
+        }
+        if (block.rawMaxY > 0) {
+          groupMaxY = Math.max(groupMaxY, block.rawMaxY);
+          groupMinY = Math.min(groupMinY, block.rawMinY);
         }
       }
+      return { block, pageGroup: provisionalPage };
+    });
+
+    sortedTableBlocks = grouped
+      .sort((a, b) => {
+        if (a.pageGroup !== b.pageGroup) return a.pageGroup - b.pageGroup;
+        if (Math.abs(a.block.normMinY - b.block.normMinY) > 0.008) {
+          return a.block.normMinY - b.block.normMinY;
+        }
+        if (Math.abs(a.block.normMinX - b.block.normMinX) > 0.008) {
+          return a.block.normMinX - b.block.normMinX;
+        }
+        return a.block.originalOrder - b.block.originalOrder;
+      })
+      .map((g) => g.block);
+  }
+
+  const tableRows: Record<string, string>[] = [];
+  const tableCoordinates: Array<Record<string, { xmin: number; ymin: number; xmax: number; ymax: number; page?: number }>> = [];
+  let runningInferredPage = 0;
+  let lastBlockMaxY = -1;
+
+  for (const block of sortedTableBlocks) {
+    let blockPage = block.explicitPage ?? block.cumulativePage;
+    if (blockPage === undefined) {
+      if (lastBlockMaxY > 1500 && block.rawMinY < lastBlockMaxY - 800) {
+        runningInferredPage += 1;
+      }
+      if (block.rawMaxY > 0) {
+        lastBlockMaxY = block.rawMaxY;
+      }
+      blockPage = runningInferredPage;
+    } else {
+      runningInferredPage = blockPage;
+    }
+
+    for (const item of block.entries) {
+      tableRows.push(item.row);
+      const finalizedCoords: Record<string, { xmin: number; ymin: number; xmax: number; ymax: number; page?: number }> = {};
+      for (const [colKey, coord] of Object.entries(item.rowCoords)) {
+        const finalPage =
+          item.bucketPage >= 0
+            ? item.bucketPage
+            : Number(coord.page ?? 0) > 0
+            ? Number(coord.page)
+            : blockPage;
+        finalizedCoords[colKey] = { ...coord, page: finalPage };
+      }
+      tableCoordinates.push(finalizedCoords);
     }
   }
 
