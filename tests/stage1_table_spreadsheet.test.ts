@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildStage1SpreadsheetTables,
+  computeSyncedScrollTarget,
   doesStage1ItemRowBelongToDoc,
   readStage1CellByFieldName,
 } from "../src/app/matching/_components/Stage1LineItemsTables";
@@ -290,4 +291,34 @@ test("Table 3 (B/L) renders when summary B/L rows exist, and single-cell _manual
   assert.equal(summaryTableBuilt.sections.length, 3);
   assert.equal(summaryTableBuilt.sections[2]?.rows.length, 1);
   assert.ok(summaryTableBuilt.sections[2]?.rows[0]?.summaryContextText?.includes("2 baris Inv/PL"));
+});
+
+test("Synchronized table scroll clamps 1:1 vertical & horizontal offsets per peer axis without clobbering stationary axis", () => {
+  // 1. Table 1 scrolls horizontally past Table 2 maxLeft -> Table 2 clamps cleanly
+  const invToPlHoriz = computeSyncedScrollTarget(
+    { top: 0, left: 820, syncVertical: false, syncHorizontal: true },
+    { scrollTop: 90, scrollLeft: 100, scrollHeight: 1100, clientHeight: 180, scrollWidth: 1120, clientWidth: 540 }
+  );
+  assert.equal(invToPlHoriz.updateTop, false);
+  assert.equal(invToPlHoriz.top, 90);
+  assert.equal(invToPlHoriz.updateLeft, true);
+  assert.equal(invToPlHoriz.left, 580);
+
+  // 2. Table 2 later scrolls vertically only while Table 1 is further right -> Table 1 preserves left=820
+  const plToInvVert = computeSyncedScrollTarget(
+    { top: 240, left: 580, syncVertical: true, syncHorizontal: false },
+    { scrollTop: 90, scrollLeft: 820, scrollHeight: 1100, clientHeight: 180, scrollWidth: 1360, clientWidth: 540 }
+  );
+  assert.equal(plToInvVert.updateTop, true);
+  assert.equal(plToInvVert.top, 240);
+  assert.equal(plToInvVert.updateLeft, false);
+  assert.equal(plToInvVert.left, 820);
+
+  // 3. Small Table 3 summary (no vertical/horizontal overflow) returns no-op updates
+  const invToShortBl = computeSyncedScrollTarget(
+    { top: 240, left: 400, syncVertical: true, syncHorizontal: true },
+    { scrollTop: 0, scrollLeft: 0, scrollHeight: 90, clientHeight: 180, scrollWidth: 500, clientWidth: 540 }
+  );
+  assert.equal(invToShortBl.updateTop, false);
+  assert.equal(invToShortBl.updateLeft, false);
 });

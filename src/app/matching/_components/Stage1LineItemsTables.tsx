@@ -114,22 +114,58 @@ function getColumnWidthClass(fieldName: string, isExpanded: boolean): string {
   }
   switch (fieldName) {
     case "Jumlah_Coil_Table":
-      return "min-w-[100px] max-w-[140px]";
+      return "w-[112px] min-w-[112px] max-w-[112px]";
     case "Gross_Weight":
     case "Net_Weight":
+      return "w-[132px] min-w-[132px] max-w-[132px]";
     case "Harga_Satuan":
     case "Nilai_Barang":
-      return "min-w-[106px] max-w-[138px]";
+      return "w-[118px] min-w-[118px] max-w-[118px]";
     case "Spesifikasi":
     case "No_SC":
     case "PO_Number":
-      return "min-w-[94px] max-w-[126px]";
+      return "w-[112px] min-w-[112px] max-w-[112px]";
     case "Ukuran_Barang":
     case "Nama_Komoditi":
-      return "min-w-[126px] max-w-[162px]";
+      return "w-[148px] min-w-[148px] max-w-[148px]";
     default:
-      return "min-w-[96px] max-w-[135px]";
+      return "w-[112px] min-w-[112px] max-w-[112px]";
   }
+}
+
+export interface SyncedScrollMetrics {
+  scrollTop: number;
+  scrollLeft: number;
+  scrollHeight: number;
+  clientHeight: number;
+  scrollWidth: number;
+  clientWidth: number;
+}
+
+/**
+ * Computes clamped 1:1 target scroll offsets for peer tables while preserving
+ * any unaffected axis when only vertical or only horizontal scrolling occurred.
+ */
+export function computeSyncedScrollTarget(
+  source: { top: number; left: number; syncVertical: boolean; syncHorizontal: boolean },
+  target: SyncedScrollMetrics
+): { top: number; left: number; updateTop: boolean; updateLeft: boolean } {
+  const maxTop = Math.max(0, target.scrollHeight - target.clientHeight);
+  const maxLeft = Math.max(0, target.scrollWidth - target.clientWidth);
+
+  const nextTop = source.syncVertical
+    ? Math.min(maxTop, Math.max(0, source.top))
+    : target.scrollTop;
+  const nextLeft = source.syncHorizontal
+    ? Math.min(maxLeft, Math.max(0, source.left))
+    : target.scrollLeft;
+
+  return {
+    top: nextTop,
+    left: nextLeft,
+    updateTop: source.syncVertical && Math.abs(target.scrollTop - nextTop) > 0.5,
+    updateLeft: source.syncHorizontal && Math.abs(target.scrollLeft - nextLeft) > 0.5,
+  };
 }
 
 export function readStage1CellByFieldName(
@@ -526,6 +562,67 @@ export default function Stage1LineItemsTables({
   const [colMismatchFilter, setColMismatchFilter] = useState<Record<string, string | null>>({});
   const [tooltip, setTooltip] = useState<FloatingTooltipState | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const tableScrollRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const lastScrollPosRef = useRef<Record<string, { top: number; left: number }>>({});
+  const ignoreNextScrollRef = useRef<
+    Record<string, { top?: number; left?: number; expiresAt: number }>
+  >({});
+
+  const handleTableContainerScroll = (sourceId: string) => {
+    const srcEl = tableScrollRefs.current[sourceId];
+    if (!srcEl) return;
+
+    const curTop = srcEl.scrollTop;
+    const curLeft = srcEl.scrollLeft;
+    const now = Date.now();
+    const pending = ignoreNextScrollRef.current[sourceId];
+
+    if (pending && now <= pending.expiresAt) {
+      const matchesTop =
+        pending.top === undefined || Math.abs(curTop - pending.top) <= 2;
+      const matchesLeft =
+        pending.left === undefined || Math.abs(curLeft - pending.left) <= 2;
+      if (matchesTop && matchesLeft) {
+        delete ignoreNextScrollRef.current[sourceId];
+        lastScrollPosRef.current[sourceId] = { top: curTop, left: curLeft };
+        return;
+      }
+    }
+
+    const prev = lastScrollPosRef.current[sourceId] || { top: 0, left: 0 };
+    const syncVertical = Math.abs(curTop - prev.top) > 0.5;
+    const syncHorizontal = Math.abs(curLeft - prev.left) > 0.5;
+    lastScrollPosRef.current[sourceId] = { top: curTop, left: curLeft };
+
+    if (!syncVertical && !syncHorizontal) return;
+
+    for (const [targetId, targetEl] of Object.entries(tableScrollRefs.current)) {
+      if (!targetEl || targetId === sourceId) continue;
+      const next = computeSyncedScrollTarget(
+        {
+          top: curTop,
+          left: curLeft,
+          syncVertical,
+          syncHorizontal,
+        },
+        targetEl
+      );
+      if (!next.updateTop && !next.updateLeft) continue;
+
+      ignoreNextScrollRef.current[targetId] = {
+        top: next.updateTop ? next.top : undefined,
+        left: next.updateLeft ? next.left : undefined,
+        expiresAt: now + 120,
+      };
+      if (next.updateTop) targetEl.scrollTop = next.top;
+      if (next.updateLeft) targetEl.scrollLeft = next.left;
+
+      lastScrollPosRef.current[targetId] = {
+        top: targetEl.scrollTop,
+        left: targetEl.scrollLeft,
+      };
+    }
+  };
 
   useEffect(() => {
     const handleOutside = (ev: MouseEvent) => {
@@ -738,8 +835,20 @@ export default function Stage1LineItemsTables({
               </button>
             </div>
 
-            {/* Per-table Scroll Container (shows 5 data rows + sticky header, remainder scrolled) */}
-            <div className="relative w-full max-w-full overflow-auto max-h-[182px] slim-scrollbar">
+            {/* Per-table Scroll Container (shows 5 data rows + sticky header, remainder scrolled & synced across Table 1/2/3) */}
+            <div
+              ref={(el) => {
+                if (el) {
+                  tableScrollRefs.current[section.id] = el;
+                } else {
+                  delete tableScrollRefs.current[section.id];
+                  delete lastScrollPosRef.current[section.id];
+                  delete ignoreNextScrollRef.current[section.id];
+                }
+              }}
+              onScroll={() => handleTableContainerScroll(section.id)}
+              className="relative w-full max-w-full overflow-auto max-h-[182px] slim-scrollbar"
+            >
               <table
                 className={`border-collapse text-left text-[11px] ${
                   isExpanded ? "w-full min-w-full" : "w-max min-w-full"
