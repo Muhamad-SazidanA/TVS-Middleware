@@ -638,11 +638,11 @@ test("Real Nanonets BL/PL/Invoice JSONs preserve raw OCR without silent normaliz
   assert.equal(strictByField.Section_Code?.status, "MATCH");
   assert.equal(strictByField.No_SC_Order_No?.status, "MATCH");
 
-  // No silent fallback: Nama_Komoditi header must NOT fabricate Deskripsi_Barang
-  assert.equal(strictByField.Deskripsi_Barang?.status, "NEUTRAL");
-  assert.equal(strictByField.Deskripsi_Barang?.cells.Invoice.value, "Tidak ada di dokumen ini");
-  assert.equal(strictByField.Deskripsi_Barang?.cells.PL.value, "Tidak ada di dokumen ini");
-  assert.equal(strictByField.Deskripsi_Barang?.cells.BL.value, "Tidak ada di dokumen ini");
+  // Deskripsi_Barang reads fallback Nama_Komoditi verbatim while keeping differing raw spacing MISMATCH until UI Data Actions/Kamus apply
+  assert.equal(strictByField.Deskripsi_Barang?.status, "MISMATCH");
+  assert.equal(strictByField.Deskripsi_Barang?.cells.Invoice.value, invFiltered.fields.Nama_Komoditi);
+  assert.equal(strictByField.Deskripsi_Barang?.cells.PL.value, plFiltered.fields.Nama_Komoditi);
+  assert.equal(strictByField.Deskripsi_Barang?.cells.BL.value, blFiltered.fields.Nama_Komoditi);
 
   // Identitas_Pembeli still pulls BL "Consignee" verbatim, and rejects differing raw text until resolved via UI
   assert.equal(strictByField.Identitas_Pembeli?.cells.BL.value, blFiltered.fields.Consignee);
@@ -656,7 +656,7 @@ test("Real Nanonets BL/PL/Invoice JSONs preserve raw OCR without silent normaliz
   assert.equal(strictByField.Identitas_Penjual?.status, "MISMATCH");
   assert.equal(strictByField.Marks_Number?.status, "MISMATCH");
 
-  // Stage 1 Item rows preserve exact OCR formatting ("18. 504" vs "18.504", no Jumlah_Coil_Item fallback)
+  // Stage 1 Item rows preserve exact OCR formatting ("18. 504" vs "18.504") and map Jumlah_Coil_Item fallback to Jumlah_Coil_Table
   assert.equal(evalStrict.stage1ItemRows?.length, 2);
   assert.equal(evalStrict.stage1ItemRows?.[0]?.status, "MISMATCH");
   assert.equal(evalStrict.stage1ItemRows?.[0]?.blApplicable, true);
@@ -664,8 +664,8 @@ test("Real Nanonets BL/PL/Invoice JSONs preserve raw OCR without silent normaliz
   assert.equal(evalStrict.stage1ItemRows?.[0]?.invoice.values.noSc, "BK089112");
   assert.equal(evalStrict.stage1ItemRows?.[0]?.invoice.values.poNumber, "S2502PTAKFCR002");
   assert.equal(evalStrict.stage1ItemRows?.[0]?.invoice.values.grossWeight, "18. 504");
-  assert.equal(evalStrict.stage1ItemRows?.[1]?.invoice.values.jumlahCoil, "-");
-  assert.equal(evalStrict.stage1ItemRows?.[1]?.pl.values.jumlahCoil, "-");
+  assert.equal(evalStrict.stage1ItemRows?.[1]?.invoice.values.jumlahCoil, "2");
+  assert.equal(evalStrict.stage1ItemRows?.[1]?.pl.values.jumlahCoil, "2");
   assert.equal(evalStrict.stage1ItemRows?.[1]?.pl.page, 2);
 
   // 5. Applying explicit UI Data Actions (_action keys) & Kamus Ekuivalensi resolves differences cleanly
@@ -1611,4 +1611,57 @@ test("filterCategoryData extracts multi-table Nanonets blocks and cells in stric
   assert.equal(orderedMixedCells.tableCoordinates?.[0]?.Gross_Weight?.page, 0);
   assert.equal(orderedMixedCells.tableCoordinates?.[1]?.Gross_Weight?.page, 0);
   assert.equal(orderedMixedCells.tableCoordinates?.[2]?.Spesifikasi?.page, 1);
+
+  // 4. Flattened multi-block webhook where every block carries placeholder page: 0
+  //    (e.g. Hal.2 block ymin:480..3161 followed by Hal.3 block ymin:400..1386) must NOT invert order
+  const flattenedPage0MultiBlock = {
+    result: {
+      prediction: [
+        { type: "field", label: "Identitas_Pembeli", ocr_text: "PT USC", xmin: 283, ymin: 466, xmax: 1075, ymax: 636, page: 0 },
+        { type: "field", label: "Vessel_Name", ocr_text: "ASL TRINITY", xmin: 280, ymin: 1004, xmax: 481, ymax: 1038, page: 0 },
+        { type: "field", label: "Pelabuhan_Asal", ocr_text: "KWANGYANG , KOREA", xmin: 369, ymin: 1042, xmax: 642, ymax: 1073, page: 0 },
+        { type: "field", label: "Pelabuhan_Tujuan", ocr_text: "JAKARTA , INDONESIA", xmin: 372, ymin: 1114, xmax: 679, ymax: 1145, page: 0 },
+        { type: "field", label: "Marks_Number", ocr_text: "USC MARK", xmin: 244, ymin: 1291, xmax: 800, ymax: 1900, page: 0 },
+        {
+          type: "table",
+          label: "table",
+          xmin: 206,
+          ymin: 480,
+          xmax: 1990,
+          ymax: 3161,
+          page: 0,
+          cells: [
+            { row: 1, label: "Spesifikasi", text: "HAL2-ROW1", xmin: 205, ymin: 500, xmax: 340, ymax: 540 },
+            { row: 1, label: "Gross_Weight", text: "18.504", xmin: 800, ymin: 520, xmax: 907, ymax: 560 },
+            { row: 2, label: "Spesifikasi", text: "HAL2-ROW8", xmin: 205, ymin: 1040, xmax: 410, ymax: 1080 },
+            { row: 2, label: "Pelabuhan_Dummy", text: "X", xmin: 380, ymin: 1042, xmax: 620, ymax: 1073 },
+            { row: 3, label: "Spesifikasi", text: "HAL2-ROW15", xmin: 205, ymin: 1500, xmax: 500, ymax: 1550 },
+            { row: 3, label: "Jumlah_Coil_Item", text: "2", xmin: 560, ymin: 1510, xmax: 580, ymax: 1550 },
+            { row: 4, label: "Spesifikasi", text: "HAL2-ROW28", xmin: 205, ymin: 2820, xmax: 400, ymax: 2850 },
+            { row: 4, label: "Jumlah_Coil_Item", text: "3", xmin: 560, ymin: 3060, xmax: 580, ymax: 3100 },
+          ],
+        },
+        {
+          type: "table",
+          label: "table",
+          xmin: 218,
+          ymin: 400,
+          xmax: 2028,
+          ymax: 1386,
+          page: 0,
+          cells: [
+            { row: 1, label: "Spesifikasi", text: "HAL3-ROW29", xmin: 218, ymin: 420, xmax: 380, ymax: 460 },
+            { row: 1, label: "Jumlah_Coil_Item", text: "8", xmin: 556, ymin: 430, xmax: 594, ymax: 470 },
+          ],
+        },
+      ],
+    },
+  };
+  const orderedFlattened = filterCategoryData(flattenedPage0MultiBlock, "Packing List");
+  assert.deepEqual(
+    orderedFlattened.table.map((r) => r.Spesifikasi),
+    ["HAL2-ROW1", "HAL2-ROW8", "HAL2-ROW15", "HAL2-ROW28", "HAL3-ROW29"]
+  );
+  assert.equal(orderedFlattened.tableCoordinates?.[0]?.Spesifikasi?.page, 1);
+  assert.equal(orderedFlattened.tableCoordinates?.[4]?.Spesifikasi?.page, 2);
 });

@@ -1587,7 +1587,7 @@ function extractStage1DocItemSides(
     const kom = pickRowCellVal(row, ["Nama_Komoditi"]);
     const spec = docCode !== "BL" ? pickRowCellVal(row, ["Spesifikasi"]) : emptyCell;
     const size = docCode !== "BL" ? pickRowCellVal(row, ["Ukuran_Barang"]) : emptyCell;
-    const coil = pickRowCellVal(row, ["Jumlah_Coil_Table"]);
+    const coil = pickRowCellVal(row, ["Jumlah_Coil_Table", "Jumlah_Coil_Item"]);
     const nw = pickRowCellVal(row, ["Net_Weight"]);
     const gw = pickRowCellVal(row, ["Gross_Weight"]);
     const noSc = docCode !== "BL" ? pickRowCellVal(row, ["No_SC"]) : emptyCell;

@@ -659,9 +659,16 @@ export function filterCategoryData(webhookBody: any, categoryTitle?: string): {
   }
 
   // Order multiple table blocks deterministically by reading order:
-  // 1) Explicit page or cumulative page if provided; 2) Numbered table labels (table_1, table_2...);
+  // 1) Explicit/cumulative page only when page metadata distinguishes pages (ignore flattened placeholder page:0 on all blocks);
+  // 2) Numbered table labels (table_1, table_2...);
   // 3) Disjoint tables on the same page sorted top-to-bottom while preserving overlapping cross-page progression.
+  const hasExplicitMultiPageBlocks = parsedTableBlocks.some(
+    (b) => (b.explicitPage ?? b.cumulativePage ?? 0) > 0
+  );
+  const trustExplicitBlockPages =
+    parsedTableBlocks.length <= 1 || hasExplicitMultiPageBlocks;
   const allHaveExplicitPage =
+    trustExplicitBlockPages &&
     parsedTableBlocks.length > 0 &&
     parsedTableBlocks.every((b) => b.explicitPage !== undefined || b.cumulativePage !== undefined);
   const blocksWithNums = parsedTableBlocks.filter((b) => b.tableNum !== null).length;
@@ -685,12 +692,14 @@ export function filterCategoryData(webhookBody: any, categoryTitle?: string): {
       return a.originalOrder - b.originalOrder;
     });
   } else {
-    // Assign provisional pageGroup for unnumbered blocks without explicit page
+    // Assign provisional pageGroup for unnumbered blocks without distinct multi-page metadata
     let provisionalPage = 0;
     let groupMaxY = -1;
     let groupMinY = Number.POSITIVE_INFINITY;
     const grouped = parsedTableBlocks.map((block) => {
-      const explicitOrCum = block.explicitPage ?? block.cumulativePage;
+      const explicitOrCum = trustExplicitBlockPages
+        ? block.explicitPage ?? block.cumulativePage
+        : block.cumulativePage;
       if (explicitOrCum !== undefined) {
         provisionalPage = explicitOrCum;
         groupMaxY = block.rawMaxY;
@@ -733,7 +742,9 @@ export function filterCategoryData(webhookBody: any, categoryTitle?: string): {
   let lastBlockMaxY = -1;
 
   for (const block of sortedTableBlocks) {
-    let blockPage = block.explicitPage ?? block.cumulativePage;
+    let blockPage = trustExplicitBlockPages
+      ? block.explicitPage ?? block.cumulativePage
+      : block.cumulativePage;
     if (blockPage === undefined) {
       if (lastBlockMaxY > 1500 && block.rawMinY < lastBlockMaxY - 800) {
         runningInferredPage += 1;

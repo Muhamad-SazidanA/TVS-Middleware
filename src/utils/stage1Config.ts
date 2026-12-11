@@ -123,7 +123,7 @@ export const STAGE1_FIELD_DEFS: readonly Stage1FieldDef[] = [
     fieldName: "Deskripsi_Barang",
     label: "Deskripsi Barang",
     docs: ["Invoice", "PL", "BL"],
-    aliases: ["Deskripsi_Barang"],
+    aliases: ["Deskripsi_Barang", "Nama_Komoditi"],
   },
   {
     fieldName: "Marks_Number",
