@@ -114,22 +114,23 @@ function getColumnWidthClass(fieldName: string, isExpanded: boolean): string {
   }
   switch (fieldName) {
     case "Jumlah_Coil_Table":
-      return "w-[112px] min-w-[112px] max-w-[112px]";
+      return "w-[136px] min-w-[136px] max-w-[136px]";
     case "Gross_Weight":
     case "Net_Weight":
-      return "w-[132px] min-w-[132px] max-w-[132px]";
+      return "w-[140px] min-w-[140px] max-w-[140px]";
     case "Harga_Satuan":
     case "Nilai_Barang":
-      return "w-[118px] min-w-[118px] max-w-[118px]";
+      return "w-[122px] min-w-[122px] max-w-[122px]";
     case "Spesifikasi":
+      return "w-[118px] min-w-[118px] max-w-[118px]";
     case "No_SC":
     case "PO_Number":
       return "w-[112px] min-w-[112px] max-w-[112px]";
     case "Ukuran_Barang":
     case "Nama_Komoditi":
-      return "w-[148px] min-w-[148px] max-w-[148px]";
+      return "w-[152px] min-w-[152px] max-w-[152px]";
     default:
-      return "w-[112px] min-w-[112px] max-w-[112px]";
+      return "w-[116px] min-w-[116px] max-w-[116px]";
   }
 }
 
@@ -568,61 +569,97 @@ export default function Stage1LineItemsTables({
     Record<string, { top?: number; left?: number; expiresAt: number }>
   >({});
 
-  const handleTableContainerScroll = (sourceId: string) => {
-    const srcEl = tableScrollRefs.current[sourceId];
-    if (!srcEl) return;
+  const sectionIdsKey = sections.map((s) => s.id).join("|");
 
-    const curTop = srcEl.scrollTop;
-    const curLeft = srcEl.scrollLeft;
-    const now = Date.now();
-    const pending = ignoreNextScrollRef.current[sourceId];
-
-    if (pending && now <= pending.expiresAt) {
-      const matchesTop =
-        pending.top === undefined || Math.abs(curTop - pending.top) <= 2;
-      const matchesLeft =
-        pending.left === undefined || Math.abs(curLeft - pending.left) <= 2;
-      if (matchesTop && matchesLeft) {
-        delete ignoreNextScrollRef.current[sourceId];
-        lastScrollPosRef.current[sourceId] = { top: curTop, left: curLeft };
-        return;
+  // Bind native passive scroll listeners directly to mounted table containers so
+  // cell hover/tooltip re-renders never wipe scroll tracking refs or miss events.
+  useEffect(() => {
+    const activeIds = new Set(sections.map((s) => s.id));
+    for (const id of Object.keys(tableScrollRefs.current)) {
+      if (!activeIds.has(id)) {
+        delete tableScrollRefs.current[id];
+        delete lastScrollPosRef.current[id];
+        delete ignoreNextScrollRef.current[id];
       }
     }
 
-    const prev = lastScrollPosRef.current[sourceId] || { top: 0, left: 0 };
-    const syncVertical = Math.abs(curTop - prev.top) > 0.5;
-    const syncHorizontal = Math.abs(curLeft - prev.left) > 0.5;
-    lastScrollPosRef.current[sourceId] = { top: curTop, left: curLeft };
+    const handleContainerScroll = (sourceId: string) => {
+      const srcEl = tableScrollRefs.current[sourceId];
+      if (!srcEl) return;
 
-    if (!syncVertical && !syncHorizontal) return;
+      const curTop = srcEl.scrollTop;
+      const curLeft = srcEl.scrollLeft;
+      const now = Date.now();
+      const pending = ignoreNextScrollRef.current[sourceId];
 
-    for (const [targetId, targetEl] of Object.entries(tableScrollRefs.current)) {
-      if (!targetEl || targetId === sourceId) continue;
-      const next = computeSyncedScrollTarget(
-        {
-          top: curTop,
-          left: curLeft,
-          syncVertical,
-          syncHorizontal,
-        },
-        targetEl
-      );
-      if (!next.updateTop && !next.updateLeft) continue;
+      if (pending && now <= pending.expiresAt) {
+        const matchesTop =
+          pending.top === undefined || Math.abs(curTop - pending.top) <= 2;
+        const matchesLeft =
+          pending.left === undefined || Math.abs(curLeft - pending.left) <= 2;
+        if (matchesTop && matchesLeft) {
+          delete ignoreNextScrollRef.current[sourceId];
+          lastScrollPosRef.current[sourceId] = { top: curTop, left: curLeft };
+          return;
+        }
+      }
 
-      ignoreNextScrollRef.current[targetId] = {
-        top: next.updateTop ? next.top : undefined,
-        left: next.updateLeft ? next.left : undefined,
-        expiresAt: now + 120,
-      };
-      if (next.updateTop) targetEl.scrollTop = next.top;
-      if (next.updateLeft) targetEl.scrollLeft = next.left;
+      const prev = lastScrollPosRef.current[sourceId] || { top: 0, left: 0 };
+      const syncVertical = Math.abs(curTop - prev.top) > 0.5;
+      const syncHorizontal = Math.abs(curLeft - prev.left) > 0.5;
+      lastScrollPosRef.current[sourceId] = { top: curTop, left: curLeft };
 
-      lastScrollPosRef.current[targetId] = {
-        top: targetEl.scrollTop,
-        left: targetEl.scrollLeft,
-      };
+      if (!syncVertical && !syncHorizontal) return;
+
+      for (const targetId of activeIds) {
+        if (targetId === sourceId) continue;
+        const targetEl = tableScrollRefs.current[targetId];
+        if (!targetEl) continue;
+
+        const next = computeSyncedScrollTarget(
+          {
+            top: curTop,
+            left: curLeft,
+            syncVertical,
+            syncHorizontal,
+          },
+          targetEl
+        );
+        if (!next.updateTop && !next.updateLeft) continue;
+
+        ignoreNextScrollRef.current[targetId] = {
+          top: next.updateTop ? next.top : undefined,
+          left: next.updateLeft ? next.left : undefined,
+          expiresAt: now + 120,
+        };
+        if (next.updateTop) targetEl.scrollTop = next.top;
+        if (next.updateLeft) targetEl.scrollLeft = next.left;
+
+        lastScrollPosRef.current[targetId] = {
+          top: targetEl.scrollTop,
+          left: targetEl.scrollLeft,
+        };
+      }
+    };
+
+    const cleanups: Array<() => void> = [];
+    for (const id of activeIds) {
+      const el = tableScrollRefs.current[id];
+      if (!el) continue;
+      if (!lastScrollPosRef.current[id]) {
+        lastScrollPosRef.current[id] = { top: el.scrollTop, left: el.scrollLeft };
+      }
+      const listener = () => handleContainerScroll(id);
+      el.addEventListener("scroll", listener, { passive: true });
+      cleanups.push(() => el.removeEventListener("scroll", listener));
     }
-  };
+
+    return () => {
+      for (const cleanup of cleanups) cleanup();
+    };
+    // Re-bind only when the set of mounted Stage 1 tables changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sectionIdsKey]);
 
   useEffect(() => {
     const handleOutside = (ev: MouseEvent) => {
@@ -840,13 +877,9 @@ export default function Stage1LineItemsTables({
               ref={(el) => {
                 if (el) {
                   tableScrollRefs.current[section.id] = el;
-                } else {
-                  delete tableScrollRefs.current[section.id];
-                  delete lastScrollPosRef.current[section.id];
-                  delete ignoreNextScrollRef.current[section.id];
                 }
               }}
-              onScroll={() => handleTableContainerScroll(section.id)}
+              data-stage1-scroll-id={section.id}
               className="relative w-full max-w-full overflow-auto max-h-[182px] slim-scrollbar"
             >
               <table
