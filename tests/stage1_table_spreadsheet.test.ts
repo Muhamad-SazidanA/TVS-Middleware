@@ -10,6 +10,16 @@ import {
   readStage1CellByFieldName,
 } from "../src/app/matching/_components/Stage1LineItemsTables";
 import { evaluateBatchComparison } from "../src/app/matching/_components/detailAdapter";
+import {
+  HEADER_OPTIMAL_ZOOM,
+  TABLE_FULL_PAGE_ZOOM,
+  buildStage1ViewerItemFields,
+  filterHeaderHighlightFields,
+  isActiveTableSelection,
+  resolveViewerFieldPage,
+  resolveZoomForViewerSelection,
+} from "../src/app/matching/_components/viewerSelectionHelpers";
+import type { ComparisonFieldModel } from "../src/app/matching/_components/detailTypes";
 
 test("Stage 1 per-row spreadsheet tables stack Table 1 (Invoice) -> Table 2 (PL), hide empty Table 3 (BL), and scope columns per doc", () => {
   const batch = {
@@ -463,4 +473,174 @@ test("Stage 1 table search and column filter support match/mismatch and row meta
   assert.equal(matchesStage1TableColumnFilter(invRows[0]!, "Gross_Weight", "MISMATCH"), false);
   assert.equal(matchesStage1TableColumnFilter(invRows[1]!, "Gross_Weight", "MATCH"), false);
   assert.equal(matchesStage1TableColumnFilter(invRows[1]!, "Gross_Weight", "MISMATCH"), true);
+});
+
+test("Table rows omit PDF bounding boxes, stay excluded from Tampilkan grid, and reset zoom to 100% full-page view", () => {
+  const sampleBatch = {
+    id: "9001",
+    totalFile: 3,
+    details: [
+      {
+        id: 201,
+        fileType: "Invoice",
+        isi: JSON.stringify({
+          ocrPending: false,
+          fields: { No_Invoice: "INV-01" },
+          coordinates: {
+            No_Invoice: { x: 10, y: 12, width: 15, height: 3, page: 1 },
+          },
+          table: [
+            {
+              Spesifikasi: "JSC270C",
+              Jumlah_Coil_Table: "2",
+              Gross_Weight: "18.504",
+              Ukuran_Barang: "1.0MM X 821MM X C",
+              Net_Weight: "18.360",
+              Nama_Komoditi: "COLD ROLLED COIL",
+            },
+            {
+              Spesifikasi: "JSC270D",
+              Jumlah_Coil_Table: "3",
+              Gross_Weight: "21.961",
+              Ukuran_Barang: "0.7MM X 1455MM X C",
+              Net_Weight: "21.730",
+              Nama_Komoditi: "COLD ROLLED COIL",
+            },
+          ],
+          tableCoordinates: [
+            { Spesifikasi: { xmin: 50, ymin: 250, xmax: 900, ymax: 290, page: 0 } },
+            { Spesifikasi: { xmin: 50, ymin: 350, xmax: 900, ymax: 390, page: 1 } },
+          ],
+        }),
+      },
+      {
+        id: 202,
+        fileType: "Packing List",
+        isi: JSON.stringify({
+          ocrPending: false,
+          fields: { No_Invoice: "INV-01" },
+          coordinates: {
+            No_Invoice: { xmin: 120, ymin: 140, xmax: 260, ymax: 170, page: 0 },
+          },
+          table: [
+            {
+              Spesifikasi: "JSC270C",
+              Jumlah_Coil_Table: "2",
+              Gross_Weight: "18.504",
+              Ukuran_Barang: "1.0MM X 821MM X C",
+              Net_Weight: "18.360",
+              Nama_Komoditi: "COLD ROLLED COIL",
+            },
+            {
+              Spesifikasi: "JSC270D",
+              Jumlah_Coil_Table: "3",
+              Gross_Weight: "21.961",
+              Ukuran_Barang: "0.7MM X 1455MM X C",
+              Net_Weight: "21.730",
+              Nama_Komoditi: "COLD ROLLED COIL",
+            },
+          ],
+          tableCoordinates: [
+            { Spesifikasi: { xmin: 60, ymin: 300, xmax: 880, ymax: 340, page: 0 } },
+            { Spesifikasi: { xmin: 60, ymin: 400, xmax: 880, ymax: 440, page: 2 } },
+          ],
+        }),
+      },
+      {
+        id: 203,
+        fileType: "Bill of Lading",
+        isi: JSON.stringify({
+          ocrPending: false,
+          fields: { No_BL: "BL-01" },
+          table: [
+            {
+              Jumlah_Coil_Table: "5",
+              Gross_Weight: "40.465",
+              Nama_Komoditi: "COLD ROLLED COIL",
+            },
+          ],
+          tableCoordinates: [
+            { Nama_Komoditi: { xmin: 80, ymin: 400, xmax: 800, ymax: 450, page: 1 } },
+          ],
+        }),
+      },
+    ],
+  };
+
+  const evalRes = evaluateBatchComparison(sampleBatch, [], []);
+  // Upstream rows preserve raw bboxes/pages, while viewer fields intentionally strip bboxes
+  assert.ok(evalRes.stage1ItemRows?.[1]?.invoice.bbox);
+  assert.ok(evalRes.stage1BlSummaryRows?.[0]?.bl.bbox);
+
+  const tableViewerFields = buildStage1ViewerItemFields(
+    evalRes.stage1ItemRows || [],
+    evalRes.stage1BlSummaryRows || []
+  );
+
+  // Table entries must retain page info across Invoice, PL, and BL summary without any bbox
+  const invTableField = tableViewerFields.find((f) => f.id === "stage1_item_2" && f.docCode === "Invoice");
+  const plTableField = tableViewerFields.find((f) => f.id === "stage1_item_2" && f.docCode === "PL");
+  const blSummaryField = tableViewerFields.find((f) => f.id === "stage1_bl_summary_1" && f.docCode === "BL");
+  assert.ok(invTableField);
+  assert.ok(plTableField);
+  assert.ok(blSummaryField);
+  assert.equal(invTableField.supportingPage, 2);
+  assert.equal(plTableField.supportingPage, 3);
+  assert.equal(blSummaryField.supportingPage, 2);
+  assert.equal(invTableField.supportingBbox, undefined);
+  assert.equal(plTableField.supportingBbox, undefined);
+  assert.equal(blSummaryField.supportingBbox, undefined);
+  assert.equal(tableViewerFields.every((f) => f.supportingBbox === undefined), true);
+
+  // Header highlights include Header bboxes only; even if a Table item has a synthetic bbox, exclude it
+  const syntheticHeader: ComparisonFieldModel = {
+    id: "no_invoice",
+    number: "11",
+    label: "No Invoice",
+    fieldName: "No_Invoice",
+    docCode: "Invoice",
+    status: "MATCH",
+    pibValue: "",
+    supportingValue: "INV-01",
+    supportingPage: 1,
+    supportingBbox: { x: 10, y: 12, width: 15, height: 3, page: 1 },
+  };
+  const syntheticTableWithBbox: ComparisonFieldModel = {
+    ...invTableField,
+    supportingBbox: { x: 5, y: 25, width: 90, height: 4, page: 2 },
+  };
+  const combined = [syntheticHeader, syntheticTableWithBbox, plTableField, blSummaryField];
+
+  const invHighlights = filterHeaderHighlightFields(combined, false, "Invoice");
+  assert.deepEqual(
+    invHighlights.map((f) => f.id),
+    ["no_invoice"]
+  );
+  assert.deepEqual(filterHeaderHighlightFields(combined, false, "BL"), []);
+
+  // Active selection identification & multi-page resolution without bboxes
+  assert.equal(isActiveTableSelection("stage1_item_2", combined), true);
+  assert.equal(isActiveTableSelection("stage1_bl_summary_1", combined), true);
+  assert.equal(isActiveTableSelection("no_invoice", combined), false);
+  assert.equal(resolveViewerFieldPage("stage1_item_2", combined, false, 0, "Invoice"), 2);
+  assert.equal(resolveViewerFieldPage("stage1_item_2", combined, false, 0, "PL"), 3);
+  assert.equal(resolveViewerFieldPage("stage1_bl_summary_1", combined, false, 0, "BL"), 2);
+
+  // Zoom transitions: initial load stays 100%, Header click zooms 160%, Table click resets to 100% full page
+  assert.equal(
+    resolveZoomForViewerSelection({ isInitialField: true, isTableSelection: false, prevZoom: 100 }),
+    100
+  );
+  assert.equal(
+    resolveZoomForViewerSelection({ isInitialField: false, isTableSelection: false, prevZoom: 100 }),
+    HEADER_OPTIMAL_ZOOM
+  );
+  assert.equal(
+    resolveZoomForViewerSelection({ isInitialField: false, isTableSelection: true, prevZoom: 160 }),
+    TABLE_FULL_PAGE_ZOOM
+  );
+  assert.equal(
+    resolveZoomForViewerSelection({ isInitialField: false, isTableSelection: false, prevZoom: 100 }),
+    HEADER_OPTIMAL_ZOOM
+  );
 });

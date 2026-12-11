@@ -21,6 +21,13 @@ import {
   ArrowLeft,
 } from "lucide-react";
 import type { BatchDocumentModel, ComparisonFieldModel, NormalizedBbox } from "./detailTypes";
+import {
+  TABLE_FULL_PAGE_ZOOM,
+  filterHeaderHighlightFields,
+  isActiveTableSelection,
+  resolveViewerFieldPage,
+  resolveZoomForViewerSelection,
+} from "./viewerSelectionHelpers";
 
 export interface ViewerHighlightItem {
   id: string;
@@ -294,6 +301,11 @@ export default function DocumentViewer({
   const lastDocKeyRef = useRef<string>("");
   const loadedDocKeyRef = useRef<string | null>(null);
   const pendingTargetPageRef = useRef<number | null>(null);
+  const pendingTableScrollPageRef = useRef<number | null>(null);
+  const zoomRef = useRef<number>(100);
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
 
   // Helper to change page seamlessly
   const changeToPage = useCallback(
@@ -311,7 +323,9 @@ export default function DocumentViewer({
         isProgrammaticScrollRef.current = true;
         if (scrollTimeoutRef.current) clearTimeout(scrollTimeoutRef.current);
         requestAnimationFrame(() => {
-          pageRefs.current[clamped]?.scrollIntoView({ behavior: "smooth", block: "start" });
+          requestAnimationFrame(() => {
+            pageRefs.current[clamped]?.scrollIntoView({ behavior: "smooth", block: "start" });
+          });
         });
         scrollTimeoutRef.current = setTimeout(() => {
           isProgrammaticScrollRef.current = false;
@@ -322,6 +336,21 @@ export default function DocumentViewer({
       renderedSlot0Ref.current = clamped;
     },
     [numPages, currentDocKey]
+  );
+
+  // Navigate to a table row's target page in full-page zoom without bounding boxes
+  const navigateToTableFullPage = useCallback(
+    (pageNum: number) => {
+      setZoom(TABLE_FULL_PAGE_ZOOM);
+      if (zoomRef.current !== TABLE_FULL_PAGE_ZOOM || loadedDocKeyRef.current !== currentDocKey) {
+        pendingTableScrollPageRef.current = pageNum;
+        changeToPage(pageNum, false);
+      } else {
+        pendingTableScrollPageRef.current = null;
+        changeToPage(pageNum, true);
+      }
+    },
+    [changeToPage, currentDocKey]
   );
 
   // Slot render handlers
@@ -380,6 +409,7 @@ export default function DocumentViewer({
       lastDocKeyRef.current = currentDocKey;
       loadedDocKeyRef.current = null;
       lastCenteredFieldRef.current = null;
+      containerRef.current?.scrollTo({ top: 0, left: 0 });
       setIsLoading(true);
       setIsNotFound(false);
       setLoadError(null);
@@ -410,7 +440,15 @@ export default function DocumentViewer({
     const activeHlPage = activeFieldId
       ? allHighlights.find((h) => isHighlightActive(h))?.page
       : undefined;
-    const requestedP = pendingTargetPageRef.current || activeHlPage || targetPage?.page || 1;
+    const activeFieldPage = resolveViewerFieldPage(
+      activeFieldId,
+      fields,
+      isPibActive,
+      pibDoc.id,
+      currentDocCode
+    );
+    const requestedP =
+      pendingTargetPageRef.current || activeHlPage || activeFieldPage || targetPage?.page || 1;
     pendingTargetPageRef.current = null;
     const initialP = Math.min(Math.max(1, requestedP), loadedPages);
     setCurrentPage(initialP);
@@ -421,7 +459,9 @@ export default function DocumentViewer({
     renderedSlot0Ref.current = null;
     renderedSlot1Ref.current = null;
 
-    if (initialP > 1) {
+    if (pendingTableScrollPageRef.current !== null) {
+      pendingTableScrollPageRef.current = initialP;
+    } else if (initialP > 1) {
       isProgrammaticScrollRef.current = true;
       if (scrollTimeoutRef.current) clearTimeout(scrollTimeoutRef.current);
       scrollTimeoutRef.current = setTimeout(() => {
@@ -487,28 +527,22 @@ export default function DocumentViewer({
     }
   };
 
-  // 1. Header field highlights
+  // 1. Header field highlights (Table items are excluded even in grid mode)
   const headerHighlights = useMemo<ViewerHighlightItem[]>(() => {
-    return fields
-      .filter((f) => {
-        if (isPibActive) return true;
-        return !f.docCode || f.docCode.toUpperCase() === currentDocCode.toUpperCase();
-      })
-      .map((f) => {
-        const bbox = isPibActive ? f.pibBbox : f.supportingBbox;
-        const page = isPibActive ? f.pibPage : f.supportingPage;
-        return {
-          id: `hdr-${f.id}`,
-          fieldId: f.id,
-          number: f.number,
-          label: f.label,
-          bbox: bbox!,
-          page: bbox?.page ?? page ?? 1,
-          status: f.status,
-          isTableItem: false,
-        };
-      })
-      .filter((h) => Boolean(h.bbox));
+    return filterHeaderHighlightFields(fields, isPibActive, currentDocCode).map((f) => {
+      const bbox = isPibActive ? f.pibBbox : f.supportingBbox;
+      const page = isPibActive ? f.pibPage : f.supportingPage;
+      return {
+        id: `hdr-${f.id}`,
+        fieldId: f.id,
+        number: f.number,
+        label: f.label,
+        bbox: bbox!,
+        page: bbox?.page ?? page ?? 1,
+        status: f.status,
+        isTableItem: false,
+      };
+    });
   }, [fields, isPibActive, currentDocCode]);
 
   // In matching section, only header fields are matched and highlighted
@@ -574,7 +608,7 @@ export default function DocumentViewer({
     [allHighlights, isHighlightActive, safeTargetPage]
   );
 
-  // Navigate page and auto-zoom when activeFieldId or active document changes
+  // Navigate page and adjust zoom when activeFieldId or active document changes
   useEffect(() => {
     if (!activeFieldId || isNotFound) {
       lastCenteredFieldRef.current = null;
@@ -584,43 +618,46 @@ export default function DocumentViewer({
     if (targetFieldKey === lastCenteredFieldRef.current) return;
     lastCenteredFieldRef.current = targetFieldKey;
 
-    // If this is the initial default field selection on batch load, preserve 100% overview zoom
-    if (isInitialFieldRef.current) {
+    const isTableTarget = isActiveTableSelection(activeFieldId, fields);
+    const isInitialField = isInitialFieldRef.current;
+    if (isInitialField) {
       isInitialFieldRef.current = false;
-    } else {
-      // Auto-zoom to 160% optimal reading scale if not in comfortable range (140%-180%)
-      setZoom((prevZoom) => {
-        if (prevZoom < 140 || prevZoom > 180) {
-          return 160;
-        }
-        return prevZoom;
-      });
     }
 
-    const hl = allHighlights.find((h) => isHighlightActive(h));
-    if (hl && hl.page && typeof hl.page === "number" && !isNaN(hl.page)) {
-      changeToPage(hl.page, true);
-      return;
+    setZoom((prevZoom) =>
+      resolveZoomForViewerSelection({
+        isInitialField,
+        isTableSelection: isTableTarget,
+        prevZoom,
+      })
+    );
+
+    if (!isTableTarget) {
+      pendingTableScrollPageRef.current = null;
+      const hl = allHighlights.find((h) => isHighlightActive(h));
+      if (hl && hl.page && typeof hl.page === "number" && !isNaN(hl.page)) {
+        changeToPage(hl.page, true);
+        return;
+      }
     }
 
-    // Fallback: Field without bbox in fields list (match active document first)
-    const f =
-      fields.find(
-        (item) =>
-          item.id === activeFieldId &&
-          (isPibActive ||
-            !item.docCode ||
-            item.docCode.toUpperCase() === currentDocCode.toUpperCase())
-      ) || fields.find((item) => item.id === activeFieldId);
-    if (f) {
-      const pageFallback = isPibActive && pibDoc.id > 0 ? f.pibPage : f.supportingPage;
-      if (pageFallback && typeof pageFallback === "number" && !isNaN(pageFallback)) {
+    const pageFallback = resolveViewerFieldPage(
+      activeFieldId,
+      fields,
+      isPibActive,
+      pibDoc.id,
+      currentDocCode
+    );
+    if (pageFallback) {
+      if (isTableTarget) {
+        navigateToTableFullPage(pageFallback);
+      } else {
         changeToPage(pageFallback, true);
       }
     }
-  }, [activeFieldId, currentDocKey, isNotFound, isPibActive, pibDoc.id, currentDocCode, fields, allHighlights, isHighlightActive, changeToPage]);
+  }, [activeFieldId, currentDocKey, isNotFound, isPibActive, pibDoc.id, currentDocCode, fields, allHighlights, isHighlightActive, changeToPage, navigateToTableFullPage]);
 
-  // Center on highlight once page has switched to safeTargetPage or zoom scale has updated
+  // Center on Header highlight or scroll to Table page top once zoom/layout settles
   useEffect(() => {
     if (activeFieldId && safeTargetPage) {
       const hl = allHighlights.find((h) => isHighlightActive(h) && Number(h.page || 1) === safeTargetPage);
@@ -633,26 +670,55 @@ export default function DocumentViewer({
         return () => clearTimeout(timer);
       }
     }
-  }, [activeFieldId, safeTargetPage, zoom, allHighlights, isHighlightActive, scrollToHighlight]);
 
-  // Handle explicit target page navigation (e.g. from line items card click)
+    if (
+      pendingTableScrollPageRef.current !== null &&
+      loadedDocKeyRef.current === currentDocKey &&
+      numPages &&
+      zoom === TABLE_FULL_PAGE_ZOOM
+    ) {
+      const targetP = Math.min(Math.max(1, pendingTableScrollPageRef.current), numPages);
+      isProgrammaticScrollRef.current = true;
+      if (scrollTimeoutRef.current) clearTimeout(scrollTimeoutRef.current);
+      scrollTimeoutRef.current = setTimeout(() => {
+        isProgrammaticScrollRef.current = false;
+      }, 800);
+      const timer = setTimeout(() => {
+        pendingTableScrollPageRef.current = null;
+        requestAnimationFrame(() => {
+          pageRefs.current[targetP]?.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+      }, 80);
+      return () => clearTimeout(timer);
+    }
+  }, [activeFieldId, safeTargetPage, zoom, numPages, currentDocKey, allHighlights, isHighlightActive, scrollToHighlight]);
+
+  // Handle explicit target page navigation (e.g. from header/table row click)
   useEffect(() => {
     if (targetPage && targetPage.page && targetPage.timestamp !== lastTargetTimestampRef.current) {
       lastTargetTimestampRef.current = targetPage.timestamp;
       isInitialFieldRef.current = false;
+
+      if (isActiveTableSelection(activeFieldId, fields)) {
+        navigateToTableFullPage(targetPage.page);
+        return;
+      }
+
+      pendingTableScrollPageRef.current = null;
       changeToPage(targetPage.page, true);
 
       // User explicit click: ensure optimal auto-zoom
       if (activeFieldId) {
-        setZoom((prevZoom) => {
-          if (prevZoom < 140 || prevZoom > 180) {
-            return 160;
-          }
-          return prevZoom;
-        });
+        setZoom((prevZoom) =>
+          resolveZoomForViewerSelection({
+            isInitialField: false,
+            isTableSelection: false,
+            prevZoom,
+          })
+        );
       }
     }
-  }, [targetPage, changeToPage, activeFieldId]);
+  }, [targetPage, changeToPage, navigateToTableFullPage, activeFieldId, fields]);
 
   // Render bounding box highlights overlay for a given page number
   const renderHighlightsOverlay = (pageNumber: number) => {

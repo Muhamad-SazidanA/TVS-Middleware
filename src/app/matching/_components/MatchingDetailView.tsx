@@ -43,6 +43,7 @@ import type {
   Stage1BlSummaryRowModel,
 } from "./detailTypes";
 import { doesStage1ItemRowBelongToDoc } from "./Stage1LineItemsTables";
+import { buildStage1ViewerItemFields } from "./viewerSelectionHelpers";
 import { buildBatchChangeLogs } from "~/utils/changeLogBuilder";
 import type { DbEquivalencyGroup } from "~/utils/valueEquivalency";
 import {
@@ -590,50 +591,8 @@ export default function MatchingDetailView({
             })
           )
       );
-      const itemHighlights = stage1ItemRows.flatMap((row) =>
-        STAGE1_DOC_ORDER.map((docCode) => ({
-          docCode,
-          side: docCode === "Invoice" ? row.invoice : docCode === "PL" ? row.pl : row.bl,
-        }))
-          .filter(({ docCode, side }) => side.present && (docCode !== "BL" || row.blApplicable))
-          .map(
-            ({ docCode, side }): ComparisonFieldModel => ({
-              id: row.id,
-              number: `T#${row.number}`,
-              label: `Baris #${row.number}`,
-              fieldName: row.id,
-              docCode,
-              status: row.status,
-              isManualConfirmed: row.isManualConfirmed,
-              pibValue: "",
-              supportingValue: side.values.spesifikasi !== "-" ? side.values.spesifikasi : side.values.namaKomoditi,
-              supportingPage: side.page,
-              supportingBbox: side.bbox,
-              supportingDetailId: side.detailId,
-              matchReason: row.matchReason,
-            })
-          )
-      );
-      const blSummaryHighlights = stage1BlSummaryRows
-        .filter((sr) => sr.bl.present)
-        .map(
-          (sr): ComparisonFieldModel => ({
-            id: sr.id,
-            number: `BL#${sr.number}`,
-            label: `B/L Summary #${sr.number}`,
-            fieldName: sr.id,
-            docCode: "BL",
-            status: sr.status,
-            isManualConfirmed: sr.isManualConfirmed,
-            pibValue: "",
-            supportingValue: sr.bl.values.namaKomoditi,
-            supportingPage: sr.bl.page,
-            supportingBbox: sr.bl.bbox,
-            supportingDetailId: sr.bl.detailId,
-            matchReason: sr.matchReason,
-          })
-        );
-      return [...headerHighlights, ...itemHighlights, ...blSummaryHighlights];
+      const tableHighlights = buildStage1ViewerItemFields(stage1ItemRows, stage1BlSummaryRows);
+      return [...headerHighlights, ...tableHighlights];
     }
     return comparisonGroups.flatMap((g) => g.fields);
   }, [isStage1Mode, stage1Rows, stage1ItemRows, stage1BlSummaryRows, comparisonGroups]);
