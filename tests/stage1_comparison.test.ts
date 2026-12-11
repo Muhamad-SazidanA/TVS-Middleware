@@ -1361,19 +1361,24 @@ test("Nanonets filter and detailAdapter infer multi-page table coordinates when 
     { label: "Identitas_Pembeli", ocr_text: "PT USC", xmin: 244, xmax: 1059, ymin: 452, ymax: 639, type: "field" },
     { label: "Vessel_Name", ocr_text: "ASL TRINITY", xmin: 245, xmax: 451, ymin: 1012, ymax: 1045, type: "field" },
     { label: "Marks_Number", ocr_text: "USC MARK", xmin: 208, xmax: 796, ymin: 1309, ymax: 1945, type: "field" },
+    { label: "Incoterms_Lokasi", ocr_text: "CIF", xmin: 1947, xmax: 2006, ymin: 1349, ymax: 1378, type: "field" },
+    { label: "Jumlah_Coil", ocr_text: "118", xmin: 520, xmax: 558, ymin: 1459, ymax: 1486, type: "field" },
     { label: "Gross_Weight", ocr_text: "1,053.689", xmin: 735, xmax: 901, ymin: 1450, ymax: 1484, type: "field" },
     { label: "Net_Weight", ocr_text: "1,045.140", xmin: 1745, xmax: 1912, ymin: 1452, ymax: 1485, type: "field" },
+    { label: "Mata_Uang", ocr_text: "USD", xmin: 2122, xmax: 2175, ymin: 1640, ymax: 1673, type: "field" },
     { label: "Nilai_Total_Invoice", ocr_text: "919,989.49", xmin: 2190, xmax: 2379, ymin: 1639, ymax: 1673, type: "field" },
   ];
   const cells: Array<Record<string, unknown>> = [];
-  for (let r = 1; r <= 30; r++) {
+  for (let r = 1; r <= 37; r++) {
     const isPage3Row = r >= 29;
-    const yPx = isPage3Row ? 450 + (r - 29) * 140 : 486 + (r - 1) * 90;
+    const yPx = isPage3Row ? 450 + (r - 29) * 105 : 486 + (r - 1) * 90;
     cells.push(
       { row: r, col: 1, label: "Spesifikasi", text: `SPEC-${r}`, xmin: 169, xmax: 315, ymin: yPx, ymax: yPx + 35 },
-      { row: r, col: 2, label: "Gross_Weight", text: `${10 + r}.000`, xmin: 787, xmax: 897, ymin: yPx, ymax: yPx + 35 },
-      { row: r, col: 3, label: "Net_Weight", text: `${9 + r}.500`, xmin: 1797, xmax: 1909, ymin: yPx, ymax: yPx + 35 },
-      { row: r, col: 4, label: "Nama_Komoditi", text: "COLD ROLLED COIL", xmin: 167, xmax: 472, ymin: 438, ymax: 480 }
+      { row: r, col: 2, label: "Jumlah_Coil_Table", text: "3", xmin: 540, xmax: 558, ymin: yPx, ymax: yPx + 35 },
+      { row: r, col: 3, label: "Gross_Weight", text: `${10 + r}.000`, xmin: 787, xmax: 897, ymin: yPx, ymax: yPx + 35 },
+      { row: r, col: 4, label: "Net_Weight", text: `${9 + r}.500`, xmin: 1797, xmax: 1909, ymin: yPx, ymax: yPx + 35 },
+      { row: r, col: 5, label: "Nilai_Barang", text: "10,000.00", xmin: 2211, xmax: 2375, ymin: yPx, ymax: yPx + 35 },
+      { row: r, col: 6, label: "Nama_Komoditi", text: "COLD ROLLED COIL", xmin: 167, xmax: 472, ymin: 438, ymax: 480 }
     );
   }
   const flatWebhook = {
@@ -1384,14 +1389,26 @@ test("Nanonets filter and detailAdapter infer multi-page table coordinates when 
   };
 
   const filtered = filterCategoryData(flatWebhook, "Invoice");
-  assert.equal(filtered.table.length, 30);
-  // Rows 0..27 -> Page 2 (0-based 1), Rows 28..29 -> Page 3 (0-based 2)
+  assert.equal(filtered.table.length, 37);
+  // Rows 0..27 -> Page 2 (0-based 1), Rows 28..36 -> Page 3 (0-based 2)
   assert.equal(filtered.tableCoordinates?.[0]?.Spesifikasi?.page, 1);
   assert.equal(filtered.tableCoordinates?.[27]?.Spesifikasi?.page, 1);
   assert.equal(filtered.tableCoordinates?.[28]?.Spesifikasi?.page, 2);
-  assert.equal(filtered.tableCoordinates?.[29]?.Spesifikasi?.page, 2);
+  assert.equal(filtered.tableCoordinates?.[36]?.Spesifikasi?.page, 2);
+  // Post-table summary header fields move to Page 3 (0-based 2) while Page-1 headers stay at Page 1 (0)
+  assert.equal(filtered.coordinates?.Gross_Weight?.page, 2);
+  assert.equal(filtered.coordinates?.Net_Weight?.page, 2);
+  assert.equal(filtered.coordinates?.Jumlah_Coil?.page, 2);
+  assert.equal(filtered.coordinates?.Mata_Uang?.page, 2);
+  assert.equal(filtered.coordinates?.Nilai_Total_Invoice?.page, 2);
+  assert.equal(filtered.coordinates?.Incoterms_Lokasi?.page, 0);
+  assert.equal(filtered.coordinates?.Marks_Number?.page, 0);
+  assert.equal(filtered.coordinates?.Identitas_Pembeli?.page, 0);
 
-  // 2. Legacy saved DB batch whose tableCoordinates were flattened to page: 0 recovers Hal. 2 & Hal. 3 at runtime
+  // 2. Legacy saved DB batch whose coordinates & tableCoordinates were flattened to page: 0 recovers Hal. 2 & Hal. 3 at runtime
+  const flattenedCoords = Object.fromEntries(
+    Object.entries(filtered.coordinates || {}).map(([k, v]) => [k, { ...v, page: 0 }])
+  );
   const legacySavedBatch = {
     id: "9906",
     totalFile: 3,
@@ -1403,7 +1420,7 @@ test("Nanonets filter and detailAdapter infer multi-page table coordinates when 
           ocrPending: false,
           fields: filtered.fields,
           table: filtered.table,
-          coordinates: filtered.coordinates,
+          coordinates: flattenedCoords,
           tableCoordinates: (filtered.tableCoordinates || []).map((row) =>
             Object.fromEntries(
               Object.entries(row).map(([k, v]) => [k, { ...v, page: 0 }])
@@ -1416,10 +1433,14 @@ test("Nanonets filter and detailAdapter infer multi-page table coordinates when 
         fileType: "Packing List",
         isi: JSON.stringify({
           ocrPending: false,
-          fields: {},
+          fields: filtered.fields,
           table: filtered.table,
-          coordinates: filtered.coordinates,
-          tableCoordinates: filtered.tableCoordinates,
+          coordinates: flattenedCoords,
+          tableCoordinates: (filtered.tableCoordinates || []).map((row) =>
+            Object.fromEntries(
+              Object.entries(row).map(([k, v]) => [k, { ...v, page: 0 }])
+            )
+          ),
         }),
       },
       { id: 3, fileType: "Bill of Lading", isi: JSON.stringify({ ocrPending: false, fields: {}, table: [] }) },
@@ -1429,6 +1450,14 @@ test("Nanonets filter and detailAdapter infer multi-page table coordinates when 
   assert.equal(evalLegacy.stage1ItemRows?.[0]?.invoice.page, 2);
   assert.equal(evalLegacy.stage1ItemRows?.[28]?.invoice.page, 3);
   assert.equal(evalLegacy.stage1ItemRows?.[28]?.invoice.bbox?.page, 3);
+  const legacyHdrByField = Object.fromEntries((evalLegacy.stage1Rows || []).map((r) => [r.fieldName, r]));
+  assert.equal(legacyHdrByField.Gross_Weight?.cells.Invoice.page, 3);
+  assert.equal(legacyHdrByField.Gross_Weight?.cells.PL.page, 3);
+  assert.equal(legacyHdrByField.Net_Weight?.cells.Invoice.page, 3);
+  assert.equal(legacyHdrByField.Jumlah_Coil?.cells.Invoice.page, 3);
+  assert.equal(legacyHdrByField.Nilai_Total_Invoice?.cells.Invoice.page, 3);
+  assert.equal(legacyHdrByField.Incoterms_Lokasi?.cells.Invoice.page, 1);
+  assert.equal(legacyHdrByField.Marks_Number?.cells.Invoice.page, 1);
 
   // 3. In-page table start (no header collision) stays Page 1 (0) before Y-wrap, then moves to Page 2 (1)
   const akCoords = {

@@ -84,14 +84,34 @@ function getTableRowAnchorY(rowCoords: Record<string, NormalizedBoxCoord> | unde
   return Math.min(...target.map(([, c]) => c.ymin));
 }
 
+const SUMMARY_HEADER_FIELD_RE =
+  /^(gross_weight|net_weight|jumlah_coil|total_jumlah_berat|berat_kotor|berat_bersih|nilai_total_invoice|mata_uang|valuta|nilai_pabean|total_gross_weight|total_net_weight)$/;
+
+function normHeaderCoordKey(key: string): string {
+  return key
+    .toLowerCase()
+    .replace(/_action$/i, "")
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_|_$/g, "");
+}
+
+function boxesOverlapX(a: NormalizedBoxCoord, b: NormalizedBoxCoord, pad = 0.06): boolean {
+  return a.xmin < b.xmax + pad && a.xmax > b.xmin - pad;
+}
+
 /**
- * Infers missing 0-based PDF page indices for normalized OCR `tableCoordinates` when
- * Nanonets omits per-page markers (e.g. flat webhook payloads with all pages collapsed to `page: 0`):
+ * Infers missing 0-based PDF page indices for normalized OCR `tableCoordinates` and
+ * post-table summary header `coordinates` when Nanonets omits per-page markers (e.g.
+ * flat webhook payloads with all pages collapsed to `page: 0`):
  * 1. Detects page breaks between consecutive table rows when vertical `ymin` resets upward
  *    from the bottom half (`prevY > 0.50`) back toward the top (`currY < prevY - 0.25`).
  * 2. Shifts the starting page to Page 2 (`page: 1`) when Page-1 header field boxes collide
  *    in 2D (`>= 3` distinct header fields) with the initial table slice, proving the table
  *    begins on a subsequent page rather than on Cover/Page 1.
+ * 3. When a Page-2+ wrapped table ends above the bottom margin (`lastSliceMaxY < 0.85`),
+ *    assigns `lastTablePage` to compact summary/total header fields (`Gross_Weight`,
+ *    `Net_Weight`, `Jumlah_Coil`, `Nilai_Total_Invoice`, `Mata_Uang`, etc.) that sit in
+ *    the post-table total band and overlap Page-1 blocks or align with summary table columns.
  *
  * Returns inputs unchanged when any valid table box already specifies `page > 0`.
  */
@@ -176,8 +196,77 @@ export function inferMultiPageCoordinates(
     return updatedRow;
   });
 
+  const lastTablePage = baseStartOffset + wrapOffset;
+  let nextCoordinates = coordinates;
+
+  if (baseStartOffset >= 1 && lastTablePage >= 1) {
+    const lastSliceCells: Array<[string, NormalizedBoxCoord]> = [];
+    let lastSliceMaxY = 0;
+
+    for (let i = 0; i < nextTableCoordinates.length; i++) {
+      if (baseStartOffset + (rowWrapOffsets[i] ?? 0) === lastTablePage) {
+        for (const [colKey, box] of Object.entries(nextTableCoordinates[i] || {})) {
+          if (!colKey.toLowerCase().includes("komoditi") && isValidNormalizedBox(box)) {
+            lastSliceCells.push([colKey, box]);
+            if (box.ymax > lastSliceMaxY) {
+              lastSliceMaxY = box.ymax;
+            }
+          }
+        }
+      }
+    }
+
+    if (lastSliceMaxY > 0 && lastSliceMaxY < 0.85) {
+      const page0Headers = Object.entries(coordinates || {}).filter(
+        ([, c]) => isValidNormalizedBox(c) && Number(c.page ?? 0) === 0
+      );
+      const totalColBoxes = lastSliceCells
+        .filter(([colKey]) => /coil|weight|berat|nilai|amount|harga|price|total/i.test(colKey))
+        .map(([, box]) => box);
+
+      const postTableCands = page0Headers.filter(([key, hBox]) => {
+        if (!SUMMARY_HEADER_FIELD_RE.test(normHeaderCoordKey(key))) return false;
+        if (hBox.ymax - hBox.ymin > 0.06) return false;
+        if (hBox.ymin < lastSliceMaxY - 0.01 || hBox.ymin > lastSliceMaxY + 0.16) return false;
+        const collidesTallPage1 = page0Headers.some(
+          ([otherKey, otherBox]) =>
+            otherKey !== key &&
+            otherBox.ymax - otherBox.ymin >= 0.08 &&
+            boxesOverlap2D(hBox, otherBox)
+        );
+        const alignsTotalCol = totalColBoxes.some((tb) => boxesOverlapX(hBox, tb, 0.06));
+        return collidesTallPage1 || alignsTotalCol;
+      });
+
+      if (postTableCands.length > 0) {
+        const candYs = postTableCands.map(([, box]) => box.ymin);
+        const directKeys = new Set(postTableCands.map(([k]) => k));
+        const movedKeys = new Set<string>();
+
+        for (const [key, hBox] of page0Headers) {
+          if (!SUMMARY_HEADER_FIELD_RE.test(normHeaderCoordKey(key))) continue;
+          if (hBox.ymax - hBox.ymin > 0.06) continue;
+          if (hBox.ymin < lastSliceMaxY - 0.01 || hBox.ymin > lastSliceMaxY + 0.16) continue;
+          if (directKeys.has(key) || candYs.some((cy) => Math.abs(hBox.ymin - cy) <= 0.025)) {
+            movedKeys.add(key);
+          }
+        }
+
+        if (movedKeys.size > 0) {
+          nextCoordinates = { ...coordinates };
+          for (const key of movedKeys) {
+            const orig = coordinates[key];
+            if (orig) {
+              nextCoordinates[key] = { ...orig, page: lastTablePage };
+            }
+          }
+        }
+      }
+    }
+  }
+
   return {
-    coordinates,
+    coordinates: nextCoordinates,
     tableCoordinates: nextTableCoordinates,
     inferred: true,
   };
@@ -327,7 +416,6 @@ export function filterCategoryData(webhookBody: any, categoryTitle?: string): {
         fields[label] = `${existing}\n${textVal}`;
       }
       if (
-        !coordinates[label] &&
         pred.xmin !== undefined &&
         pred.ymin !== undefined &&
         pred.xmax !== undefined &&
@@ -342,7 +430,14 @@ export function filterCategoryData(webhookBody: any, categoryTitle?: string): {
           page: predPage ?? 0,
         });
         if (!(coord.xmin === 0 && coord.ymin === 0 && coord.xmax === 0 && coord.ymax === 0)) {
-          coordinates[label] = coord;
+          const existingCoord = coordinates[label];
+          if (
+            !existingCoord ||
+            coord.page < Number(existingCoord.page ?? 0) ||
+            (coord.page === Number(existingCoord.page ?? 0) && coord.ymin < existingCoord.ymin)
+          ) {
+            coordinates[label] = coord;
+          }
         }
       }
     } else if (type === "table" && Array.isArray(pred.cells)) {
