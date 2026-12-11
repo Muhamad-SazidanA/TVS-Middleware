@@ -137,6 +137,23 @@ export async function POST(req: Request) {
 
     console.log(`[Webhook] Matched detailBatch id=${detail.id}, batchId=${detail.batchId}, fileType=${detail.fileType}`);
 
+    const hasExplicitPage = Boolean(
+      body?.result?.page !== undefined ||
+        (Array.isArray(body?.result) &&
+          body.result.some(
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            (e: any) =>
+              e?.page !== undefined ||
+              e?.page_no !== undefined ||
+              (Array.isArray(e?.prediction) &&
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                e.prediction.some((p: any) => p?.page !== undefined || p?.page_no !== undefined))
+          )) ||
+        (Array.isArray(body?.result?.prediction) &&
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          body.result.prediction.some((p: any) => p?.page !== undefined || p?.page_no !== undefined))
+    );
+
     // STEP 3 LOG: Webhook Event Received for file
     await createBatchLog({
       batchId: detail.batchId,
@@ -146,7 +163,17 @@ export async function POST(req: Request) {
       title: `Webhook Callback Diterima: ${detail.fileType}`,
       message: `Menerima payload callback dari Nanonets OCR untuk dokumen "${detail.fileType}" (ID: ${detail.fileId}).`,
       fileType: detail.fileType,
-      details: { detailId: detail.id, fileId: detail.fileId, candidateIds },
+      details: {
+        detailId: detail.id,
+        fileId: detail.fileId,
+        candidateIds,
+        payloadShape: Array.isArray(body?.result)
+          ? `result[${body.result.length}]`
+          : body?.result
+          ? "resultObj"
+          : "other",
+        hasExplicitPage,
+      },
     });
 
     // 4. Filter prediction according to detail.fileType

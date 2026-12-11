@@ -47,6 +47,7 @@ import {
   resolveStage1Kuncian,
   type Stage1KuncianResolutionResult,
 } from "~/utils/stageLocks";
+import { inferMultiPageCoordinates, type NormalizedBoxCoord } from "~/utils/nanonetsFilter";
 
 // Bounded proportional padding expansion algorithm for OCR boxes
 export function expandBboxPadding(
@@ -200,11 +201,20 @@ export function parseDocumentIsi(
       }
     }
 
+    const rawCoords = (p.coordinates || {}) as Record<string, NormalizedBoxCoord>;
+    const rawTableCoords = Array.isArray(p.tableCoordinates)
+      ? (p.tableCoordinates as Array<Record<string, NormalizedBoxCoord>>)
+      : [];
+    const inferredPages =
+      rawTableCoords.length > 0
+        ? inferMultiPageCoordinates(rawCoords, rawTableCoords)
+        : { coordinates: rawCoords, tableCoordinates: rawTableCoords };
+
     return {
       fields,
       table,
-      coordinates: p.coordinates || {},
-      tableCoordinates: Array.isArray(p.tableCoordinates) ? p.tableCoordinates : [],
+      coordinates: inferredPages.coordinates,
+      tableCoordinates: inferredPages.tableCoordinates,
       manualEdits: p.manualEdits || {},
       manualNotes: Array.isArray(p.manualNotes) ? p.manualNotes : [],
       manualMatches: p.manualMatches || {},

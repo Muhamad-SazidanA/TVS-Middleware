@@ -9,7 +9,10 @@ import {
   matchesStage1HeaderSearch,
   matchesStage1StatusKeyword,
 } from "../src/app/matching/_components/detailAdapter";
-import { filterCategoryData } from "../src/utils/nanonetsFilter";
+import {
+  filterCategoryData,
+  inferMultiPageCoordinates,
+} from "../src/utils/nanonetsFilter";
 import { STAGE1_FIELD_DEFS, STAGE1_TABLE_DEFS, getStage1TableColsForDoc } from "../src/utils/stage1Config";
 import {
   buildPersistedStage1LockPayload,
@@ -1348,4 +1351,108 @@ test("Stage 1 search matches status keywords without match/mismatch collision an
   assert.equal(matchesStage1HeaderSearch(rowGw, "rina"), true);
   assert.equal(matchesStage1HeaderSearch(rowPort, "data action"), true);
   assert.equal(matchesStage1HeaderSearch(rowBl, "kunci-khusus", "kunci-khusus"), true);
+});
+
+test("Nanonets filter and detailAdapter infer multi-page table coordinates when webhook omits page metadata", () => {
+  // 1. Flat Nanonets webhook payload (single result, no page key on fields/cells) where
+  //    table rows 1..28 collide with Page-1 header fields and row 29..30 wrap vertically to Page 3.
+  const page1Headers = [
+    { label: "Identitas_Penjual", ocr_text: "Marubeni", xmin: 482, xmax: 2154, ymin: 102, ymax: 199, type: "field" },
+    { label: "Identitas_Pembeli", ocr_text: "PT USC", xmin: 244, xmax: 1059, ymin: 452, ymax: 639, type: "field" },
+    { label: "Vessel_Name", ocr_text: "ASL TRINITY", xmin: 245, xmax: 451, ymin: 1012, ymax: 1045, type: "field" },
+    { label: "Marks_Number", ocr_text: "USC MARK", xmin: 208, xmax: 796, ymin: 1309, ymax: 1945, type: "field" },
+    { label: "Gross_Weight", ocr_text: "1,053.689", xmin: 735, xmax: 901, ymin: 1450, ymax: 1484, type: "field" },
+    { label: "Net_Weight", ocr_text: "1,045.140", xmin: 1745, xmax: 1912, ymin: 1452, ymax: 1485, type: "field" },
+    { label: "Nilai_Total_Invoice", ocr_text: "919,989.49", xmin: 2190, xmax: 2379, ymin: 1639, ymax: 1673, type: "field" },
+  ];
+  const cells: Array<Record<string, unknown>> = [];
+  for (let r = 1; r <= 30; r++) {
+    const isPage3Row = r >= 29;
+    const yPx = isPage3Row ? 450 + (r - 29) * 140 : 486 + (r - 1) * 90;
+    cells.push(
+      { row: r, col: 1, label: "Spesifikasi", text: `SPEC-${r}`, xmin: 169, xmax: 315, ymin: yPx, ymax: yPx + 35 },
+      { row: r, col: 2, label: "Gross_Weight", text: `${10 + r}.000`, xmin: 787, xmax: 897, ymin: yPx, ymax: yPx + 35 },
+      { row: r, col: 3, label: "Net_Weight", text: `${9 + r}.500`, xmin: 1797, xmax: 1909, ymin: yPx, ymax: yPx + 35 },
+      { row: r, col: 4, label: "Nama_Komoditi", text: "COLD ROLLED COIL", xmin: 167, xmax: 472, ymin: 438, ymax: 480 }
+    );
+  }
+  const flatWebhook = {
+    result: {
+      request_file_id: "req-flat-multipage",
+      prediction: [...page1Headers, { label: "table", type: "table", xmin: 167, xmax: 2379, ymin: 438, ymax: 3254, cells }],
+    },
+  };
+
+  const filtered = filterCategoryData(flatWebhook, "Invoice");
+  assert.equal(filtered.table.length, 30);
+  // Rows 0..27 -> Page 2 (0-based 1), Rows 28..29 -> Page 3 (0-based 2)
+  assert.equal(filtered.tableCoordinates?.[0]?.Spesifikasi?.page, 1);
+  assert.equal(filtered.tableCoordinates?.[27]?.Spesifikasi?.page, 1);
+  assert.equal(filtered.tableCoordinates?.[28]?.Spesifikasi?.page, 2);
+  assert.equal(filtered.tableCoordinates?.[29]?.Spesifikasi?.page, 2);
+
+  // 2. Legacy saved DB batch whose tableCoordinates were flattened to page: 0 recovers Hal. 2 & Hal. 3 at runtime
+  const legacySavedBatch = {
+    id: "9906",
+    totalFile: 3,
+    details: [
+      {
+        id: 1,
+        fileType: "Invoice",
+        isi: JSON.stringify({
+          ocrPending: false,
+          fields: filtered.fields,
+          table: filtered.table,
+          coordinates: filtered.coordinates,
+          tableCoordinates: (filtered.tableCoordinates || []).map((row) =>
+            Object.fromEntries(
+              Object.entries(row).map(([k, v]) => [k, { ...v, page: 0 }])
+            )
+          ),
+        }),
+      },
+      {
+        id: 2,
+        fileType: "Packing List",
+        isi: JSON.stringify({
+          ocrPending: false,
+          fields: {},
+          table: filtered.table,
+          coordinates: filtered.coordinates,
+          tableCoordinates: filtered.tableCoordinates,
+        }),
+      },
+      { id: 3, fileType: "Bill of Lading", isi: JSON.stringify({ ocrPending: false, fields: {}, table: [] }) },
+    ],
+  };
+  const evalLegacy = evaluateBatchComparison(legacySavedBatch, [], []);
+  assert.equal(evalLegacy.stage1ItemRows?.[0]?.invoice.page, 2);
+  assert.equal(evalLegacy.stage1ItemRows?.[28]?.invoice.page, 3);
+  assert.equal(evalLegacy.stage1ItemRows?.[28]?.invoice.bbox?.page, 3);
+
+  // 3. In-page table start (no header collision) stays Page 1 (0) before Y-wrap, then moves to Page 2 (1)
+  const akCoords = {
+    Nama_Exporter_Shipper: { xmin: 0.08, ymin: 0.13, xmax: 0.48, ymax: 0.17, page: 0 },
+    Nama_Consignee: { xmin: 0.08, ymin: 0.24, xmax: 0.45, ymax: 0.29, page: 0 },
+    Nama_Pelabuhan_Bongkar: { xmin: 0.20, ymin: 0.40, xmax: 0.33, ymax: 0.41, page: 0 },
+  };
+  const akTableCoords = [
+    { HS_Code: { xmin: 0.35, ymin: 0.49, xmax: 0.40, ymax: 0.50, page: 0 } },
+    { HS_Code: { xmin: 0.35, ymin: 0.58, xmax: 0.40, ymax: 0.59, page: 0 } },
+    { HS_Code: { xmin: 0.35, ymin: 0.26, xmax: 0.40, ymax: 0.27, page: 0 } },
+  ];
+  const akInferred = inferMultiPageCoordinates(akCoords, akTableCoords);
+  assert.equal(akInferred.inferred, true);
+  assert.equal(akInferred.tableCoordinates[0]?.HS_Code?.page, 0);
+  assert.equal(akInferred.tableCoordinates[1]?.HS_Code?.page, 0);
+  assert.equal(akInferred.tableCoordinates[2]?.HS_Code?.page, 1);
+
+  // 4. Explicit page_no metadata in result/prediction is preserved untouched
+  const explicitPayload = {
+    result: [
+      { page_no: 2, prediction: [{ label: "No_SC", type: "field", ocr_text: "SC-9", xmin: 100, xmax: 300, ymin: 400, ymax: 440 }] },
+    ],
+  };
+  const explicitRes = filterCategoryData(explicitPayload, "Invoice");
+  assert.equal(explicitRes.coordinates?.No_SC?.page, 2);
 });

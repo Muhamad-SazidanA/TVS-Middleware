@@ -44,6 +44,145 @@ function norm(s: string) {
   return s.toLowerCase().replace(/_/g, " ").replace(/\./g, "").trim();
 }
 
+export interface NormalizedBoxCoord {
+  xmin: number;
+  ymin: number;
+  xmax: number;
+  ymax: number;
+  page?: number;
+}
+
+function parsePageIndex(raw: unknown): number | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const obj = raw as Record<string, unknown>;
+  for (const key of ["page", "page_no", "page_number", "pageNumber", "page_index", "pageIndex"]) {
+    const val = obj[key];
+    if (val !== undefined && val !== null && String(val).trim() !== "") {
+      const n = Number(val);
+      if (Number.isFinite(n) && n >= 0) return Math.floor(n);
+    }
+  }
+  return undefined;
+}
+
+function isValidNormalizedBox(c?: NormalizedBoxCoord | null): c is NormalizedBoxCoord {
+  if (!c) return false;
+  if (c.xmin === 0 && c.ymin === 0 && c.xmax === 0 && c.ymax === 0) return false;
+  return c.xmax > c.xmin && c.ymax > c.ymin;
+}
+
+function boxesOverlap2D(a: NormalizedBoxCoord, b: NormalizedBoxCoord): boolean {
+  return a.xmin < b.xmax && a.xmax > b.xmin && a.ymin < b.ymax && a.ymax > b.ymin;
+}
+
+function getTableRowAnchorY(rowCoords: Record<string, NormalizedBoxCoord> | undefined): number | null {
+  if (!rowCoords) return null;
+  const validEntries = Object.entries(rowCoords).filter(([, c]) => isValidNormalizedBox(c));
+  if (validEntries.length === 0) return null;
+  const cellEntries = validEntries.filter(([k]) => !k.toLowerCase().includes("komoditi"));
+  const target = cellEntries.length > 0 ? cellEntries : validEntries;
+  return Math.min(...target.map(([, c]) => c.ymin));
+}
+
+/**
+ * Infers missing 0-based PDF page indices for normalized OCR `tableCoordinates` when
+ * Nanonets omits per-page markers (e.g. flat webhook payloads with all pages collapsed to `page: 0`):
+ * 1. Detects page breaks between consecutive table rows when vertical `ymin` resets upward
+ *    from the bottom half (`prevY > 0.50`) back toward the top (`currY < prevY - 0.25`).
+ * 2. Shifts the starting page to Page 2 (`page: 1`) when Page-1 header field boxes collide
+ *    in 2D (`>= 3` distinct header fields) with the initial table slice, proving the table
+ *    begins on a subsequent page rather than on Cover/Page 1.
+ *
+ * Returns inputs unchanged when any valid table box already specifies `page > 0`.
+ */
+export function inferMultiPageCoordinates(
+  coordinates: Record<string, NormalizedBoxCoord> = {},
+  tableCoordinates: Array<Record<string, NormalizedBoxCoord>> = []
+): {
+  coordinates: Record<string, NormalizedBoxCoord>;
+  tableCoordinates: Array<Record<string, NormalizedBoxCoord>>;
+  inferred: boolean;
+} {
+  if (!Array.isArray(tableCoordinates) || tableCoordinates.length === 0) {
+    return { coordinates, tableCoordinates, inferred: false };
+  }
+
+  let hasExplicitMultiPage = false;
+  for (const row of tableCoordinates) {
+    for (const c of Object.values(row || {})) {
+      if (isValidNormalizedBox(c) && Number(c.page ?? 0) > 0) {
+        hasExplicitMultiPage = true;
+        break;
+      }
+    }
+    if (hasExplicitMultiPage) break;
+  }
+
+  if (hasExplicitMultiPage) {
+    return { coordinates, tableCoordinates, inferred: false };
+  }
+
+  const rowWrapOffsets: number[] = [];
+  const slice0CellBoxes: NormalizedBoxCoord[] = [];
+  let wrapOffset = 0;
+  let prevRowY: number | null = null;
+
+  for (let i = 0; i < tableCoordinates.length; i++) {
+    const row = tableCoordinates[i] || {};
+    const anchorY = getTableRowAnchorY(row);
+    if (anchorY !== null) {
+      if (prevRowY !== null && prevRowY > 0.50 && anchorY < prevRowY - 0.25) {
+        wrapOffset += 1;
+      }
+      prevRowY = anchorY;
+    }
+    rowWrapOffsets.push(wrapOffset);
+
+    if (wrapOffset === 0) {
+      for (const [colKey, box] of Object.entries(row)) {
+        if (!colKey.toLowerCase().includes("komoditi") && isValidNormalizedBox(box)) {
+          slice0CellBoxes.push(box);
+        }
+      }
+    }
+  }
+
+  let overlappingHeaderCount = 0;
+  if (slice0CellBoxes.length > 0) {
+    for (const hBox of Object.values(coordinates || {})) {
+      if (!isValidNormalizedBox(hBox) || Number(hBox.page ?? 0) !== 0) continue;
+      if (slice0CellBoxes.some((cellBox) => boxesOverlap2D(hBox, cellBox))) {
+        overlappingHeaderCount += 1;
+      }
+    }
+  }
+
+  const baseStartOffset = overlappingHeaderCount >= 3 ? 1 : 0;
+  if (baseStartOffset === 0 && wrapOffset === 0) {
+    return { coordinates, tableCoordinates, inferred: false };
+  }
+
+  const nextTableCoordinates = tableCoordinates.map((row, idx) => {
+    const pageForRow = baseStartOffset + (rowWrapOffsets[idx] ?? 0);
+    const updatedRow: Record<string, NormalizedBoxCoord> = {};
+    for (const [k, c] of Object.entries(row || {})) {
+      if (!c) continue;
+      const existingPage = c.page ?? 0;
+      updatedRow[k] = {
+        ...c,
+        page: isValidNormalizedBox(c) ? pageForRow : existingPage,
+      };
+    }
+    return updatedRow;
+  });
+
+  return {
+    coordinates,
+    tableCoordinates: nextTableCoordinates,
+    inferred: true,
+  };
+}
+
 /**
  * Extracts prediction array from Nanonets webhook/API response body.
  * Handles multi-page `result[]`, single object `result`, `prediction[]`, and root arrays.
@@ -51,7 +190,12 @@ function norm(s: string) {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function extractPredictions(webhookBody: any): any[] {
   if (webhookBody?.result && !Array.isArray(webhookBody.result) && Array.isArray(webhookBody.result.prediction)) {
-    return webhookBody.result.prediction;
+    const objPage = parsePageIndex(webhookBody.result);
+    if (objPage === undefined) return webhookBody.result.prediction;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return webhookBody.result.prediction.map((pred: any) =>
+      pred && parsePageIndex(pred) === undefined ? { ...pred, page: objPage } : pred
+    );
   }
   if (Array.isArray(webhookBody?.result)) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -59,16 +203,17 @@ function extractPredictions(webhookBody: any): any[] {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     webhookBody.result.forEach((entry: any, entryIdx: number) => {
       if (!Array.isArray(entry?.prediction)) return;
+      const explicitEntryPage = parsePageIndex(entry);
       const entryPage =
-        entry.page !== undefined
-          ? Number(entry.page)
+        explicitEntryPage !== undefined
+          ? explicitEntryPage
           : webhookBody.result.length > 1
           ? entryIdx
           : undefined;
       for (const pred of entry.prediction) {
         if (!pred) continue;
         collected.push(
-          entryPage !== undefined && pred.page === undefined
+          entryPage !== undefined && parsePageIndex(pred) === undefined
             ? { ...pred, page: entryPage }
             : pred
         );
@@ -188,19 +333,21 @@ export function filterCategoryData(webhookBody: any, categoryTitle?: string): {
         pred.xmax !== undefined &&
         pred.ymax !== undefined
       ) {
+        const predPage = parsePageIndex(pred);
         const coord = normalizeCoord({
           xmin: Number(pred.xmin),
           ymin: Number(pred.ymin),
           xmax: Number(pred.xmax),
           ymax: Number(pred.ymax),
-          page: Number(pred.page ?? 0),
+          page: predPage ?? 0,
         });
         if (!(coord.xmin === 0 && coord.ymin === 0 && coord.xmax === 0 && coord.ymax === 0)) {
           coordinates[label] = coord;
         }
       }
     } else if (type === "table" && Array.isArray(pred.cells)) {
-      const hasExplicitPredPage = pred.page !== undefined;
+      const explicitPredPage = parsePageIndex(pred);
+      const hasExplicitPredPage = explicitPredPage !== undefined;
       if (!hasExplicitPredPage) {
         const predMinY = pred.ymin !== undefined ? Number(pred.ymin) : 0;
         const predMaxY = pred.ymax !== undefined ? Number(pred.ymax) : 0;
@@ -211,7 +358,7 @@ export function filterCategoryData(webhookBody: any, categoryTitle?: string): {
           lastTableMaxY = predMaxY;
         }
       } else {
-        inferredTablePage = Number(pred.page);
+        inferredTablePage = explicitPredPage;
       }
 
       const rowMap: Record<number, Record<string, string>> = {};
@@ -225,11 +372,12 @@ export function filterCategoryData(webhookBody: any, categoryTitle?: string): {
         if (!rowCoordsMap[rowIdx]) rowCoordsMap[rowIdx] = {};
         rowMap[rowIdx]![cellLabel] = (cell.text ?? cell.ocr_text ?? "").toString();
         if (cell.xmin !== undefined && cell.ymin !== undefined && cell.xmax !== undefined && cell.ymax !== undefined) {
+          const explicitCellPage = parsePageIndex(cell);
           const cellPage =
-            cell.page !== undefined
-              ? Number(cell.page)
-              : pred.page !== undefined
-              ? Number(pred.page)
+            explicitCellPage !== undefined
+              ? explicitCellPage
+              : explicitPredPage !== undefined
+              ? explicitPredPage
               : inferredTablePage;
           const coord = normalizeCoord({
             xmin: Number(cell.xmin),
@@ -256,5 +404,11 @@ export function filterCategoryData(webhookBody: any, categoryTitle?: string): {
     }
   }
 
-  return { fields, table: tableRows, coordinates, tableCoordinates };
+  const inferred = inferMultiPageCoordinates(coordinates, tableCoordinates);
+  return {
+    fields,
+    table: tableRows,
+    coordinates: inferred.coordinates,
+    tableCoordinates: inferred.tableCoordinates,
+  };
 }

@@ -292,12 +292,13 @@ export default function DocumentViewer({
 
   const currentDocKey = `${activeDoc.code}-${activeDoc.id}-${activeDoc.fileUrl}`;
   const lastDocKeyRef = useRef<string>("");
+  const loadedDocKeyRef = useRef<string | null>(null);
   const pendingTargetPageRef = useRef<number | null>(null);
 
   // Helper to change page seamlessly
   const changeToPage = useCallback(
     (pageNum: number, shouldScroll: boolean = false) => {
-      if (!numPages) {
+      if (!numPages || loadedDocKeyRef.current !== currentDocKey) {
         pendingTargetPageRef.current = pageNum;
         return;
       }
@@ -309,7 +310,9 @@ export default function DocumentViewer({
       if (shouldScroll) {
         isProgrammaticScrollRef.current = true;
         if (scrollTimeoutRef.current) clearTimeout(scrollTimeoutRef.current);
-        pageRefs.current[clamped]?.scrollIntoView({ behavior: "smooth", block: "start" });
+        requestAnimationFrame(() => {
+          pageRefs.current[clamped]?.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
         scrollTimeoutRef.current = setTimeout(() => {
           isProgrammaticScrollRef.current = false;
         }, 800);
@@ -318,7 +321,7 @@ export default function DocumentViewer({
       setSlot0Page(clamped);
       renderedSlot0Ref.current = clamped;
     },
-    [numPages]
+    [numPages, currentDocKey]
   );
 
   // Slot render handlers
@@ -375,6 +378,8 @@ export default function DocumentViewer({
   useEffect(() => {
     if (lastDocKeyRef.current !== currentDocKey) {
       lastDocKeyRef.current = currentDocKey;
+      loadedDocKeyRef.current = null;
+      lastCenteredFieldRef.current = null;
       setIsLoading(true);
       setIsNotFound(false);
       setLoadError(null);
@@ -386,7 +391,6 @@ export default function DocumentViewer({
       setActiveSlot(0);
       renderedSlot0Ref.current = null;
       renderedSlot1Ref.current = null;
-      lastTargetTimestampRef.current = null;
       const isLandscapeNext =
         activeDoc.code?.toUpperCase() === "WL" ||
         activeDoc.code?.toUpperCase() === "MS";
@@ -398,11 +402,15 @@ export default function DocumentViewer({
   }, [currentDocKey, activeDoc.code]);
 
   const handleDocumentLoadSuccess = ({ numPages: loadedPages }: { numPages: number }) => {
+    loadedDocKeyRef.current = currentDocKey;
     setNumPages(loadedPages);
     setIsLoading(false);
     setLoadError(null);
     setIsNotFound(false);
-    const requestedP = pendingTargetPageRef.current || targetPage?.page || 1;
+    const activeHlPage = activeFieldId
+      ? allHighlights.find((h) => isHighlightActive(h))?.page
+      : undefined;
+    const requestedP = pendingTargetPageRef.current || activeHlPage || targetPage?.page || 1;
     pendingTargetPageRef.current = null;
     const initialP = Math.min(Math.max(1, requestedP), loadedPages);
     setCurrentPage(initialP);
@@ -421,7 +429,7 @@ export default function DocumentViewer({
       }, 1200);
       setTimeout(() => {
         pageRefs.current[initialP]?.scrollIntoView({ behavior: "smooth", block: "start" });
-      }, 60);
+      }, 80);
     }
   };
 
@@ -566,14 +574,15 @@ export default function DocumentViewer({
     [allHighlights, isHighlightActive, safeTargetPage]
   );
 
-  // Navigate page and auto-zoom when activeFieldId changes
+  // Navigate page and auto-zoom when activeFieldId or active document changes
   useEffect(() => {
     if (!activeFieldId || isNotFound) {
       lastCenteredFieldRef.current = null;
       return;
     }
-    if (activeFieldId === lastCenteredFieldRef.current) return;
-    lastCenteredFieldRef.current = activeFieldId;
+    const targetFieldKey = `${currentDocKey}::${activeFieldId}`;
+    if (targetFieldKey === lastCenteredFieldRef.current) return;
+    lastCenteredFieldRef.current = targetFieldKey;
 
     // If this is the initial default field selection on batch load, preserve 100% overview zoom
     if (isInitialFieldRef.current) {
@@ -609,7 +618,7 @@ export default function DocumentViewer({
         changeToPage(pageFallback, true);
       }
     }
-  }, [activeFieldId, isNotFound, isPibActive, pibDoc.id, currentDocCode, fields, allHighlights, isHighlightActive, changeToPage]);
+  }, [activeFieldId, currentDocKey, isNotFound, isPibActive, pibDoc.id, currentDocCode, fields, allHighlights, isHighlightActive, changeToPage]);
 
   // Center on highlight once page has switched to safeTargetPage or zoom scale has updated
   useEffect(() => {
