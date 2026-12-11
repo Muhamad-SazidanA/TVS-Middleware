@@ -802,37 +802,27 @@ export default function MatchingDetailView({
     workflowStatus,
   });
 
-  // Default active field selection
+  // Default active field selection: always start at field #1 on initial open
   useEffect(() => {
     if (isStage1Mode) {
+      const firstId =
+        stage1Rows[0]?.id || stage1ItemRows[0]?.id || stage1BlSummaryRows[0]?.id;
+      if (!firstId) return;
       const allIds = [
-        ...stage1Rows.map((r) => ({ id: r.id, status: r.status })),
-        ...stage1ItemRows.map((r) => ({ id: r.id, status: r.status })),
-        ...stage1BlSummaryRows.map((sr) => ({ id: sr.id, status: sr.status })),
+        ...stage1Rows.map((r) => r.id),
+        ...stage1ItemRows.map((r) => r.id),
+        ...stage1BlSummaryRows.map((sr) => sr.id),
       ];
-      if (allIds.length > 0) {
-        const exists = allIds.some((r) => r.id === activeFieldId);
-        if (!exists && !activeFieldId?.startsWith("item-")) {
-          const firstMismatch = allIds.find((r) => r.status === "MISMATCH");
-          if (firstMismatch) {
-            setActiveFieldId(firstMismatch.id);
-          } else if (allIds[0]) {
-            setActiveFieldId(allIds[0].id);
-          }
-        }
+      const exists = Boolean(activeFieldId && allIds.includes(activeFieldId));
+      if (!exists && !activeFieldId?.startsWith("item-")) {
+        setActiveFieldId(firstId);
       }
       return;
     }
     if (allFields.length > 0) {
       const currentExists = allFields.some((f) => f.id === activeFieldId);
       if (!currentExists && !activeFieldId?.startsWith("item-")) {
-        // Select first field with status "MISMATCH" (Tidak cocok)
-        const firstMismatch = allFields.find((f) => f.status === "MISMATCH");
-        if (firstMismatch) {
-          setActiveFieldId(firstMismatch.id);
-        } else if (allFields[0]) {
-          setActiveFieldId(allFields[0].id);
-        }
+        setActiveFieldId(allFields[0]!.id);
       }
     }
   }, [isStage1Mode, stage1Rows, stage1ItemRows, stage1BlSummaryRows, allFields, activeFieldId]);
