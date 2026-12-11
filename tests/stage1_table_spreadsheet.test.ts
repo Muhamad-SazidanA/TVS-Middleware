@@ -4,6 +4,9 @@ import {
   buildStage1SpreadsheetTables,
   computeSyncedScrollTarget,
   doesStage1ItemRowBelongToDoc,
+  filterStage1BlSummaryRows,
+  filterStage1ItemRows,
+  matchesStage1TableColumnFilter,
   readStage1CellByFieldName,
 } from "../src/app/matching/_components/Stage1LineItemsTables";
 import { evaluateBatchComparison } from "../src/app/matching/_components/detailAdapter";
@@ -321,4 +324,143 @@ test("Synchronized table scroll clamps 1:1 vertical & horizontal offsets per pee
   );
   assert.equal(invToShortBl.updateTop, false);
   assert.equal(invToShortBl.updateLeft, false);
+});
+
+test("Stage 1 table search and column filter support match/mismatch and row metadata", () => {
+  const sampleBatch = {
+    id: "7004",
+    totalFile: 3,
+    details: [
+      {
+        id: 101,
+        fileType: "Invoice",
+        isi: JSON.stringify({
+          ocrPending: false,
+          fields: {},
+          table: [
+            {
+              Spesifikasi: "JSC270C",
+              Jumlah_Coil_Table: "2",
+              Gross_Weight: "21.0000",
+              Gross_Weight_manual: "21.476",
+              Ukuran_Barang: "1.0MM X 821MM X C",
+              Net_Weight: "20.000",
+              Nama_Komoditi: "COLD ROLLED COIL",
+            },
+            {
+              Spesifikasi: "JSC270D",
+              Jumlah_Coil_Table: "3",
+              Gross_Weight: "25.000",
+              Ukuran_Barang: "1.2MM X 900MM X C",
+              Net_Weight: "24.500",
+              Nama_Komoditi: "COLD ROLLED COIL",
+            },
+          ],
+          manualEdits: {
+            TableRow_0_Gross_Weight: { oldValue: "21.0000", newValue: "21.476" },
+          },
+          manualNotes: [
+            {
+              id: "tn1",
+              targetType: "table_row",
+              targetKey: "stage1_item_1",
+              text: "Cek berat baris pertama",
+              author: "Andi",
+              createdAt: "2026-01-01T00:00:00Z",
+            },
+          ],
+        }),
+      },
+      {
+        id: 102,
+        fileType: "Packing List",
+        isi: JSON.stringify({
+          ocrPending: false,
+          fields: {},
+          table: [
+            {
+              Spesifikasi: "JSC270C",
+              Jumlah_Coil_Table: "2",
+              Gross_Weight: "21.476",
+              Ukuran_Barang: "1.0MM X 821MM X C",
+              Net_Weight: "20.000",
+              Nama_Komoditi: "COLD ROLLED COIL",
+            },
+            {
+              Spesifikasi: "JSC270D",
+              Jumlah_Coil_Table: "3",
+              Gross_Weight: "26.000",
+              Ukuran_Barang: "1.2MM X 900MM X C",
+              Net_Weight: "24.500",
+              Nama_Komoditi: "COLD ROLLED COIL",
+            },
+          ],
+        }),
+      },
+      {
+        id: 103,
+        fileType: "Bill of Lading",
+        isi: JSON.stringify({
+          ocrPending: false,
+          fields: {},
+          table: [
+            {
+              Jumlah_Coil_Table: "5",
+              Gross_Weight: "47.476",
+              Nama_Komoditi: "COLD ROLLED COIL",
+            },
+          ],
+        }),
+      },
+    ],
+  };
+
+  const evalRes = evaluateBatchComparison(sampleBatch, [], []);
+  const itemRows = evalRes.stage1ItemRows || [];
+  const blSummaryRows = evalRes.stage1BlSummaryRows || [];
+  assert.equal(itemRows.length, 2);
+  assert.equal(itemRows[0]?.status, "MATCH");
+  assert.equal(itemRows[1]?.status, "MISMATCH");
+
+  // filterStage1ItemRows status keyword isolation & metadata search
+  assert.deepEqual(
+    filterStage1ItemRows(itemRows, null, "match").map((r) => r.number),
+    ["1"]
+  );
+  assert.deepEqual(
+    filterStage1ItemRows(itemRows, null, "mismatch").map((r) => r.number),
+    ["2"]
+  );
+  assert.deepEqual(
+    filterStage1ItemRows(itemRows, null, "21.0000").map((r) => r.number),
+    ["1"]
+  );
+  assert.deepEqual(
+    filterStage1ItemRows(itemRows, null, "edit manual").map((r) => r.number),
+    ["1"]
+  );
+  assert.deepEqual(
+    filterStage1ItemRows(itemRows, null, "andi").map((r) => r.number),
+    ["1"]
+  );
+
+  // filterStage1BlSummaryRows status keyword support
+  assert.equal(blSummaryRows.length, 1);
+  assert.equal(blSummaryRows[0]?.status, "MATCH");
+  assert.equal(filterStage1BlSummaryRows(blSummaryRows, null, "match").length, 1);
+  assert.equal(filterStage1BlSummaryRows(blSummaryRows, null, "mismatch").length, 0);
+
+  // matchesStage1TableColumnFilter for both MATCH and MISMATCH modes
+  const built = buildStage1SpreadsheetTables({
+    itemRows,
+    blSummaryRows,
+    activeDocFilter: null,
+    searchQuery: "",
+  });
+  const invRows = built.sections.find((s) => s.docCode === "Invoice")?.rows || [];
+  assert.equal(invRows.length, 2);
+  assert.equal(matchesStage1TableColumnFilter(invRows[0]!, "Gross_Weight", "MATCH"), true);
+  assert.equal(matchesStage1TableColumnFilter(invRows[0]!, "Gross_Weight", "MISMATCH"), false);
+  assert.equal(matchesStage1TableColumnFilter(invRows[1]!, "Gross_Weight", "MATCH"), false);
+  assert.equal(matchesStage1TableColumnFilter(invRows[1]!, "Gross_Weight", "MISMATCH"), true);
 });

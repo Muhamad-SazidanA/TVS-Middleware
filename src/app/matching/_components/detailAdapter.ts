@@ -931,6 +931,70 @@ export function buildAllComparisonGroups(
   });
 }
 
+/**
+ * Checks whether a raw search query explicitly asks for a comparison status
+ * (`match`, `mismatch`, `info`), avoiding accidental substring overlaps
+ * (e.g. "match" matching "mismatch").
+ */
+export function matchesStage1StatusKeyword(
+  status: FieldMatchStatus,
+  rawQuery: string
+): boolean {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return false;
+  if (q === "match" || q === "cocok" || q === "sesuai") {
+    return status === "MATCH";
+  }
+  if (q === "mismatch" || q === "beda" || q === "tidak cocok" || q === "selisih") {
+    return status === "MISMATCH";
+  }
+  if (q === "info" || q === "netral" || q === "neutral") {
+    return status === "NEUTRAL";
+  }
+  return false;
+}
+
+/**
+ * Matches a Stage 1 Header field row across status keywords, field labels/keys,
+ * all 3 document cell values & original OCR values, Kamus/Data Action metadata,
+ * Kuncian value, and saved verification notes.
+ */
+export function matchesStage1HeaderSearch(
+  row: Stage1AlignedRowModel,
+  rawQuery: string,
+  kuncianValue?: string
+): boolean {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return true;
+  if (matchesStage1StatusKeyword(row.status, q)) return true;
+
+  const metaValues = [
+    row.label,
+    row.fieldName,
+    row.number,
+    row.matchReason,
+    row.kamusReason,
+    row.manualConfirmedBy,
+    kuncianValue,
+    row.isManualConfirmed ? "manual dikonfirmasi setujui" : "",
+    row.kamusReason ? "kamus ekuivalensi" : "",
+    ...(row.manualNotes || []).flatMap((n) => [n.text, n.author]),
+  ];
+  if (metaValues.some((v) => v && v.toLowerCase().includes(q))) {
+    return true;
+  }
+
+  return STAGE1_DOC_ORDER.some((docCode) => {
+    const c = row.cells[docCode];
+    return [
+      c.value,
+      c.originalValue,
+      c.isManual ? "edit manual" : "",
+      c.isDataAction ? "data action" : "",
+    ].some((v) => v && v.toLowerCase().includes(q));
+  });
+}
+
 export function isStage1CellValuePresent(val?: string | null): boolean {
   if (!val) return false;
   const trimmed = String(val).trim();

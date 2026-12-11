@@ -6,6 +6,8 @@ import {
   buildStage1ComparisonRows,
   evaluateBatchComparison,
   getStage1CellComparisonStatus,
+  matchesStage1HeaderSearch,
+  matchesStage1StatusKeyword,
 } from "../src/app/matching/_components/detailAdapter";
 import { filterCategoryData } from "../src/utils/nanonetsFilter";
 import { STAGE1_FIELD_DEFS, STAGE1_TABLE_DEFS, getStage1TableColsForDoc } from "../src/utils/stage1Config";
@@ -1246,4 +1248,104 @@ test("Stage 1 Field sub-card status highlights 2 matching green + 1 differing re
   assert.equal(getStage1CellComparisonStatus(confirmedRow, confirmedRow.cells.Invoice), "MATCH");
   assert.equal(getStage1CellComparisonStatus(confirmedRow, confirmedRow.cells.PL), "MATCH");
   assert.equal(getStage1CellComparisonStatus(confirmedRow, confirmedRow.cells.BL), "MATCH");
+});
+
+test("Stage 1 search matches status keywords without match/mismatch collision and searches metadata", () => {
+  assert.equal(matchesStage1StatusKeyword("MATCH", "match"), true);
+  assert.equal(matchesStage1StatusKeyword("MISMATCH", "match"), false);
+  assert.equal(matchesStage1StatusKeyword("NEUTRAL", "match"), false);
+  assert.equal(matchesStage1StatusKeyword("MATCH", "cocok"), true);
+  assert.equal(matchesStage1StatusKeyword("MISMATCH", "mismatch"), true);
+  assert.equal(matchesStage1StatusKeyword("MATCH", "mismatch"), false);
+  assert.equal(matchesStage1StatusKeyword("MISMATCH", "tidak cocok"), true);
+  assert.equal(matchesStage1StatusKeyword("NEUTRAL", "info"), true);
+  assert.equal(matchesStage1StatusKeyword("MATCH", "info"), false);
+
+  const rawBatch = {
+    id: "8801",
+    totalFile: 3,
+    details: [
+      {
+        id: 1,
+        fileType: "Invoice",
+        isi: JSON.stringify({
+          ocrPending: false,
+          fields: {
+            Pelabuhan_Asal: "KWANGYANG KOREA",
+            Pelabuhan_Asal_action: "KWANGYANG",
+            Gross_Weight: "900.000",
+            Gross_Weight_manual: "1,000.000",
+          },
+          manualEdits: {
+            Gross_Weight: { oldValue: "900.000", newValue: "1,000.000" },
+          },
+          manualNotes: [
+            {
+              id: "n1",
+              targetType: "field",
+              targetKey: "Gross_Weight",
+              text: "Sudah cek timbangan pelabuhan",
+              author: "Rina",
+              createdAt: "2026-01-01T00:00:00Z",
+            },
+          ],
+          table: [],
+        }),
+      },
+      {
+        id: 2,
+        fileType: "Packing List",
+        isi: JSON.stringify({
+          ocrPending: false,
+          fields: {
+            Pelabuhan_Asal: "KWANGYANG, KOREA",
+            Gross_Weight: "1,000.000",
+            Tanggal_Invoice: "2026-01-10",
+            Moda: "SEA",
+          },
+          table: [],
+        }),
+      },
+      {
+        id: 3,
+        fileType: "Bill of Lading",
+        isi: JSON.stringify({
+          ocrPending: false,
+          fields: {
+            Pelabuhan_Asal: "BUSAN KOREA",
+            Gross_Weight: "1,000.000",
+            No_BL: "BL-8801",
+          },
+          table: [],
+        }),
+      },
+    ],
+  };
+
+  const evalRes = evaluateBatchComparison(rawBatch, []);
+  const rows = evalRes.stage1Rows || [];
+  const rowPort = rows.find((r) => r.fieldName === "Pelabuhan_Asal");
+  const rowGw = rows.find((r) => r.fieldName === "Gross_Weight");
+  const rowBl = rows.find((r) => r.fieldName === "No_BL");
+
+  assert.ok(rowPort && rowGw && rowBl);
+  assert.equal(rowPort.status, "MISMATCH");
+  assert.equal(rowGw.status, "MATCH");
+  assert.equal(rowBl.status, "NEUTRAL");
+
+  // Status keyword isolation
+  assert.equal(matchesStage1HeaderSearch(rowGw, "match"), true);
+  assert.equal(matchesStage1HeaderSearch(rowPort, "match"), false);
+  assert.equal(matchesStage1HeaderSearch(rowPort, "mismatch"), true);
+  assert.equal(matchesStage1HeaderSearch(rowGw, "mismatch"), false);
+  assert.equal(matchesStage1HeaderSearch(rowBl, "info"), true);
+  assert.equal(matchesStage1HeaderSearch(rowGw, "info"), false);
+
+  // Metadata search: original OCR value, edit manual badge, data action badge, note text/author, kuncian value
+  assert.equal(matchesStage1HeaderSearch(rowGw, "900.000"), true);
+  assert.equal(matchesStage1HeaderSearch(rowGw, "edit manual"), true);
+  assert.equal(matchesStage1HeaderSearch(rowGw, "timbangan pelabuhan"), true);
+  assert.equal(matchesStage1HeaderSearch(rowGw, "rina"), true);
+  assert.equal(matchesStage1HeaderSearch(rowPort, "data action"), true);
+  assert.equal(matchesStage1HeaderSearch(rowBl, "kunci-khusus", "kunci-khusus"), true);
 });

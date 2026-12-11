@@ -32,9 +32,12 @@ import type {
   Stage1BlSummaryRowModel,
   Stage1CellData,
 } from "./detailTypes";
+import type { FieldMatchStatus } from "~/types/documentComparison";
 import {
   getStage1CellComparisonStatus,
   isStage1CellValuePresent,
+  matchesStage1HeaderSearch,
+  matchesStage1StatusKeyword,
 } from "./detailAdapter";
 import Stage1LineItemsTables, {
   doesStage1ItemRowBelongToDoc,
@@ -431,19 +434,14 @@ export default function ComparisonPanel({
         ? stage1Rows
         : stage1Rows.filter((row) => row.cells[activeStage1DocCode].applicable);
 
-    const q = searchQuery.toLowerCase().trim();
-    if (!q) return tabFiltered;
+    if (!searchQuery.trim()) return tabFiltered;
 
-    return tabFiltered.filter(
-      (row) =>
-        row.label.toLowerCase().includes(q) ||
-        row.fieldName.toLowerCase().includes(q) ||
-        row.number.toLowerCase().includes(q) ||
-        row.cells.Invoice.value.toLowerCase().includes(q) ||
-        row.cells.PL.value.toLowerCase().includes(q) ||
-        row.cells.BL.value.toLowerCase().includes(q)
-    );
-  }, [isStage1Mode, isAllSelected, activeStage1DocCode, stage1Rows, searchQuery]);
+    return tabFiltered.filter((row) => {
+      const kuncianVal =
+        stage1Kuncian?.byFieldName?.[row.kuncianKey || row.fieldName]?.value;
+      return matchesStage1HeaderSearch(row, searchQuery, kuncianVal);
+    });
+  }, [isStage1Mode, isAllSelected, activeStage1DocCode, stage1Rows, searchQuery, stage1Kuncian]);
 
   // Filter fields and line items of groups based on search query (legacy)
   const filteredGroups = useMemo(() => {
@@ -456,10 +454,19 @@ export default function ComparisonPanel({
       .map((g) => {
         const matchingFields = g.fields.filter(
           (f) =>
+            matchesStage1StatusKeyword(f.status, q) ||
             f.label.toLowerCase().includes(q) ||
+            f.fieldName.toLowerCase().includes(q) ||
             f.pibValue.toLowerCase().includes(q) ||
             f.supportingValue.toLowerCase().includes(q) ||
-            f.number.toLowerCase().includes(q)
+            f.number.toLowerCase().includes(q) ||
+            (f.matchReason?.toLowerCase().includes(q) ?? false) ||
+            (f.kamusReason?.toLowerCase().includes(q) ?? false) ||
+            (f.manualNotes || []).some(
+              (n) =>
+                n.text.toLowerCase().includes(q) ||
+                n.author.toLowerCase().includes(q)
+            )
         );
         return {
           ...g,
@@ -643,90 +650,115 @@ export default function ComparisonPanel({
     }
   }, [activeFieldId]);
 
-  interface MismatchNavTarget {
+  interface FieldNavTarget {
     fieldId: string;
     docCode: string;
     page: number;
   }
 
-  const allVisibleMismatchTargets = useMemo<MismatchNavTarget[]>(() => {
-    if (isStage1Mode) {
-      const headerTargets = filteredStage1Rows
-        .filter((r) => r.status === "MISMATCH")
-        .map((row) => {
-          const preferredCell =
-            (activeStage1DocCode && row.cells[activeStage1DocCode].docPresent
-              ? row.cells[activeStage1DocCode]
-              : null) ||
-            STAGE1_DOC_ORDER.map((c) => row.cells[c]).find(
-              (c) => c.applicable && c.docPresent && (c.bbox || c.page)
-            ) ||
-            STAGE1_DOC_ORDER.map((c) => row.cells[c]).find(
-              (c) => c.applicable && c.docPresent
-            );
-          return {
-            fieldId: row.id,
-            docCode: preferredCell?.docCode || "Invoice",
-            page: preferredCell?.bbox?.page || preferredCell?.page || 1,
-          };
-        });
+  const buildVisibleTargetsByStatus = React.useCallback(
+    (
+      targetStatus: FieldMatchStatus,
+      scope: "all" | "header" | "table" = "all"
+    ): FieldNavTarget[] => {
+      if (isStage1Mode) {
+        const headerTargets =
+          scope === "all" || scope === "header"
+            ? filteredStage1Rows
+                .filter((r) => r.status === targetStatus)
+                .map((row) => {
+                  const preferredCell =
+                    (activeStage1DocCode && row.cells[activeStage1DocCode].docPresent
+                      ? row.cells[activeStage1DocCode]
+                      : null) ||
+                    STAGE1_DOC_ORDER.map((c) => row.cells[c]).find(
+                      (c) => c.applicable && c.docPresent && (c.bbox || c.page)
+                    ) ||
+                    STAGE1_DOC_ORDER.map((c) => row.cells[c]).find(
+                      (c) => c.applicable && c.docPresent
+                    );
+                  return {
+                    fieldId: row.id,
+                    docCode: preferredCell?.docCode || "Invoice",
+                    page: preferredCell?.bbox?.page || preferredCell?.page || 1,
+                  };
+                })
+            : [];
 
-      const itemTargets = filteredStage1ItemRows
-        .filter((r) => r.status === "MISMATCH")
-        .map((row) => {
-          const docCode =
-            (activeStage1DocCode &&
-              (activeStage1DocCode === "Invoice"
-                ? row.invoice.present
-                : activeStage1DocCode === "PL"
-                ? row.pl.present
-                : row.bl.present) &&
-              activeStage1DocCode) ||
-            (row.invoice.present ? "Invoice" : row.pl.present ? "PL" : "BL");
-          const side =
-            docCode === "Invoice" ? row.invoice : docCode === "PL" ? row.pl : row.bl;
-          return {
-            fieldId: row.id,
-            docCode,
-            page: side.page || 1,
-          };
-        });
+        const itemTargets =
+          scope === "all" || scope === "table"
+            ? filteredStage1ItemRows
+                .filter((r) => r.status === targetStatus)
+                .map((row) => {
+                  const docCode =
+                    (activeStage1DocCode &&
+                      (activeStage1DocCode === "Invoice"
+                        ? row.invoice.present
+                        : activeStage1DocCode === "PL"
+                        ? row.pl.present
+                        : row.bl.present) &&
+                      activeStage1DocCode) ||
+                    (row.invoice.present ? "Invoice" : row.pl.present ? "PL" : "BL");
+                  const side =
+                    docCode === "Invoice" ? row.invoice : docCode === "PL" ? row.pl : row.bl;
+                  return {
+                    fieldId: row.id,
+                    docCode,
+                    page: side.page || 1,
+                  };
+                })
+            : [];
 
-      const blSummaryTargets = filteredStage1BlSummaryRows
-        .filter((sr) => sr.status === "MISMATCH")
-        .map((sr) => ({
-          fieldId: sr.id,
-          docCode: "BL",
-          page: sr.bl.page || 1,
-        }));
+        const blSummaryTargets =
+          scope === "all" || scope === "table"
+            ? filteredStage1BlSummaryRows
+                .filter((sr) => sr.status === targetStatus)
+                .map((sr) => ({
+                  fieldId: sr.id,
+                  docCode: "BL",
+                  page: sr.bl.page || 1,
+                }))
+            : [];
 
-      return [...headerTargets, ...itemTargets, ...blSummaryTargets];
-    }
+        return [...headerTargets, ...itemTargets, ...blSummaryTargets];
+      }
 
-    return filteredGroups.flatMap((group) =>
-      group.fields
-        .filter((f) => f.status === "MISMATCH")
-        .map((field) => {
-          const hasSupportingLoc =
-            field.supportingValue !== "Tidak ada di dokumen ini" &&
-            Boolean(field.supportingBbox || field.supportingPage);
-          const docCode = hasSupportingLoc ? group.docCode : "PIB";
-          const page = hasSupportingLoc
-            ? field.supportingBbox?.page || field.supportingPage || 1
-            : field.pibBbox?.page || field.pibPage || 1;
-          return { fieldId: field.id, docCode, page };
-        })
-    );
-  }, [
-    isStage1Mode,
-    filteredStage1Rows,
-    filteredStage1ItemRows,
-    filteredStage1BlSummaryRows,
-    activeStage1DocCode,
-    filteredGroups,
-  ]);
+      return filteredGroups.flatMap((group) =>
+        group.fields
+          .filter((f) => f.status === targetStatus)
+          .map((field) => {
+            const hasSupportingLoc =
+              field.supportingValue !== "Tidak ada di dokumen ini" &&
+              Boolean(field.supportingBbox || field.supportingPage);
+            const docCode = hasSupportingLoc ? group.docCode : "PIB";
+            const page = hasSupportingLoc
+              ? field.supportingBbox?.page || field.supportingPage || 1
+              : field.pibBbox?.page || field.pibPage || 1;
+            return { fieldId: field.id, docCode, page };
+          })
+      );
+    },
+    [
+      isStage1Mode,
+      filteredStage1Rows,
+      filteredStage1ItemRows,
+      filteredStage1BlSummaryRows,
+      activeStage1DocCode,
+      filteredGroups,
+    ]
+  );
 
-  const handleCycleMismatchTargets = (targets: MismatchNavTarget[]) => {
+  const allVisibleMatchTargets = useMemo<FieldNavTarget[]>(
+    () => buildVisibleTargetsByStatus("MATCH", "all"),
+    [buildVisibleTargetsByStatus]
+  );
+
+  const allVisibleMismatchTargets = useMemo<FieldNavTarget[]>(
+    () => buildVisibleTargetsByStatus("MISMATCH", "all"),
+    [buildVisibleTargetsByStatus]
+  );
+
+  const handleCycleTargets = (targets: FieldNavTarget[]) => {
     const next = getNextMismatchTarget(
       targets,
       activeFieldId,
@@ -1505,17 +1537,32 @@ export default function ComparisonPanel({
                 ? groups.some((g) => g.mismatchedCount > 0)
                 : (currentGroup?.mismatchedCount ?? 0) > 0;
               if (!hasMismatch) {
+                const canCycleAllMatch = allVisibleMatchTargets.length > 0;
                 return (
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <button
+                    type="button"
+                    onClick={() => handleCycleTargets(allVisibleMatchTargets)}
+                    disabled={!canCycleAllMatch}
+                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 transition-all ${
+                      canCycleAllMatch
+                        ? "cursor-pointer hover:bg-emerald-100 hover:border-emerald-300 active:scale-95"
+                        : "opacity-60 cursor-default"
+                    }`}
+                    title={
+                      canCycleAllMatch
+                        ? "Klik untuk melompati field match secara berurutan"
+                        : "Tidak ada field match yang tampil"
+                    }
+                  >
                     Match
-                  </span>
+                  </button>
                 );
               }
               const canCycleAll = allVisibleMismatchTargets.length > 0;
               return (
                 <button
                   type="button"
-                  onClick={() => handleCycleMismatchTargets(allVisibleMismatchTargets)}
+                  onClick={() => handleCycleTargets(allVisibleMismatchTargets)}
                   disabled={!canCycleAll}
                   className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 transition-all ${
                     canCycleAll
@@ -1609,11 +1656,11 @@ export default function ComparisonPanel({
             placeholder={
               isAllSelected
                 ? isStage1Mode
-                  ? "Cari field atau nilai baris di Invoice, Packing List, B/L..."
-                  : "Cari field atau tabel di semua dokumen..."
+                  ? "Cari field, nilai, status (match/mismatch/info), atau catatan..."
+                  : "Cari field, nilai, status, atau tabel di semua dokumen..."
                 : isStage1Mode && activeStage1DocCode
-                ? `Cari field di dokumen ${STAGE1_DOC_LABELS[activeStage1DocCode]}...`
-                : `Cari field atau tabel di dokumen ${currentGroup?.docCode || ""}...`
+                ? `Cari field, nilai, atau status di ${STAGE1_DOC_LABELS[activeStage1DocCode]}...`
+                : `Cari field, nilai, atau status di dokumen ${currentGroup?.docCode || ""}...`
             }
             className="w-full pl-8 pr-7 py-1.5 text-[11.5px] bg-slate-50/70 hover:bg-slate-50 focus:bg-white border border-slate-200 rounded-lg text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-900 transition-all"
           />
@@ -1683,14 +1730,11 @@ export default function ComparisonPanel({
             const tableMismatchCount =
               filteredStage1ItemRows.filter((r) => r.status === "MISMATCH").length +
               filteredStage1BlSummaryRows.filter((r) => r.status === "MISMATCH").length;
-            const headerMismatchTargets = allVisibleMismatchTargets.filter((t) =>
-              filteredStage1Rows.some((r) => r.id === t.fieldId)
-            );
-            const tableMismatchTargets = allVisibleMismatchTargets.filter(
-              (t) =>
-                filteredStage1ItemRows.some((r) => r.id === t.fieldId) ||
-                filteredStage1BlSummaryRows.some((sr) => sr.id === t.fieldId)
-            );
+            const headerMatchTargets = buildVisibleTargetsByStatus("MATCH", "header");
+            const headerMismatchTargets = buildVisibleTargetsByStatus("MISMATCH", "header");
+            const headerInfoTargets = buildVisibleTargetsByStatus("NEUTRAL", "header");
+            const tableMatchTargets = buildVisibleTargetsByStatus("MATCH", "table");
+            const tableMismatchTargets = buildVisibleTargetsByStatus("MISMATCH", "table");
 
             const isHeaderOpen =
               hasHeaderSection &&
@@ -1747,15 +1791,28 @@ export default function ComparisonPanel({
                     </button>
 
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenStage1Section("header");
+                          handleCycleTargets(headerMatchTargets);
+                        }}
+                        disabled={headerMatchTargets.length === 0}
+                        className={`text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full transition-all ${
+                          headerMatchTargets.length > 0
+                            ? "cursor-pointer hover:bg-emerald-100 hover:border-emerald-300 active:scale-95"
+                            : "opacity-60 cursor-default"
+                        }`}
+                        title="Klik untuk melompati field match secara berurutan"
+                      >
                         {visibleMatchCount} Match
-                      </span>
+                      </button>
                       {visibleMismatchCount > 0 && (
                         <button
                           type="button"
                           onClick={() => {
                             setOpenStage1Section("header");
-                            handleCycleMismatchTargets(headerMismatchTargets);
+                            handleCycleTargets(headerMismatchTargets);
                           }}
                           disabled={headerMismatchTargets.length === 0}
                           className={`text-[10px] font-semibold text-rose-800 bg-rose-50 border border-rose-200/80 px-2 py-0.5 rounded-full transition-all ${
@@ -1769,9 +1826,22 @@ export default function ComparisonPanel({
                         </button>
                       )}
                       {visibleInfoCount > 0 && (
-                        <span className="text-[10px] font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenStage1Section("header");
+                            handleCycleTargets(headerInfoTargets);
+                          }}
+                          disabled={headerInfoTargets.length === 0}
+                          className={`text-[10px] font-semibold text-slate-700 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full transition-all ${
+                            headerInfoTargets.length > 0
+                              ? "cursor-pointer hover:bg-slate-200/80 hover:border-slate-300 active:scale-95"
+                              : "opacity-60 cursor-default"
+                          }`}
+                          title="Klik untuk melompati field Info secara berurutan"
+                        >
                           {visibleInfoCount} Info
-                        </span>
+                        </button>
                       )}
                       <button
                         type="button"
@@ -1853,15 +1923,28 @@ export default function ComparisonPanel({
                     </button>
 
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenStage1Section("table");
+                          handleCycleTargets(tableMatchTargets);
+                        }}
+                        disabled={tableMatchTargets.length === 0}
+                        className={`text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full transition-all ${
+                          tableMatchTargets.length > 0
+                            ? "cursor-pointer hover:bg-emerald-100 hover:border-emerald-300 active:scale-95"
+                            : "opacity-60 cursor-default"
+                        }`}
+                        title="Klik untuk melompati baris tabel match secara berurutan"
+                      >
                         {tableMatchCount} Match
-                      </span>
+                      </button>
                       {tableMismatchCount > 0 && (
                         <button
                           type="button"
                           onClick={() => {
                             setOpenStage1Section("table");
-                            handleCycleMismatchTargets(tableMismatchTargets);
+                            handleCycleTargets(tableMismatchTargets);
                           }}
                           disabled={tableMismatchTargets.length === 0}
                           className={`text-[10px] font-semibold text-rose-800 bg-rose-50 border border-rose-200/80 px-2 py-0.5 rounded-full transition-all ${
@@ -1999,43 +2082,66 @@ export default function ComparisonPanel({
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5 text-xs font-semibold">
-                    <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full">
-                      {group.matchedCount} Match
-                    </span>
-                    {group.mismatchedCount > 0 && (() => {
-                      const groupMismatchTargets = group.fields
-                        .filter((f) => f.status === "MISMATCH")
-                        .map((field) => {
-                          const hasSupportingLoc =
-                            field.supportingValue !== "Tidak ada di dokumen ini" &&
-                            Boolean(field.supportingBbox || field.supportingPage);
-                          return {
-                            fieldId: field.id,
-                            docCode: hasSupportingLoc ? group.docCode : "PIB",
-                            page: hasSupportingLoc
-                              ? field.supportingBbox?.page || field.supportingPage || 1
-                              : field.pibBbox?.page || field.pibPage || 1,
-                          };
-                        });
+                    {(() => {
+                      const mapGroupFieldsToTargets = (statusFilter: FieldMatchStatus) =>
+                        group.fields
+                          .filter((f) => f.status === statusFilter)
+                          .map((field) => {
+                            const hasSupportingLoc =
+                              field.supportingValue !== "Tidak ada di dokumen ini" &&
+                              Boolean(field.supportingBbox || field.supportingPage);
+                            return {
+                              fieldId: field.id,
+                              docCode: hasSupportingLoc ? group.docCode : "PIB",
+                              page: hasSupportingLoc
+                                ? field.supportingBbox?.page || field.supportingPage || 1
+                                : field.pibBbox?.page || field.pibPage || 1,
+                            };
+                          });
+                      const groupMatchTargets = mapGroupFieldsToTargets("MATCH");
+                      const groupMismatchTargets = mapGroupFieldsToTargets("MISMATCH");
+                      const canCycleMatch = groupMatchTargets.length > 0;
                       const canCycleGroup = groupMismatchTargets.length > 0;
+
                       return (
-                        <button
-                          type="button"
-                          onClick={() => handleCycleMismatchTargets(groupMismatchTargets)}
-                          disabled={!canCycleGroup}
-                          className={`text-[10px] font-semibold text-rose-800 bg-rose-50 border border-rose-200/80 px-2 py-0.5 rounded-full transition-all ${
-                            canCycleGroup
-                              ? "cursor-pointer hover:bg-rose-100 hover:border-rose-300 active:scale-95"
-                              : "opacity-60 cursor-default"
-                          }`}
-                          title={
-                            canCycleGroup
-                              ? `Klik untuk mengarahkan ke field mismatch ${group.docCode} secara berurutan`
-                              : `Field mismatch ${group.docCode} sedang tersembunyi oleh pencarian`
-                          }
-                        >
-                          {group.mismatchedCount} Mismatch
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleCycleTargets(groupMatchTargets)}
+                            disabled={!canCycleMatch}
+                            className={`text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full transition-all ${
+                              canCycleMatch
+                                ? "cursor-pointer hover:bg-emerald-100 hover:border-emerald-300 active:scale-95"
+                                : "opacity-60 cursor-default"
+                            }`}
+                            title={
+                              canCycleMatch
+                                ? `Klik untuk melompati field match ${group.docCode} secara berurutan`
+                                : `Tidak ada field match ${group.docCode} yang tampil`
+                            }
+                          >
+                            {group.matchedCount} Match
+                          </button>
+                          {group.mismatchedCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleCycleTargets(groupMismatchTargets)}
+                              disabled={!canCycleGroup}
+                              className={`text-[10px] font-semibold text-rose-800 bg-rose-50 border border-rose-200/80 px-2 py-0.5 rounded-full transition-all ${
+                                canCycleGroup
+                                  ? "cursor-pointer hover:bg-rose-100 hover:border-rose-300 active:scale-95"
+                                  : "opacity-60 cursor-default"
+                              }`}
+                              title={
+                                canCycleGroup
+                                  ? `Klik untuk mengarahkan ke field mismatch ${group.docCode} secara berurutan`
+                                  : `Field mismatch ${group.docCode} sedang tersembunyi oleh pencarian`
+                              }
+                            >
+                              {group.mismatchedCount} Mismatch
+                            </button>
+                          )}
+                        </>
                       );
                     })()}
                   </div>
