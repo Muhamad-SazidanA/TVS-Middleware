@@ -1170,14 +1170,18 @@ export default function ComparisonPanel({
     const isMultilineTable = row.rowType === "TABLE" && !isMutedVal && cell.value.includes("\n");
 
     const cellBorderClass = isCellActive
-      ? "border-blue-500 bg-blue-50/25 ring-1 ring-blue-400 shadow-2xs"
+      ? cellStatus === "MATCH"
+        ? "border-emerald-600 bg-emerald-50/20 ring-1 ring-inset ring-emerald-600 shadow-xs"
+        : cellStatus === "MISMATCH"
+        ? "border-rose-600 bg-rose-50/20 ring-1 ring-inset ring-rose-600 shadow-xs"
+        : "border-slate-500 bg-slate-50/35 ring-1 ring-inset ring-slate-500 shadow-xs"
       : cellStatus === "MATCH"
       ? "border-emerald-500/80 bg-white hover:border-emerald-600 hover:ring-1 hover:ring-emerald-200 shadow-2xs"
       : cellStatus === "MISMATCH"
       ? "border-rose-500/80 bg-white hover:border-rose-600 hover:ring-1 hover:ring-rose-200 shadow-2xs"
       : isKuncianChosen
-      ? "border-slate-400 bg-white hover:border-blue-400 hover:ring-1 hover:ring-blue-300 shadow-2xs"
-      : "border-slate-300 bg-white hover:border-blue-400 hover:ring-1 hover:ring-blue-300 hover:shadow-2xs";
+      ? "border-slate-400 bg-white hover:border-slate-500 hover:ring-1 hover:ring-slate-300 shadow-2xs"
+      : "border-slate-300 bg-white hover:border-slate-400 hover:ring-1 hover:ring-slate-300 hover:shadow-2xs";
 
     return (
       <div
@@ -1325,7 +1329,15 @@ export default function ComparisonPanel({
 
     let cardBgBorder = "border-slate-200/90 bg-white hover:border-slate-300 shadow-2xs";
     if (isActive) {
-      cardBgBorder = "border-blue-500 bg-blue-50/20 ring-1 ring-blue-400 shadow-2xs";
+      if (isMatch) {
+        cardBgBorder =
+          "border-emerald-500 border-l-3 border-l-emerald-600 bg-emerald-50/15 ring-1 ring-emerald-400 shadow-2xs";
+      } else if (isMismatch) {
+        cardBgBorder =
+          "border-rose-500 border-l-3 border-l-rose-600 bg-rose-50/15 ring-1 ring-rose-400 shadow-2xs";
+      } else {
+        cardBgBorder = "border-slate-500 bg-slate-50/30 ring-1 ring-slate-400 shadow-2xs";
+      }
     } else if (isMatch) {
       cardBgBorder =
         "border-slate-200/90 border-l-3 border-l-emerald-500 bg-white hover:border-slate-300 shadow-2xs";
