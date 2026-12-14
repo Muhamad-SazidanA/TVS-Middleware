@@ -55,19 +55,6 @@ import {
 import type { Stage1KuncianResolutionResult } from "~/utils/stageLocks";
 import { getNextMismatchTarget } from "~/utils/mismatchCycle";
 
-const STAGE1_FIELD_BAR_COLORS = [
-  "bg-violet-600",
-  "bg-teal-600",
-  "bg-sky-500",
-  "bg-amber-500",
-  "bg-emerald-600",
-  "bg-indigo-600",
-  "bg-rose-500",
-  "bg-cyan-600",
-  "bg-fuchsia-600",
-  "bg-blue-600",
-] as const;
-
 const CHANGE_CATEGORY_STYLES: Record<
   ChangeEventCategory,
   { badge: string; text: string }
@@ -282,7 +269,14 @@ export default function ComparisonPanel({
   const [editError, setEditError] = useState<string | null>(null);
   const [fullWidthTableId, setFullWidthTableId] = useState<string | null>(null);
   const [openStage1Section, setOpenStage1Section] = useState<"header" | "table" | null>("header");
+  const [headerStatusFilter, setHeaderStatusFilter] = useState<FieldMatchStatus | null>(null);
+  const [tableStatusFilter, setTableStatusFilter] = useState<"MATCH" | "MISMATCH" | null>(null);
   const [isBulkApprovingTable, setIsBulkApprovingTable] = useState<boolean>(false);
+
+  useEffect(() => {
+    setHeaderStatusFilter(null);
+    setTableStatusFilter(null);
+  }, [batchId]);
 
   useEffect(() => {
     if (!isTableFullWidth && fullWidthTableId !== null) {
@@ -772,6 +766,58 @@ export default function ComparisonPanel({
     [buildVisibleTargetsByStatus]
   );
 
+  const handleToggleHeaderStatusFilter = (
+    targetStatus: FieldMatchStatus,
+    targets: FieldNavTarget[]
+  ) => {
+    setOpenStage1Section("header");
+    if (headerStatusFilter === targetStatus) {
+      setHeaderStatusFilter(null);
+      return;
+    }
+    setHeaderStatusFilter(targetStatus);
+    const first = targets[0];
+    if (first) {
+      lastCycledFieldIdRef.current = first.fieldId;
+      pendingScrollBlockRef.current = "center";
+      onSelectField(first.fieldId, first.docCode);
+      onNavigateToDoc?.(first.docCode, first.page);
+      setTimeout(() => {
+        cardRefs.current[first.fieldId]?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+      }, 180);
+    } else if (stage1HeaderScrollRef.current) {
+      stage1HeaderScrollRef.current.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
+
+  const handleToggleTableStatusFilter = (
+    targetStatus: "MATCH" | "MISMATCH",
+    targets: FieldNavTarget[]
+  ) => {
+    setOpenStage1Section("table");
+    if (tableStatusFilter === targetStatus) {
+      setTableStatusFilter(null);
+      return;
+    }
+    setTableStatusFilter(targetStatus);
+    const first = targets[0];
+    if (first) {
+      lastCycledFieldIdRef.current = first.fieldId;
+      pendingScrollBlockRef.current = "center";
+      onSelectField(first.fieldId, first.docCode);
+      onNavigateToDoc?.(first.docCode, first.page);
+      setTimeout(() => {
+        tableRowRefs.current[first.fieldId]?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+      }, 180);
+    }
+  };
+
   const handleCycleTargets = (targets: FieldNavTarget[]) => {
     const next = getNextMismatchTarget(
       targets,
@@ -787,7 +833,24 @@ export default function ComparisonPanel({
       next.fieldId.startsWith("stage1_item_") ||
       next.fieldId.startsWith("stage1_bl_summary_");
     if (isStage1Mode) {
-      setOpenStage1Section(isTableTarget ? "table" : "header");
+      if (isTableTarget) {
+        if (tableStatusFilter) {
+          const itemMatch = stage1ItemRows.find((r) => r.id === next.fieldId) ||
+            stage1BlSummaryRows.find((sr) => sr.id === next.fieldId);
+          if (itemMatch && itemMatch.status !== tableStatusFilter) {
+            setTableStatusFilter(null);
+          }
+        }
+        setOpenStage1Section("table");
+      } else {
+        if (headerStatusFilter) {
+          const hdrMatch = stage1Rows.find((r) => r.id === next.fieldId);
+          if (hdrMatch && hdrMatch.status !== headerStatusFilter) {
+            setHeaderStatusFilter(null);
+          }
+        }
+        setOpenStage1Section("header");
+      }
     }
 
     onSelectField(next.fieldId, next.docCode);
@@ -1186,12 +1249,21 @@ export default function ComparisonPanel({
   const renderStage1FlatCell = (
     row: Stage1AlignedRowModel,
     cell: Stage1CellData,
+    colIndex: number,
     isRowActive: boolean
   ) => {
+    const colSpacingClass =
+      colIndex === 0 ? "md:pr-3" : colIndex === 1 ? "md:px-3" : "md:pl-3";
+
     if (!cell.applicable) {
       return (
-        <div key={cell.docCode} className="min-w-0 py-0.5 flex items-start">
-          <span className="text-[13.5px] text-slate-300 font-normal select-none">-</span>
+        <div key={cell.docCode} className={`min-w-0 py-0.5 flex flex-col justify-between ${colSpacingClass}`}>
+          <div>
+            <div className="flex items-center justify-between gap-1 mb-1">
+              <span className="text-[11px] font-medium text-slate-400">{cell.docLabel}</span>
+            </div>
+            <span className="text-[13.5px] text-slate-300 font-normal select-none">-</span>
+          </div>
         </div>
       );
     }
@@ -1221,11 +1293,11 @@ export default function ComparisonPanel({
 
     const cellToneClass = isCellActive
       ? isDisagreeing
-        ? "bg-rose-50 ring-1 ring-rose-300/90 text-rose-900 rounded-md px-2 py-1 -mx-2 -my-1"
-        : "bg-slate-50 ring-1 ring-slate-300/90 text-slate-900 rounded-md px-2 py-1 -mx-2 -my-1"
+        ? "bg-rose-50 ring-1 ring-rose-300/90 text-rose-900 rounded-md px-2 py-1"
+        : "bg-slate-50 ring-1 ring-slate-300/90 text-slate-900 rounded-md px-2 py-1"
       : isDisagreeing
-      ? "bg-rose-50/75 text-rose-900 rounded-md px-2 py-1 -mx-2 -my-1 hover:bg-rose-50"
-      : "rounded-md px-2 py-1 -mx-2 -my-1 hover:bg-slate-100/70";
+      ? "bg-rose-50/75 text-rose-900 rounded-md px-2 py-1 hover:bg-rose-50"
+      : "rounded-md px-1.5 py-1 hover:bg-slate-50";
 
     const tooltipParts = [
       `${cell.docLabel}${cell.docPresent && cell.page && !isMutedVal ? ` (Hal. ${cell.page})` : ""}`,
@@ -1241,124 +1313,132 @@ export default function ComparisonPanel({
     ].filter(Boolean);
 
     return (
-      <div
-        key={cell.docCode}
-        onClick={(e) => {
-          e.stopPropagation();
-          onSelectField(row.id, cell.docCode);
-          if (cell.docPresent) {
-            onNavigateToDoc?.(cell.docCode, cell.page || 1);
-            onLoadSupportingInViewer(row.id, cell.docCode);
-          }
-        }}
-        className={`group/cell min-w-0 flex flex-col justify-between transition-colors ${
-          cell.docPresent ? "cursor-pointer" : "cursor-default opacity-70"
-        } ${cellToneClass}`}
-        title={tooltipParts.join(" • ")}
-      >
-        <div className="min-w-0">
-          {/* Mobile doc prefix (hidden on md+ since sticky column header already shows doc names) */}
-          <div className="flex items-center gap-1.5 md:hidden mb-0.5">
-            <span className="text-[11px] font-medium text-slate-400">{cell.docLabel}</span>
-            {cell.docPresent && cell.page && !isMutedVal && (
-              <span className="text-[10.5px] text-slate-400">Hal. {cell.page}</span>
-            )}
-          </div>
-
-          <div
-            className={`break-words whitespace-pre-line ${
-              isMultilineTable
-                ? "max-h-36 overflow-y-auto pr-1 font-mono text-[12.5px] leading-relaxed"
-                : "text-[13.5px] leading-[1.45]"
-            } ${
-              isMutedVal
-                ? cell.value === "-"
-                  ? "text-slate-300 font-normal"
-                  : "text-[12.5px] text-slate-400 italic font-normal"
-                : isDisagreeing
-                ? "font-normal text-rose-900"
-                : "font-normal text-slate-900"
-            }`}
-          >
-            {cell.value}
-            {isKuncianChosen && (
+      <div key={cell.docCode} className={`min-w-0 flex flex-col justify-between ${colSpacingClass}`}>
+        <div
+          onClick={(e) => {
+            e.stopPropagation();
+            onSelectField(row.id, cell.docCode);
+            if (cell.docPresent) {
+              onNavigateToDoc?.(cell.docCode, cell.page || 1);
+              onLoadSupportingInViewer(row.id, cell.docCode);
+            }
+          }}
+          className={`group/cell flex-1 flex flex-col justify-between transition-colors ${
+            cell.docPresent ? "cursor-pointer" : "cursor-default opacity-70"
+          } ${cellToneClass}`}
+          title={tooltipParts.join(" • ")}
+        >
+          <div className="min-w-0">
+            <div className="flex items-center justify-between gap-1 mb-1">
               <span
-                className="inline-flex items-center align-middle ml-1 text-slate-400"
-                title="Patokan Data Kuncian Stage 1"
+                className={`text-[11px] font-medium ${
+                  isCellActive ? "text-slate-700 font-semibold" : "text-slate-400"
+                }`}
               >
-                <KeyRound className="w-3 h-3" />
+                {cell.docLabel}
               </span>
-            )}
-            {cell.isManual && (
-              <span className="ml-1 inline-block text-[10px] font-medium text-amber-700 bg-amber-50 px-1 rounded align-middle">
-                diedit
-              </span>
+              {cell.docPresent && cell.page && !isMutedVal && (
+                <span className="text-[10.5px] text-slate-400 group-hover/cell:text-blue-600 transition-colors shrink-0">
+                  Hal. {cell.page}
+                </span>
+              )}
+            </div>
+
+            <div
+              className={`break-words whitespace-pre-line ${
+                isMultilineTable
+                  ? "max-h-36 overflow-y-auto pr-1 font-mono text-[12.5px] leading-relaxed"
+                  : "text-[13.5px] leading-[1.45]"
+              } ${
+                isMutedVal
+                  ? cell.value === "-"
+                    ? "text-slate-300 font-normal"
+                    : "text-[12.5px] text-slate-400 italic font-normal"
+                  : isDisagreeing
+                  ? "font-normal text-rose-900"
+                  : "font-normal text-slate-900"
+              }`}
+            >
+              {cell.value}
+              {isKuncianChosen && (
+                <span
+                  className="inline-flex items-center align-middle ml-1 text-slate-400"
+                  title="Patokan Data Kuncian Stage 1"
+                >
+                  <KeyRound className="w-3 h-3" />
+                </span>
+              )}
+              {cell.isManual && (
+                <span className="ml-1 inline-block text-[10px] font-medium text-amber-700 bg-amber-50 px-1 rounded align-middle">
+                  diedit
+                </span>
+              )}
+            </div>
+
+            {cell.isDataAction && cell.originalValue && (
+              <div
+                className={`mt-1 text-[11px] text-slate-500 leading-snug ${
+                  isMultilineTable ? "max-h-16 overflow-y-auto whitespace-pre-line" : ""
+                }`}
+                title={`Data Action dari OCR: "${cell.originalValue}" -> "${cell.value}"`}
+              >
+                <span className="font-medium text-teal-700">DA:</span>{" "}
+                <span className="text-slate-400 line-through font-mono">{cell.originalValue}</span>{" "}
+                <span className="text-slate-400">→</span>{" "}
+                <span className="text-slate-700 font-mono">{cell.value}</span>
+              </div>
             )}
           </div>
 
-          {cell.isDataAction && cell.originalValue && (
-            <div
-              className={`mt-1 text-[11px] text-slate-500 leading-snug ${
-                isMultilineTable ? "max-h-16 overflow-y-auto whitespace-pre-line" : ""
-              }`}
-              title={`Data Action dari OCR: "${cell.originalValue}" -> "${cell.value}"`}
-            >
-              <span className="font-medium text-teal-700">DA:</span>{" "}
-              <span className="text-slate-400 line-through font-mono">{cell.originalValue}</span>{" "}
-              <span className="text-slate-400">→</span>{" "}
-              <span className="text-slate-700 font-mono">{cell.value}</span>
+          {(canChooseAsKuncian || (!isReadOnly && cell.docPresent && cell.detailId > 0)) && (
+            <div className="flex items-center gap-2 mt-1.5 pt-0.5 text-[11px]">
+              {canChooseAsKuncian && !isKuncianChosen && (
+                <button
+                  type="button"
+                  disabled={Boolean(updatingKuncianKey)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void onSelectKuncianSource?.(lockKey, cell.docCode);
+                  }}
+                  className="inline-flex items-center gap-0.5 text-slate-500 hover:text-slate-900 transition-colors cursor-pointer disabled:opacity-50"
+                  title={`Jadikan nilai ${cell.docLabel} sebagai Data Kuncian Stage 1`}
+                >
+                  {isUpdatingThisKuncian ? (
+                    <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                  ) : (
+                    <KeyRound className="w-2.5 h-2.5" />
+                  )}
+                  <span>Patokan</span>
+                </button>
+              )}
+              {!isReadOnly && cell.docPresent && cell.detailId > 0 && (
+                <button
+                  type="button"
+                  onClick={(e) =>
+                    openCellEditDialog(e, {
+                      fieldId: row.id,
+                      target: cell.docCode,
+                      detailId: cell.detailId,
+                      fieldName: row.fieldName,
+                      fieldLabel:
+                        row.rowType === "TABLE"
+                          ? `Table ${row.number}. ${row.label}`
+                          : `${row.number}. ${row.label}`,
+                      docLabel: cell.docLabel,
+                      currentValue: cell.value,
+                      targetLevel: row.rowType === "TABLE" ? "table" : "field",
+                    })
+                  }
+                  className="inline-flex items-center gap-0.5 text-slate-500 hover:text-slate-900 transition-colors cursor-pointer"
+                  title={`Edit nilai ${cell.docLabel}`}
+                >
+                  <Pencil className="w-2.5 h-2.5" />
+                  <span>Edit</span>
+                </button>
+              )}
             </div>
           )}
         </div>
-
-        {(canChooseAsKuncian || (!isReadOnly && cell.docPresent && cell.detailId > 0)) && (
-          <div className="flex items-center gap-2 mt-1.5 pt-0.5 text-[11px]">
-            {canChooseAsKuncian && !isKuncianChosen && (
-              <button
-                type="button"
-                disabled={Boolean(updatingKuncianKey)}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void onSelectKuncianSource?.(lockKey, cell.docCode);
-                }}
-                className="inline-flex items-center gap-0.5 text-slate-500 hover:text-slate-900 transition-colors cursor-pointer disabled:opacity-50"
-                title={`Jadikan nilai ${cell.docLabel} sebagai Data Kuncian Stage 1`}
-              >
-                {isUpdatingThisKuncian ? (
-                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
-                ) : (
-                  <KeyRound className="w-2.5 h-2.5" />
-                )}
-                <span>Patokan</span>
-              </button>
-            )}
-            {!isReadOnly && cell.docPresent && cell.detailId > 0 && (
-              <button
-                type="button"
-                onClick={(e) =>
-                  openCellEditDialog(e, {
-                    fieldId: row.id,
-                    target: cell.docCode,
-                    detailId: cell.detailId,
-                    fieldName: row.fieldName,
-                    fieldLabel:
-                      row.rowType === "TABLE"
-                        ? `Table ${row.number}. ${row.label}`
-                        : `${row.number}. ${row.label}`,
-                    docLabel: cell.docLabel,
-                    currentValue: cell.value,
-                    targetLevel: row.rowType === "TABLE" ? "table" : "field",
-                  })
-                }
-                className="inline-flex items-center gap-0.5 text-slate-500 hover:text-slate-900 transition-colors cursor-pointer"
-                title={`Edit nilai ${cell.docLabel}`}
-              >
-                <Pencil className="w-2.5 h-2.5" />
-                <span>Edit</span>
-              </button>
-            )}
-          </div>
-        )}
       </div>
     );
   };
@@ -1442,15 +1522,13 @@ export default function ComparisonPanel({
     );
   };
 
-  const renderStage1FlatRow = (row: Stage1AlignedRowModel, rowIndex: number) => {
+  const renderStage1FlatRow = (row: Stage1AlignedRowModel) => {
     const isActive = activeFieldId === row.id;
     const isMatch = row.status === "MATCH";
     const isMismatch = row.status === "MISMATCH";
     const lockKey = row.kuncianKey || row.fieldName;
     const displayTitle =
       row.rowType === "TABLE" ? `Table ${row.number}. ${row.label}` : `${row.number}. ${row.label}`;
-    const barColorClass =
-      STAGE1_FIELD_BAR_COLORS[rowIndex % STAGE1_FIELD_BAR_COLORS.length] || "bg-slate-400";
 
     const jumpTargetCell =
       (activeStage1DocCode && row.cells[activeStage1DocCode].docPresent
@@ -1467,6 +1545,18 @@ export default function ComparisonPanel({
       .filter(Boolean)
       .join(" • ");
 
+    const cardStatusClass = isActive
+      ? isMatch
+        ? "bg-white border-emerald-400 border-l-[4px] border-l-emerald-600 ring-1 ring-emerald-200/80 shadow-xs"
+        : isMismatch
+        ? "bg-white border-rose-400 border-l-[4px] border-l-rose-600 ring-1 ring-rose-200/80 shadow-xs"
+        : "bg-white border-slate-400 border-l-[4px] border-l-slate-500 ring-1 ring-slate-200 shadow-xs"
+      : isMatch
+      ? "bg-white border-slate-200/90 border-l-[3px] border-l-emerald-500 hover:border-emerald-300/90 shadow-2xs"
+      : isMismatch
+      ? "bg-white border-rose-200/90 border-l-[3px] border-l-rose-500 hover:border-rose-300 shadow-2xs"
+      : "bg-white border-slate-200/90 border-l-[3px] border-l-slate-300 hover:border-slate-300 shadow-2xs";
+
     return (
       <div
         key={row.id}
@@ -1481,73 +1571,64 @@ export default function ComparisonPanel({
             onSelectField(row.id);
           }
         }}
-        className={`group/row scroll-mt-14 px-3 py-3 transition-colors cursor-pointer ${
-          isActive ? "bg-slate-50/75" : "bg-white hover:bg-slate-50/50"
-        }`}
+        className={`group/row scroll-mt-4 rounded-xl border px-3.5 py-3 transition-all cursor-pointer ${cardStatusClass}`}
       >
-        <div className="grid grid-cols-1 md:grid-cols-[12px_136px_repeat(3,minmax(0,1fr))_28px] gap-x-3 gap-y-2 items-start">
-          {/* Thin Left Category Color Bar (Nanonets-style) */}
-          <div className="hidden md:flex justify-center self-stretch py-0.5">
-            <span className={`w-[3px] rounded-full ${barColorClass}`} />
+        {/* Card Header: Title on left, Catatan + Status Badge (Match / Mismatch / Info) + Check toggle on right */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 flex items-center gap-2">
+            <h4
+              className="text-[13.5px] font-semibold text-slate-900 leading-snug truncate"
+              title={headerTooltip}
+            >
+              {displayTitle}
+            </h4>
           </div>
 
-          {/* Field Label Column */}
-          <div className="min-w-0 flex items-start justify-between gap-2 md:block">
-            <div className="flex items-start gap-2 md:block min-w-0">
-              <span className={`md:hidden w-[3px] h-4 rounded-full mt-0.5 shrink-0 ${barColorClass}`} />
-              <div className="min-w-0">
-                <div
-                  className={`text-[12.5px] leading-snug break-words ${
-                    isActive ? "text-slate-900 font-semibold" : "text-slate-800 font-medium"
-                  }`}
-                  title={headerTooltip}
-                >
-                  {displayTitle}
-                </div>
-                {!isReadOnly && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleOpenNoteModal(
-                        "add",
-                        "field",
-                        lockKey,
-                        row.primaryDocCode,
-                        row.primaryDetailId,
-                        "",
-                        undefined,
-                        displayTitle
-                      );
-                    }}
-                    className="mt-1.5 inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-700 cursor-pointer"
-                    title="Tambah catatan pada field ini"
-                    aria-label={`Tambah catatan ${displayTitle}`}
-                  >
-                    <MessageSquarePlus className="w-3 h-3" />
-                    <span>Catatan</span>
-                  </button>
-                )}
-              </div>
-            </div>
-            {/* Mobile right check */}
-            <div className="md:hidden shrink-0">{renderStage1FlatCheck(row)}</div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {!isReadOnly && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleOpenNoteModal(
+                    "add",
+                    "field",
+                    lockKey,
+                    row.primaryDocCode,
+                    row.primaryDetailId,
+                    "",
+                    undefined,
+                    displayTitle
+                  );
+                }}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-medium text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                title="Tambah catatan pada field ini"
+                aria-label={`Tambah catatan ${displayTitle}`}
+              >
+                <MessageSquarePlus className="w-3 h-3" />
+                <span>Catatan</span>
+              </button>
+            )}
+            {renderFieldStatusBadge(
+              row.status,
+              row.isManualConfirmed,
+              "Info",
+              row.matchReason
+            )}
+            {row.isComparable && renderStage1FlatCheck(row)}
           </div>
+        </div>
 
-          {/* 3 Aligned Document Value Columns (Invoice | Packing List | B/L) */}
-          {STAGE1_DOC_ORDER.map((docCode) =>
-            renderStage1FlatCell(row, row.cells[docCode], isActive)
+        {/* 3 Aligned Document Value Columns (Invoice | Packing List | B/L) */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 md:gap-0 md:divide-x md:divide-slate-100 mt-2.5 pt-2.5 border-t border-slate-100">
+          {STAGE1_DOC_ORDER.map((docCode, colIndex) =>
+            renderStage1FlatCell(row, row.cells[docCode], colIndex, isActive)
           )}
-
-          {/* Desktop Right Circular Check */}
-          <div className="hidden md:flex justify-end pt-0.5">
-            {renderStage1FlatCheck(row)}
-          </div>
         </div>
 
         {/* Always show match/kamus explanation + collapsible Riwayat Perubahan + manual notes */}
         {(row.matchReason || (row.changeHistory?.length ?? 0) > 0 || (row.manualNotes?.length ?? 0) > 0) && (
-          <div className="md:pl-[160px] md:pr-9 mt-2 pt-1.5 border-t border-slate-100/90 space-y-1">
+          <div className="mt-2.5 pt-2 border-t border-slate-100 space-y-1">
             {row.matchReason && (
               <p
                 className={`text-[11.5px] leading-snug ${
@@ -1878,41 +1959,57 @@ export default function ComparisonPanel({
                         Stage 1
                       </span>
                       <span className="text-[13.5px] font-semibold text-slate-900 group-hover:text-slate-600 truncate">
-                        Header ({filteredStage1Rows.length} field sejajar)
+                        Header (
+                        {headerStatusFilter
+                          ? `${filteredStage1Rows.filter((r) => r.status === headerStatusFilter).length}/${filteredStage1Rows.length}`
+                          : filteredStage1Rows.length}{" "}
+                        field)
                       </span>
                     </button>
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => {
-                          setOpenStage1Section("header");
-                          handleCycleTargets(headerMatchTargets);
-                        }}
-                        disabled={headerMatchTargets.length === 0}
-                        className={`text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/70 px-2 py-0.5 rounded-full transition-all ${
-                          headerMatchTargets.length > 0
-                            ? "cursor-pointer hover:bg-emerald-100 active:scale-95"
-                            : "opacity-60 cursor-default"
+                        onClick={() =>
+                          handleToggleHeaderStatusFilter("MATCH", headerMatchTargets)
+                        }
+                        disabled={headerMatchTargets.length === 0 && headerStatusFilter !== "MATCH"}
+                        className={`text-[11px] font-semibold border px-2 py-0.5 rounded-full transition-all ${
+                          headerStatusFilter === "MATCH"
+                            ? "bg-emerald-600 text-white border-emerald-600 cursor-pointer shadow-2xs"
+                            : headerMatchTargets.length > 0
+                            ? "text-emerald-700 bg-emerald-50 border-emerald-200/70 cursor-pointer hover:bg-emerald-100 active:scale-95"
+                            : "text-emerald-700 bg-emerald-50 border-emerald-200/70 opacity-60 cursor-default"
                         }`}
-                        title="Klik untuk melompati field match secara berurutan"
+                        title={
+                          headerStatusFilter === "MATCH"
+                            ? "Filter Match aktif — klik lagi untuk tampilkan semua field"
+                            : "Klik untuk menampilkan hanya field Match"
+                        }
                       >
                         {visibleMatchCount} Match
                       </button>
                       {visibleMismatchCount > 0 && (
                         <button
                           type="button"
-                          onClick={() => {
-                            setOpenStage1Section("header");
-                            handleCycleTargets(headerMismatchTargets);
-                          }}
-                          disabled={headerMismatchTargets.length === 0}
-                          className={`text-[11px] font-semibold text-rose-700 bg-rose-50 border border-rose-200/70 px-2 py-0.5 rounded-full transition-all ${
-                            headerMismatchTargets.length > 0
-                              ? "cursor-pointer hover:bg-rose-100 active:scale-95"
-                              : "opacity-60 cursor-default"
+                          onClick={() =>
+                            handleToggleHeaderStatusFilter("MISMATCH", headerMismatchTargets)
+                          }
+                          disabled={
+                            headerMismatchTargets.length === 0 && headerStatusFilter !== "MISMATCH"
+                          }
+                          className={`text-[11px] font-semibold border px-2 py-0.5 rounded-full transition-all ${
+                            headerStatusFilter === "MISMATCH"
+                              ? "bg-rose-600 text-white border-rose-600 cursor-pointer shadow-2xs"
+                              : headerMismatchTargets.length > 0
+                              ? "text-rose-700 bg-rose-50 border-rose-200/70 cursor-pointer hover:bg-rose-100 active:scale-95"
+                              : "text-rose-700 bg-rose-50 border-rose-200/70 opacity-60 cursor-default"
                           }`}
-                          title="Klik untuk mengarahkan ke field mismatch secara berurutan"
+                          title={
+                            headerStatusFilter === "MISMATCH"
+                              ? "Filter Mismatch aktif — klik lagi untuk tampilkan semua field"
+                              : "Klik untuk menampilkan hanya field Mismatch"
+                          }
                         >
                           {visibleMismatchCount} Mismatch
                         </button>
@@ -1920,17 +2017,22 @@ export default function ComparisonPanel({
                       {visibleInfoCount > 0 && (
                         <button
                           type="button"
-                          onClick={() => {
-                            setOpenStage1Section("header");
-                            handleCycleTargets(headerInfoTargets);
-                          }}
-                          disabled={headerInfoTargets.length === 0}
-                          className={`text-[11px] font-medium text-slate-600 bg-slate-100 border border-slate-200/80 px-2 py-0.5 rounded-full transition-all ${
-                            headerInfoTargets.length > 0
-                              ? "cursor-pointer hover:bg-slate-200/80 active:scale-95"
-                              : "opacity-60 cursor-default"
+                          onClick={() =>
+                            handleToggleHeaderStatusFilter("NEUTRAL", headerInfoTargets)
+                          }
+                          disabled={headerInfoTargets.length === 0 && headerStatusFilter !== "NEUTRAL"}
+                          className={`text-[11px] font-medium border px-2 py-0.5 rounded-full transition-all ${
+                            headerStatusFilter === "NEUTRAL"
+                              ? "bg-slate-700 text-white border-slate-700 cursor-pointer shadow-2xs"
+                              : headerInfoTargets.length > 0
+                              ? "text-slate-600 bg-slate-100 border-slate-200/80 cursor-pointer hover:bg-slate-200/80 active:scale-95"
+                              : "text-slate-600 bg-slate-100 border-slate-200/80 opacity-60 cursor-default"
                           }`}
-                          title="Klik untuk melompati field Info secara berurutan"
+                          title={
+                            headerStatusFilter === "NEUTRAL"
+                              ? "Filter Info aktif — klik lagi untuk tampilkan semua field"
+                              : "Klik untuk menampilkan hanya field Info"
+                          }
                         >
                           {visibleInfoCount} Info
                         </button>
@@ -1953,7 +2055,7 @@ export default function ComparisonPanel({
                   </div>
                 )}
 
-                {/* SECTION 1 CONTENT: STAGE 1 Header flat Nanonets-style table list */}
+                {/* SECTION 1 CONTENT: STAGE 1 Header per-field status cards */}
                 {hasHeaderSection && (
                   <div
                     id="stage1-header-content"
@@ -1966,23 +2068,43 @@ export default function ComparisonPanel({
                         : "opacity-0 invisible pointer-events-none"
                     }`}
                   >
-                    <div className="h-full min-h-0 flex flex-col bg-white">
+                    <div className="h-full min-h-0 flex flex-col bg-slate-50/50">
                       <div
                         ref={stage1HeaderScrollRef}
-                        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar bg-white"
+                        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden slim-scrollbar px-3 py-2.5 space-y-2.5"
                       >
-                        {/* Single Sticky Column Header Row: Field | Invoice | Packing List | B/L */}
-                        <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-xs border-b border-slate-200/80 px-3 py-2 hidden md:grid md:grid-cols-[12px_136px_repeat(3,minmax(0,1fr))_28px] gap-x-3 items-center text-[11px] font-medium uppercase tracking-wider text-slate-400 select-none">
-                          <span aria-hidden="true" />
-                          <span>Field</span>
-                          <span>Invoice</span>
-                          <span>Packing List</span>
-                          <span>B/L</span>
-                          <span className="sr-only">Status</span>
-                        </div>
-                        <div className="divide-y divide-slate-100 bg-white">
-                          {filteredStage1Rows.map((row, idx) => renderStage1FlatRow(row, idx))}
-                        </div>
+                        {(() => {
+                          const displayedHeaderRows = headerStatusFilter
+                            ? filteredStage1Rows.filter((r) => r.status === headerStatusFilter)
+                            : filteredStage1Rows;
+                          if (displayedHeaderRows.length === 0) {
+                            return (
+                              <div className="p-6 text-center bg-white rounded-xl border border-dashed border-slate-200 text-xs text-slate-500 space-y-2">
+                                <p>
+                                  Tidak ada field berstatus{" "}
+                                  <strong>
+                                    {headerStatusFilter === "MATCH"
+                                      ? "Match"
+                                      : headerStatusFilter === "MISMATCH"
+                                      ? "Mismatch"
+                                      : "Info"}
+                                  </strong>
+                                  .
+                                </p>
+                                {headerStatusFilter && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setHeaderStatusFilter(null)}
+                                    className="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-medium hover:bg-slate-800 cursor-pointer"
+                                  >
+                                    Tampilkan semua field
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          }
+                          return displayedHeaderRows.map((row) => renderStage1FlatRow(row));
+                        })()}
                       </div>
                     </div>
                   </div>
@@ -2018,34 +2140,46 @@ export default function ComparisonPanel({
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => {
-                          setOpenStage1Section("table");
-                          handleCycleTargets(tableMatchTargets);
-                        }}
-                        disabled={tableMatchTargets.length === 0}
-                        className={`text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/70 px-2 py-0.5 rounded-full transition-all ${
-                          tableMatchTargets.length > 0
-                            ? "cursor-pointer hover:bg-emerald-100 active:scale-95"
-                            : "opacity-60 cursor-default"
+                        onClick={() =>
+                          handleToggleTableStatusFilter("MATCH", tableMatchTargets)
+                        }
+                        disabled={tableMatchTargets.length === 0 && tableStatusFilter !== "MATCH"}
+                        className={`text-[11px] font-semibold border px-2 py-0.5 rounded-full transition-all ${
+                          tableStatusFilter === "MATCH"
+                            ? "bg-emerald-600 text-white border-emerald-600 cursor-pointer shadow-2xs"
+                            : tableMatchTargets.length > 0
+                            ? "text-emerald-700 bg-emerald-50 border-emerald-200/70 cursor-pointer hover:bg-emerald-100 active:scale-95"
+                            : "text-emerald-700 bg-emerald-50 border-emerald-200/70 opacity-60 cursor-default"
                         }`}
-                        title="Klik untuk melompati baris tabel match secara berurutan"
+                        title={
+                          tableStatusFilter === "MATCH"
+                            ? "Filter Match aktif — klik lagi untuk tampilkan semua baris"
+                            : "Klik untuk menampilkan hanya baris tabel Match"
+                        }
                       >
                         {tableMatchCount} Match
                       </button>
                       {tableMismatchCount > 0 && (
                         <button
                           type="button"
-                          onClick={() => {
-                            setOpenStage1Section("table");
-                            handleCycleTargets(tableMismatchTargets);
-                          }}
-                          disabled={tableMismatchTargets.length === 0}
-                          className={`text-[11px] font-semibold text-rose-700 bg-rose-50 border border-rose-200/70 px-2 py-0.5 rounded-full transition-all ${
-                            tableMismatchTargets.length > 0
-                              ? "cursor-pointer hover:bg-rose-100 active:scale-95"
-                              : "opacity-60 cursor-default"
+                          onClick={() =>
+                            handleToggleTableStatusFilter("MISMATCH", tableMismatchTargets)
+                          }
+                          disabled={
+                            tableMismatchTargets.length === 0 && tableStatusFilter !== "MISMATCH"
+                          }
+                          className={`text-[11px] font-semibold border px-2 py-0.5 rounded-full transition-all ${
+                            tableStatusFilter === "MISMATCH"
+                              ? "bg-rose-600 text-white border-rose-600 cursor-pointer shadow-2xs"
+                              : tableMismatchTargets.length > 0
+                              ? "text-rose-700 bg-rose-50 border-rose-200/70 cursor-pointer hover:bg-rose-100 active:scale-95"
+                              : "text-rose-700 bg-rose-50 border-rose-200/70 opacity-60 cursor-default"
                           }`}
-                          title="Klik untuk mengarahkan ke baris tabel mismatch secara berurutan"
+                          title={
+                            tableStatusFilter === "MISMATCH"
+                              ? "Filter Mismatch aktif — klik lagi untuk tampilkan semua baris"
+                              : "Klik untuk menampilkan hanya baris tabel Mismatch"
+                          }
                         >
                           {tableMismatchCount} Mismatch
                         </button>
@@ -2090,6 +2224,8 @@ export default function ComparisonPanel({
                         blSummaryRows={stage1BlSummaryRows}
                         activeDocFilter={isAllSelected ? null : activeStage1DocCode}
                         searchQuery={searchQuery}
+                        statusFilter={tableStatusFilter}
+                        onStatusFilterChange={setTableStatusFilter}
                         activeFieldId={activeFieldId}
                         isReadOnly={isReadOnly}
                         togglingManualMatchId={togglingManualMatchId}

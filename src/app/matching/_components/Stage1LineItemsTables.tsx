@@ -27,7 +27,6 @@ import {
   STAGE1_TABLE_DEFS,
   type Stage1DocCode,
 } from "~/utils/stage1Config";
-import { getNextMismatchTarget } from "~/utils/mismatchCycle";
 import { matchesStage1StatusKeyword } from "./detailAdapter";
 
 export interface Stage1SpreadsheetColumn {
@@ -263,26 +262,30 @@ export function doesStage1ItemRowBelongToDoc(
 export function filterStage1ItemRows(
   itemRows: Stage1AlignedItemRowModel[],
   activeDocFilter?: Stage1DocCode | null,
-  searchQuery: string = ""
+  searchQuery: string = "",
+  statusFilter?: "MATCH" | "MISMATCH" | null
 ): Stage1AlignedItemRowModel[] {
   const byDoc = activeDocFilter
     ? itemRows.filter((row) => doesStage1ItemRowBelongToDoc(row, activeDocFilter))
     : itemRows;
   const q = searchQuery.toLowerCase().trim();
-  if (!q) return byDoc;
-  return byDoc.filter((row) => rowMatchesQuery(row, q));
+  const bySearch = q ? byDoc.filter((row) => rowMatchesQuery(row, q)) : byDoc;
+  if (!statusFilter) return bySearch;
+  return bySearch.filter((row) => row.status === statusFilter);
 }
 
 export function filterStage1BlSummaryRows(
   blSummaryRows: Stage1BlSummaryRowModel[],
   activeDocFilter?: Stage1DocCode | null,
-  searchQuery: string = ""
+  searchQuery: string = "",
+  statusFilter?: "MATCH" | "MISMATCH" | null
 ): Stage1BlSummaryRowModel[] {
   const byDoc =
     !activeDocFilter || activeDocFilter === "BL" ? blSummaryRows : [];
   const q = searchQuery.toLowerCase().trim();
-  if (!q) return byDoc;
-  return byDoc.filter((row) => blSummaryMatchesQuery(row, q));
+  const bySearch = q ? byDoc.filter((row) => blSummaryMatchesQuery(row, q)) : byDoc;
+  if (!statusFilter) return bySearch;
+  return bySearch.filter((row) => row.status === statusFilter);
 }
 
 function rowMatchesQuery(
@@ -380,17 +383,26 @@ export function buildStage1SpreadsheetTables(params: {
   blSummaryRows: Stage1BlSummaryRowModel[];
   activeDocFilter?: Stage1DocCode | null;
   searchQuery?: string;
+  statusFilter?: "MATCH" | "MISMATCH" | null;
 }): {
   sections: Stage1TableSectionModel[];
   emptyBlSummaryRow: Stage1BlSummaryRowModel | null;
 } {
-  const { itemRows, blSummaryRows, activeDocFilter = null, searchQuery = "" } = params;
-  const filteredItems = filterStage1ItemRows(itemRows, null, searchQuery);
-  const filteredBlSummaries = filterStage1BlSummaryRows(
+  const {
+    itemRows,
     blSummaryRows,
-    null,
-    searchQuery
-  );
+    activeDocFilter = null,
+    searchQuery = "",
+    statusFilter = null,
+  } = params;
+  const preStatusItems = filterStage1ItemRows(itemRows, null, searchQuery);
+  const preStatusBlSummaries = filterStage1BlSummaryRows(blSummaryRows, null, searchQuery);
+  const filteredItems = statusFilter
+    ? preStatusItems.filter((r) => r.status === statusFilter)
+    : preStatusItems;
+  const filteredBlSummaries = statusFilter
+    ? preStatusBlSummaries.filter((sr) => sr.status === statusFilter)
+    : preStatusBlSummaries;
 
   const hasInvRows = itemRows.some((r) => r.invoice.present);
   const hasPlRows = itemRows.some((r) => r.pl.present);
@@ -453,8 +465,8 @@ export function buildStage1SpreadsheetTables(params: {
       };
     });
 
-    const matchedCount = rows.filter((r) => r.status === "MATCH").length;
-    const mismatchedCount = rows.filter((r) => r.status === "MISMATCH").length;
+    const matchedCount = preStatusItems.filter((r) => r.status === "MATCH").length;
+    const mismatchedCount = preStatusItems.filter((r) => r.status === "MISMATCH").length;
 
     sections.push({
       id,
@@ -511,18 +523,25 @@ export function buildStage1SpreadsheetTables(params: {
             }`,
         }));
 
-      if (rows.length > 0) {
-        sections.push({
-          id: "table-bl",
-          title: "Table 3",
-          docCode: "BL",
-          docLabel: STAGE1_DOC_LABELS.BL,
-          columns: blCols,
-          rows,
-          matchedCount: rows.filter((r) => r.status === "MATCH").length,
-          mismatchedCount: rows.filter((r) => r.status === "MISMATCH").length,
-        });
-      }
+        const preBlMatchedCount = preStatusBlSummaries.filter(
+          (sr) => sr.bl.present && sr.status === "MATCH"
+        ).length;
+        const preBlMismatchedCount = preStatusBlSummaries.filter(
+          (sr) => sr.bl.present && sr.status === "MISMATCH"
+        ).length;
+
+        if (preBlMatchedCount + preBlMismatchedCount > 0 || rows.length > 0) {
+          sections.push({
+            id: "table-bl",
+            title: "Table 3",
+            docCode: "BL",
+            docLabel: STAGE1_DOC_LABELS.BL,
+            columns: blCols,
+            rows,
+            matchedCount: preBlMatchedCount,
+            mismatchedCount: preBlMismatchedCount,
+          });
+        }
     }
   }
 
@@ -534,6 +553,8 @@ export interface Stage1LineItemsTablesProps {
   blSummaryRows: Stage1BlSummaryRowModel[];
   activeDocFilter?: Stage1DocCode | null;
   searchQuery?: string;
+  statusFilter?: "MATCH" | "MISMATCH" | null;
+  onStatusFilterChange?: (next: "MATCH" | "MISMATCH" | null) => void;
   activeFieldId?: string | null;
   isReadOnly?: boolean;
   togglingManualMatchId?: string | null;
@@ -586,6 +607,8 @@ export default function Stage1LineItemsTables({
   blSummaryRows,
   activeDocFilter = null,
   searchQuery = "",
+  statusFilter,
+  onStatusFilterChange,
   activeFieldId = null,
   isReadOnly = false,
   togglingManualMatchId = null,
@@ -600,6 +623,17 @@ export default function Stage1LineItemsTables({
   onNotify,
   rowElementRefs,
 }: Stage1LineItemsTablesProps) {
+  const [localStatusFilter, setLocalStatusFilter] = useState<"MATCH" | "MISMATCH" | null>(null);
+  const effectiveStatusFilter =
+    onStatusFilterChange !== undefined ? (statusFilter ?? null) : localStatusFilter;
+  const applyStatusFilter = (next: "MATCH" | "MISMATCH" | null) => {
+    if (onStatusFilterChange) {
+      onStatusFilterChange(next);
+    } else {
+      setLocalStatusFilter(next);
+    }
+  };
+
   const { sections, emptyBlSummaryRow } = useMemo(
     () =>
       buildStage1SpreadsheetTables({
@@ -607,8 +641,9 @@ export default function Stage1LineItemsTables({
         blSummaryRows,
         activeDocFilter,
         searchQuery,
+        statusFilter: effectiveStatusFilter,
       }),
-    [itemRows, blSummaryRows, activeDocFilter, searchQuery]
+    [itemRows, blSummaryRows, activeDocFilter, searchQuery, effectiveStatusFilter]
   );
 
   const [selectedCellKey, setSelectedCellKey] = useState<string | null>(null);
@@ -620,7 +655,6 @@ export default function Stage1LineItemsTables({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const tableScrollRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const sectionRowRefs = useRef<Record<string, HTMLTableRowElement | null>>({});
-  const lastJumpedRowIdRef = useRef<string | null>(null);
   const lastScrollPosRef = useRef<Record<string, { top: number; left: number }>>({});
   const ignoreNextScrollRef = useRef<
     Record<string, { top?: number; left?: number; expiresAt: number }>
@@ -755,30 +789,36 @@ export default function Stage1LineItemsTables({
     }
   };
 
-  const handleJumpSectionStatus = (
+  const handleToggleSectionStatus = (
     section: Stage1TableSectionModel,
-    displayedRows: Stage1SpreadsheetRow[],
     targetStatus: "MATCH" | "MISMATCH"
   ) => {
-    const targets = displayedRows
-      .filter((r) => r.status === targetStatus)
-      .map((r) => ({
-        fieldId: r.rowId,
-        docCode: section.docCode,
-        page: r.page || 1,
-      }));
-    const next = getNextMismatchTarget(
-      targets,
-      activeFieldId || null,
-      lastJumpedRowIdRef.current
-    );
-    if (!next) return;
-    lastJumpedRowIdRef.current = next.fieldId;
-    onSelectRow?.(next.fieldId, next.docCode, next.page);
-    const trEl =
-      sectionRowRefs.current[`${section.id}::${next.fieldId}`] ||
-      rowElementRefs?.current[next.fieldId];
-    trEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (effectiveStatusFilter === targetStatus) {
+      applyStatusFilter(null);
+      return;
+    }
+    applyStatusFilter(targetStatus);
+    const firstRow =
+      section.docCode === "BL" && blSummaryRows.some((sr) => sr.bl.present)
+        ? blSummaryRows.find((sr) => sr.bl.present && sr.status === targetStatus)
+        : itemRows.find((r) => r.status === targetStatus && doesStage1ItemRowBelongToDoc(r, section.docCode));
+    if (firstRow) {
+      const targetPage =
+        "bl" in firstRow && !("invoice" in firstRow)
+          ? firstRow.bl.page || 1
+          : section.docCode === "Invoice"
+          ? firstRow.invoice.page || 1
+          : section.docCode === "PL"
+          ? firstRow.pl.page || 1
+          : firstRow.bl.page || 1;
+      onSelectRow?.(firstRow.id, section.docCode, targetPage);
+      setTimeout(() => {
+        const trEl =
+          sectionRowRefs.current[`${section.id}::${firstRow.id}`] ||
+          rowElementRefs?.current[firstRow.id];
+        trEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 60);
+    }
   };
 
   if (sections.length === 0 && !emptyBlSummaryRow) {
@@ -805,10 +845,8 @@ export default function Stage1LineItemsTables({
         const rowsWithNotes = displayedRows.filter(
           (r) => r.manualNotes && r.manualNotes.length > 0
         );
-        const visibleMatchedCount = displayedRows.filter((r) => r.status === "MATCH").length;
-        const visibleMismatchedCount = displayedRows.filter(
-          (r) => r.status === "MISMATCH"
-        ).length;
+        const isMatchFilterActive = effectiveStatusFilter === "MATCH";
+        const isMismatchFilterActive = effectiveStatusFilter === "MISMATCH";
 
         return (
           <div
@@ -827,28 +865,37 @@ export default function Stage1LineItemsTables({
                 </span>
                 <button
                   type="button"
-                  onClick={() => handleJumpSectionStatus(section, displayedRows, "MATCH")}
-                  disabled={visibleMatchedCount === 0}
-                  className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70 transition-all ${visibleMatchedCount > 0
-                    ? "cursor-pointer hover:bg-emerald-100 active:scale-95"
-                    : "opacity-60 cursor-default"
-                    }`}
-                  title="Klik untuk melompati baris match secara berurutan"
+                  onClick={() => handleToggleSectionStatus(section, "MATCH")}
+                  disabled={section.matchedCount === 0}
+                  className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border transition-all ${
+                    isMatchFilterActive
+                      ? "bg-emerald-600 text-white border-emerald-600 cursor-pointer shadow-2xs"
+                      : section.matchedCount > 0
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200/70 cursor-pointer hover:bg-emerald-100 active:scale-95"
+                      : "bg-emerald-50 text-emerald-700 border-emerald-200/70 opacity-60 cursor-default"
+                  }`}
+                  title={
+                    isMatchFilterActive
+                      ? "Filter Match aktif — klik lagi untuk tampilkan semua baris"
+                      : "Klik untuk menampilkan hanya baris Match dan sorot item pertama"
+                  }
                 >
                   {section.matchedCount} Match
                 </button>
                 {section.mismatchedCount > 0 && (
                   <button
                     type="button"
-                    onClick={() =>
-                      handleJumpSectionStatus(section, displayedRows, "MISMATCH")
+                    onClick={() => handleToggleSectionStatus(section, "MISMATCH")}
+                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border transition-all cursor-pointer active:scale-95 ${
+                      isMismatchFilterActive
+                        ? "bg-rose-600 text-white border-rose-600 shadow-2xs"
+                        : "bg-rose-50 text-rose-700 border-rose-200/70 hover:bg-rose-100"
+                    }`}
+                    title={
+                      isMismatchFilterActive
+                        ? "Filter Mismatch aktif — klik lagi untuk tampilkan semua baris"
+                        : "Klik untuk menampilkan hanya baris Mismatch dan sorot item pertama"
                     }
-                    disabled={visibleMismatchedCount === 0}
-                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/70 transition-all ${visibleMismatchedCount > 0
-                      ? "cursor-pointer hover:bg-rose-100 active:scale-95"
-                      : "opacity-60 cursor-default"
-                      }`}
-                    title="Klik untuk melompati baris mismatch secara berurutan"
                   >
                     {section.mismatchedCount} Mismatch
                   </button>
@@ -1146,10 +1193,26 @@ export default function Stage1LineItemsTables({
                     <tr>
                       <td
                         colSpan={section.columns.length + 1}
-                        className="px-4 py-6 text-center text-xs text-slate-400 italic"
+                        className="px-4 py-6 text-center text-xs text-slate-500"
                       >
-                        Tidak ada baris {activeFilter?.mode === "MATCH" ? "match" : "mismatch"} pada kolom{" "}
-                        {activeFilter?.fieldName}.
+                        <div className="inline-flex items-center gap-2">
+                          <span className="italic text-slate-400">
+                            {activeFilter
+                              ? `Tidak ada baris ${activeFilter.mode === "MATCH" ? "match" : "mismatch"} pada kolom ${activeFilter.fieldName}.`
+                              : effectiveStatusFilter
+                              ? `Tidak ada baris berstatus ${effectiveStatusFilter === "MATCH" ? "Match" : "Mismatch"} pada tabel ini.`
+                              : "Tidak ada baris yang ditampilkan."}
+                          </span>
+                          {effectiveStatusFilter && (
+                            <button
+                              type="button"
+                              onClick={() => applyStatusFilter(null)}
+                              className="text-blue-600 hover:underline font-medium cursor-pointer"
+                            >
+                              Tampilkan semua
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ) : (
@@ -1361,8 +1424,8 @@ export default function Stage1LineItemsTables({
                               );
                               const kamusReason =
                                 COMPARE_VERIFIABLE_COLS.has(col.fieldName) &&
-                                !isCellMismatch &&
-                                cellVal !== "-"
+                                  !isCellMismatch &&
+                                  cellVal !== "-"
                                   ? row.kamusReasons?.[col.fieldName]
                                   : undefined;
                               const isComparableCell =

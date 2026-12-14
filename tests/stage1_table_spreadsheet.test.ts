@@ -779,4 +779,25 @@ test("Stage 1 Table propagates Kamus Ekuivalensi metadata for 1:1 items and B/L 
   assert.equal(builtSearchKamus.sections[0]?.rows.length, 1);
   assert.equal(builtSearchKamus.sections[1]?.rows.length, 1);
   assert.equal(builtSearchKamus.sections[2]?.rows.length, 1);
+
+  // Status filter keeps section totals intact while showing only rows of selected status
+  const builtMismatchOnly = buildStage1SpreadsheetTables({
+    itemRows: evalRes.stage1ItemRows || [],
+    blSummaryRows: evalRes.stage1BlSummaryRows || [],
+    statusFilter: "MISMATCH",
+  });
+  assert.equal(builtMismatchOnly.sections.length, 3);
+  assert.equal(builtMismatchOnly.sections[0]?.matchedCount, 2);
+  assert.equal(builtMismatchOnly.sections[0]?.mismatchedCount, 0);
+  assert.equal(builtMismatchOnly.sections[0]?.rows.length, 0);
+  assert.equal(builtMismatchOnly.sections[2]?.matchedCount, 1);
+  assert.equal(builtMismatchOnly.sections[2]?.rows.length, 0);
+
+  const builtMatchOnly = buildStage1SpreadsheetTables({
+    itemRows: evalRes.stage1ItemRows || [],
+    blSummaryRows: evalRes.stage1BlSummaryRows || [],
+    statusFilter: "MATCH",
+  });
+  assert.equal(builtMatchOnly.sections[0]?.rows.length, 2);
+  assert.equal(builtMatchOnly.sections[2]?.rows.length, 1);
 });
