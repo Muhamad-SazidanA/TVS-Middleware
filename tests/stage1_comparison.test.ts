@@ -1220,15 +1220,17 @@ test("Stage 1 Field sub-card status highlights 2 matching green + 1 differing re
   assert.equal(getStage1CellComparisonStatus(byField.Vessel_Name!, byField.Vessel_Name!.cells.PL), "MATCH");
   assert.equal(getStage1CellComparisonStatus(byField.Vessel_Name!, byField.Vessel_Name!.cells.BL), "MATCH");
 
-  // 2. 2 match (Invoice & PL) + 1 differs (BL) -> 2 green + 1 red
+  // 2. 2 match (Invoice & PL) + 1 differs (BL) -> 2 green + 1 red + specific matchReason
   assert.equal(getStage1CellComparisonStatus(byField.Pelabuhan_Asal!, byField.Pelabuhan_Asal!.cells.Invoice), "MATCH");
   assert.equal(getStage1CellComparisonStatus(byField.Pelabuhan_Asal!, byField.Pelabuhan_Asal!.cells.PL), "MATCH");
   assert.equal(getStage1CellComparisonStatus(byField.Pelabuhan_Asal!, byField.Pelabuhan_Asal!.cells.BL), "MISMATCH");
+  assert.equal(byField.Pelabuhan_Asal!.matchReason, "B/L berbeda (Invoice & Packing List sesuai)");
 
   // 3. All 3 differ -> all 3 red
   assert.equal(getStage1CellComparisonStatus(byField.Pelabuhan_Tujuan!, byField.Pelabuhan_Tujuan!.cells.Invoice), "MISMATCH");
   assert.equal(getStage1CellComparisonStatus(byField.Pelabuhan_Tujuan!, byField.Pelabuhan_Tujuan!.cells.PL), "MISMATCH");
   assert.equal(getStage1CellComparisonStatus(byField.Pelabuhan_Tujuan!, byField.Pelabuhan_Tujuan!.cells.BL), "MISMATCH");
+  assert.equal(byField.Pelabuhan_Tujuan!.matchReason, "Nilai berbeda antara Invoice, Packing List, B/L");
 
   // 4. Single-doc Info field (Mata_Uang) & skipped optional empty doc (No_Invoice on BL) stay NEUTRAL
   assert.equal(getStage1CellComparisonStatus(byField.Mata_Uang!, byField.Mata_Uang!.cells.Invoice), "NEUTRAL");

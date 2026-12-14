@@ -1294,33 +1294,41 @@ export function buildStage1ComparisonRows(
       const presentCells = activeCompareCells.filter((c) => isStage1CellValuePresent(c.value));
       const missingCells = activeCompareCells.filter((c) => !isStage1CellValuePresent(c.value));
 
+      let allPairsMatch = true;
+      const kamusReasons: string[] = [];
+      for (let i = 0; i < presentCells.length; i++) {
+        for (let j = i + 1; j < presentCells.length; j++) {
+          const pairRes = checkStage1FieldMatch(
+            presentCells[i]!.value,
+            presentCells[j]!.value,
+            def,
+            equivalencyGroups
+          );
+          if (pairRes.status !== "MATCH") {
+            allPairsMatch = false;
+          } else if (pairRes.reason && pairRes.reason.toLowerCase().includes("kamus")) {
+            kamusReasons.push(pairRes.reason.replace(/^\(|\)$/g, "").trim());
+          }
+        }
+      }
+      if (kamusReasons[0]) {
+        kamusReason = kamusReasons[0];
+      }
+
       if (presentCells.length === 0) {
         status = "NEUTRAL";
         matchReason = "Field belum terisi di dokumen yang dibandingkan";
       } else if (missingCells.length > 0) {
         status = "MISMATCH";
-        matchReason = `Nilai tidak ditemukan di ${missingCells.map((c) => c.docLabel).join(", ")}`;
-      } else {
-        let allPairsMatch = true;
-        const kamusReasons: string[] = [];
-        for (let i = 0; i < activeCompareCells.length; i++) {
-          for (let j = i + 1; j < activeCompareCells.length; j++) {
-            const pairRes = checkStage1FieldMatch(
-              activeCompareCells[i]!.value,
-              activeCompareCells[j]!.value,
-              def,
-              equivalencyGroups
-            );
-            if (pairRes.status !== "MATCH") {
-              allPairsMatch = false;
-            } else if (pairRes.reason && pairRes.reason.toLowerCase().includes("kamus")) {
-              kamusReasons.push(pairRes.reason.replace(/^\(|\)$/g, "").trim());
-            }
-          }
+        const missingNames = missingCells.map((c) => c.docLabel).join(", ");
+        if (presentCells.length >= 2 && allPairsMatch) {
+          matchReason = `Nilai tidak ditemukan di ${missingNames} (${presentCells.map((c) => c.docLabel).join(" & ")} sesuai)`;
+        } else {
+          matchReason = `Nilai tidak ditemukan di ${missingNames}`;
         }
+      } else {
         if (allPairsMatch) {
           status = "MATCH";
-          kamusReason = kamusReasons[0];
           if (kamusReason) {
             matchReason = kamusReason;
           } else if (skippedOptionalLabels.length > 0) {
@@ -1409,6 +1417,30 @@ export function buildStage1ComparisonRows(
       isComparable && status === "MISMATCH"
         ? Array.from(findDisagreeingStage1Docs(preliminaryRow, def, equivalencyGroups))
         : undefined;
+
+    if (
+      isComparable &&
+      status === "MISMATCH" &&
+      !isManualConfirmed &&
+      disagreeingDocs &&
+      disagreeingDocs.length > 0 &&
+      disagreeingDocs.length < activeCompareCells.length
+    ) {
+      const disagreeSet = new Set<Stage1DocCode>(disagreeingDocs);
+      const differingCells = activeCompareCells.filter((c) => disagreeSet.has(c.docCode));
+      const agreeingCells = activeCompareCells.filter((c) => !disagreeSet.has(c.docCode));
+      if (agreeingCells.length >= 2 && differingCells.length > 0) {
+        const agreeingLabel = agreeingCells.map((c) => c.docLabel).join(" & ");
+        const differingLabel = differingCells.map((c) => c.docLabel).join(", ");
+        const allDifferingMissing = differingCells.every(
+          (c) => !isStage1CellValuePresent(c.value)
+        );
+        const kamusSuffix = kamusReason ? ` • ${kamusReason}` : "";
+        preliminaryRow.matchReason = allDifferingMissing
+          ? `Nilai tidak ditemukan di ${differingLabel} (${agreeingLabel} sesuai${kamusSuffix})`
+          : `${differingLabel} berbeda (${agreeingLabel} sesuai${kamusSuffix})`;
+      }
+    }
 
     return {
       ...preliminaryRow,

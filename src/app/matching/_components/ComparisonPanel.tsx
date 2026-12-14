@@ -1290,13 +1290,18 @@ export default function ComparisonPanel({
     const isUpdatingThisKuncian = updatingKuncianKey === cellBusyKey;
     const isMultilineTable = row.rowType === "TABLE" && !isMutedVal && cell.value.includes("\n");
     const isDisagreeing = cellStatus === "MISMATCH" && !row.isManualConfirmed;
+    const isCellMatched = cellStatus === "MATCH";
 
     const cellToneClass = isCellActive
       ? isDisagreeing
-        ? "bg-rose-50 ring-1 ring-rose-300/90 text-rose-900 rounded-md px-2 py-1"
+        ? "bg-rose-50 ring-1 ring-rose-400/90 text-rose-900 rounded-md px-2 py-1"
+        : isCellMatched
+        ? "bg-emerald-50 ring-1 ring-emerald-400/90 text-emerald-950 rounded-md px-2 py-1"
         : "bg-slate-50 ring-1 ring-slate-300/90 text-slate-900 rounded-md px-2 py-1"
       : isDisagreeing
       ? "bg-rose-50/75 text-rose-900 rounded-md px-2 py-1 hover:bg-rose-50"
+      : isCellMatched
+      ? "bg-emerald-50/65 text-emerald-950 rounded-md px-2 py-1 hover:bg-emerald-50"
       : "rounded-md px-1.5 py-1 hover:bg-slate-50";
 
     const tooltipParts = [
@@ -1331,8 +1336,16 @@ export default function ComparisonPanel({
           <div className="min-w-0">
             <div className="flex items-center justify-between gap-1 mb-1">
               <span
-                className={`text-[11px] font-medium ${
-                  isCellActive ? "text-slate-700 font-semibold" : "text-slate-400"
+                className={`text-[11px] ${
+                  isCellActive ? "font-semibold" : "font-medium"
+                } ${
+                  isDisagreeing
+                    ? "text-rose-700/90"
+                    : isCellMatched
+                    ? "text-emerald-700/90"
+                    : isCellActive
+                    ? "text-slate-700"
+                    : "text-slate-400"
                 }`}
               >
                 {cell.docLabel}
@@ -1356,6 +1369,8 @@ export default function ComparisonPanel({
                     : "text-[12.5px] text-slate-400 italic font-normal"
                   : isDisagreeing
                   ? "font-normal text-rose-900"
+                  : isCellMatched
+                  ? "font-normal text-emerald-950"
                   : "font-normal text-slate-900"
               }`}
             >
