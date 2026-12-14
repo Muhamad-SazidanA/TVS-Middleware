@@ -14,6 +14,7 @@ import {
   HEADER_OPTIMAL_ZOOM,
   TABLE_FULL_PAGE_ZOOM,
   buildStage1ViewerItemFields,
+  computeFitContainerZoom,
   filterHeaderHighlightFields,
   isActiveTableSelection,
   resolveViewerFieldPage,
@@ -626,7 +627,7 @@ test("Table rows omit PDF bounding boxes, stay excluded from Tampilkan grid, and
   assert.equal(resolveViewerFieldPage("stage1_item_2", combined, false, 0, "PL"), 3);
   assert.equal(resolveViewerFieldPage("stage1_bl_summary_1", combined, false, 0, "BL"), 2);
 
-  // Zoom transitions: initial load stays 100%, Header click zooms 160%, Table click resets to 100% full page
+  // Zoom transitions: initial load stays 100%, Header click zooms 160%, Table click resets to 100% (or fitPageZoom)
   assert.equal(
     resolveZoomForViewerSelection({ isInitialField: true, isTableSelection: false, prevZoom: 100 }),
     100
@@ -640,7 +641,22 @@ test("Table rows omit PDF bounding boxes, stay excluded from Tampilkan grid, and
     TABLE_FULL_PAGE_ZOOM
   );
   assert.equal(
-    resolveZoomForViewerSelection({ isInitialField: false, isTableSelection: false, prevZoom: 100 }),
-    HEADER_OPTIMAL_ZOOM
+    resolveZoomForViewerSelection({
+      isInitialField: false,
+      isTableSelection: true,
+      prevZoom: 160,
+      fitPageZoom: 76,
+    }),
+    76
+  );
+
+  // Container-fit calculation fills 100% of available width across portrait, landscape, and rotated docs
+  assert.equal(
+    computeFitContainerZoom({ containerWidth: 628, pageWidth: 795, pageHeight: 1123 }),
+    75
+  );
+  assert.equal(
+    computeFitContainerZoom({ containerWidth: 628, pageWidth: 595, pageHeight: 842, rotation: 90 }),
+    71
   );
 });

@@ -394,6 +394,7 @@ export default function MatchingDetailView({
     if (initialLoadDoneRef.current !== batchId) {
       initialLoadDoneRef.current = batchId;
       setRawBatch(null);
+      setActiveFieldId(null);
       loadBatch();
       loadEquivalencies();
       loadDataActions();
@@ -761,27 +762,25 @@ export default function MatchingDetailView({
     workflowStatus,
   });
 
-  // Default active field selection: always start at field #1 on initial open
+  // Keep activeFieldId unselected (null) on initial open so the PDF starts in 100% container-fit mode;
+  // only clear a stale activeFieldId if the selected field disappears after refresh/reload.
   useEffect(() => {
+    if (!activeFieldId) return;
     if (isStage1Mode) {
-      const firstId =
-        stage1Rows[0]?.id || stage1ItemRows[0]?.id || stage1BlSummaryRows[0]?.id;
-      if (!firstId) return;
       const allIds = [
         ...stage1Rows.map((r) => r.id),
         ...stage1ItemRows.map((r) => r.id),
         ...stage1BlSummaryRows.map((sr) => sr.id),
       ];
-      const exists = Boolean(activeFieldId && allIds.includes(activeFieldId));
-      if (!exists && !activeFieldId?.startsWith("item-")) {
-        setActiveFieldId(firstId);
+      if (allIds.length > 0 && !allIds.includes(activeFieldId) && !activeFieldId.startsWith("item-")) {
+        setActiveFieldId(null);
       }
       return;
     }
     if (allFields.length > 0) {
       const currentExists = allFields.some((f) => f.id === activeFieldId);
-      if (!currentExists && !activeFieldId?.startsWith("item-")) {
-        setActiveFieldId(allFields[0]!.id);
+      if (!currentExists && !activeFieldId.startsWith("item-")) {
+        setActiveFieldId(null);
       }
     }
   }, [isStage1Mode, stage1Rows, stage1ItemRows, stage1BlSummaryRows, allFields, activeFieldId]);

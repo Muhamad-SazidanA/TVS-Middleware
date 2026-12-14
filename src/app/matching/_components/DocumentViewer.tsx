@@ -22,11 +22,11 @@ import {
 } from "lucide-react";
 import type { BatchDocumentModel, ComparisonFieldModel, NormalizedBbox } from "./detailTypes";
 import {
-  TABLE_FULL_PAGE_ZOOM,
   filterHeaderHighlightFields,
   isActiveTableSelection,
   resolveViewerFieldPage,
   resolveZoomForViewerSelection,
+  computeFitContainerZoom,
 } from "./viewerSelectionHelpers";
 
 export interface ViewerHighlightItem {
@@ -124,7 +124,12 @@ export default function DocumentViewer({
   const [numPages, setNumPages] = useState<number | null>(null);
   const [currentPage, setCurrentPage] = useState<number>(1); // Target requested page
   const [pageInput, setPageInput] = useState<string>("1");
+  const [zoomMode, setZoomMode] = useState<"fit" | "manual">("fit");
   const [zoom, setZoom] = useState<number>(100);
+  const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({
+    width: 0,
+    height: 0,
+  });
   const [rotation, setRotation] = useState<number>(0);
   const [showGrid, setShowGrid] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -215,6 +220,18 @@ export default function DocumentViewer({
   const baseWidth = pageSize.width || (isLandscape ? 1123 : 795);
   const baseHeight = pageSize.height || (isLandscape ? 795 : 1123);
 
+  const fitZoom = useMemo(
+    () =>
+      computeFitContainerZoom({
+        containerWidth: containerSize.width,
+        containerHeight: containerSize.height,
+        pageWidth: baseWidth,
+        pageHeight: baseHeight,
+        rotation,
+      }),
+    [containerSize.width, containerSize.height, baseWidth, baseHeight, rotation]
+  );
+
   const scaledWidth = Math.round(baseWidth * (zoom / 100));
   const scaledHeight = Math.round(baseHeight * (zoom / 100));
 
@@ -228,9 +245,36 @@ export default function DocumentViewer({
   const activeHighlightRef = useRef<HTMLButtonElement | null>(null);
   const lastCenteredFieldRef = useRef<string | null>(null);
   const lastTargetTimestampRef = useRef<number | null>(null);
-  const isInitialFieldRef = useRef<boolean>(true);
   const isProgrammaticScrollRef = useRef<boolean>(false);
   const scrollTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  // Measure available PDF viewport container dynamically so initial load fits 100% of container width
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const nextW = Math.round(el.clientWidth);
+      const nextH = Math.round(el.clientHeight);
+      setContainerSize((prev) =>
+        prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH }
+      );
+    };
+    measure();
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(() => measure());
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
+
+  // Keep PDF scaled to 100% of available container size while in automatic "fit" mode
+  useEffect(() => {
+    if (zoomMode === "fit" && containerSize.width > 0) {
+      setZoom(fitZoom);
+    }
+  }, [zoomMode, fitZoom, containerSize.width]);
 
   // Mouse drag-to-pan & wheel zoom support
   const isDraggingRef = useRef(false);
@@ -287,7 +331,8 @@ export default function DocumentViewer({
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
         const delta = e.deltaY < 0 ? 15 : -15;
-        setZoom((z) => Math.min(Math.max(50, z + delta), 200));
+        setZoomMode("manual");
+        setZoom((z) => Math.min(Math.max(35, z + delta), 200));
       }
     };
 
@@ -338,11 +383,12 @@ export default function DocumentViewer({
     [numPages, currentDocKey]
   );
 
-  // Navigate to a table row's target page in full-page zoom without bounding boxes
+  // Navigate to a table row's target page in container-fit full-page zoom without bounding boxes
   const navigateToTableFullPage = useCallback(
     (pageNum: number) => {
-      setZoom(TABLE_FULL_PAGE_ZOOM);
-      if (zoomRef.current !== TABLE_FULL_PAGE_ZOOM || loadedDocKeyRef.current !== currentDocKey) {
+      setZoomMode("fit");
+      setZoom(fitZoom);
+      if (zoomRef.current !== fitZoom || loadedDocKeyRef.current !== currentDocKey) {
         pendingTableScrollPageRef.current = pageNum;
         changeToPage(pageNum, false);
       } else {
@@ -350,7 +396,7 @@ export default function DocumentViewer({
         changeToPage(pageNum, true);
       }
     },
-    [changeToPage, currentDocKey]
+    [changeToPage, currentDocKey, fitZoom]
   );
 
   // Slot render handlers
@@ -428,8 +474,11 @@ export default function DocumentViewer({
         width: isLandscapeNext ? 1123 : 795,
         height: isLandscapeNext ? 795 : 1123,
       });
+      if (!activeFieldId) {
+        setZoomMode("fit");
+      }
     }
-  }, [currentDocKey, activeDoc.code]);
+  }, [currentDocKey, activeDoc.code, activeFieldId]);
 
   const handleDocumentLoadSuccess = ({ numPages: loadedPages }: { numPages: number }) => {
     loadedDocKeyRef.current = currentDocKey;
@@ -506,9 +555,18 @@ export default function DocumentViewer({
   };
 
   // Zoom handlers
-  const handleZoomIn = () => setZoom((z) => Math.min(z + 15, 200));
-  const handleZoomOut = () => setZoom((z) => Math.max(z - 15, 50));
-  const handleZoomReset = () => setZoom(100);
+  const handleZoomIn = () => {
+    setZoomMode("manual");
+    setZoom((z) => Math.min(z + 15, 200));
+  };
+  const handleZoomOut = () => {
+    setZoomMode("manual");
+    setZoom((z) => Math.max(z - 15, 35));
+  };
+  const handleZoomReset = () => {
+    setZoomMode("fit");
+    setZoom(fitZoom);
+  };
 
   // Rotate handler
   const handleRotate = () => {
@@ -619,16 +677,18 @@ export default function DocumentViewer({
     lastCenteredFieldRef.current = targetFieldKey;
 
     const isTableTarget = isActiveTableSelection(activeFieldId, fields);
-    const isInitialField = isInitialFieldRef.current;
-    if (isInitialField) {
-      isInitialFieldRef.current = false;
+    if (isTableTarget) {
+      setZoomMode("fit");
+    } else {
+      setZoomMode("manual");
     }
 
     setZoom((prevZoom) =>
       resolveZoomForViewerSelection({
-        isInitialField,
+        isInitialField: false,
         isTableSelection: isTableTarget,
         prevZoom,
+        fitPageZoom: fitZoom,
       })
     );
 
@@ -655,7 +715,7 @@ export default function DocumentViewer({
         changeToPage(pageFallback, true);
       }
     }
-  }, [activeFieldId, currentDocKey, isNotFound, isPibActive, pibDoc.id, currentDocCode, fields, allHighlights, isHighlightActive, changeToPage, navigateToTableFullPage]);
+  }, [activeFieldId, currentDocKey, isNotFound, isPibActive, pibDoc.id, currentDocCode, fields, allHighlights, isHighlightActive, changeToPage, navigateToTableFullPage, fitZoom]);
 
   // Center on Header highlight or scroll to Table page top once zoom/layout settles
   useEffect(() => {
@@ -675,7 +735,7 @@ export default function DocumentViewer({
       pendingTableScrollPageRef.current !== null &&
       loadedDocKeyRef.current === currentDocKey &&
       numPages &&
-      zoom === TABLE_FULL_PAGE_ZOOM
+      zoomMode === "fit"
     ) {
       const targetP = Math.min(Math.max(1, pendingTableScrollPageRef.current), numPages);
       isProgrammaticScrollRef.current = true;
@@ -691,13 +751,12 @@ export default function DocumentViewer({
       }, 80);
       return () => clearTimeout(timer);
     }
-  }, [activeFieldId, safeTargetPage, zoom, numPages, currentDocKey, allHighlights, isHighlightActive, scrollToHighlight]);
+  }, [activeFieldId, safeTargetPage, zoom, zoomMode, numPages, currentDocKey, allHighlights, isHighlightActive, scrollToHighlight]);
 
   // Handle explicit target page navigation (e.g. from header/table row click)
   useEffect(() => {
     if (targetPage && targetPage.page && targetPage.timestamp !== lastTargetTimestampRef.current) {
       lastTargetTimestampRef.current = targetPage.timestamp;
-      isInitialFieldRef.current = false;
 
       if (isActiveTableSelection(activeFieldId, fields)) {
         navigateToTableFullPage(targetPage.page);
@@ -709,16 +768,18 @@ export default function DocumentViewer({
 
       // User explicit click: ensure optimal auto-zoom
       if (activeFieldId) {
+        setZoomMode("manual");
         setZoom((prevZoom) =>
           resolveZoomForViewerSelection({
             isInitialField: false,
             isTableSelection: false,
             prevZoom,
+            fitPageZoom: fitZoom,
           })
         );
       }
     }
-  }, [targetPage, changeToPage, navigateToTableFullPage, activeFieldId, fields]);
+  }, [targetPage, changeToPage, navigateToTableFullPage, activeFieldId, fields, fitZoom]);
 
   // Render bounding box highlights overlay for a given page number
   const renderHighlightsOverlay = (pageNumber: number) => {
@@ -745,13 +806,15 @@ export default function DocumentViewer({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                isInitialFieldRef.current = false;
-                setZoom((prevZoom) => {
-                  if (prevZoom < 140 || prevZoom > 180) {
-                    return 160;
-                  }
-                  return prevZoom;
-                });
+                setZoomMode("manual");
+                setZoom((prevZoom) =>
+                  resolveZoomForViewerSelection({
+                    isInitialField: false,
+                    isTableSelection: false,
+                    prevZoom,
+                    fitPageZoom: fitZoom,
+                  })
+                );
                 onSelectField(hl.fieldId);
               }}
               className={`absolute pointer-events-auto transition-all cursor-pointer text-left group ${
@@ -1005,7 +1068,7 @@ export default function DocumentViewer({
             <button
               type="button"
               onClick={handleZoomOut}
-              disabled={isNotFound || zoom <= 50}
+              disabled={isNotFound || zoom <= 35}
               className="p-1 text-slate-600 hover:text-slate-900 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
               title="Perkecil zoom"
             >
@@ -1016,9 +1079,9 @@ export default function DocumentViewer({
               onClick={handleZoomReset}
               disabled={isNotFound}
               className="px-1.5 text-[11px] font-mono text-slate-700 hover:text-slate-900 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer select-none"
-              title="Reset zoom 100%"
+              title="Sesuaikan 100% ukuran panel (Fit)"
             >
-              {zoom}%
+              {zoomMode === "fit" ? `Fit ${zoom}%` : `${zoom}%`}
             </button>
             <button
               type="button"
@@ -1117,8 +1180,8 @@ export default function DocumentViewer({
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
           onMouseLeave={handleMouseUp}
-          className={`flex-1 overflow-auto p-4 bg-slate-200/50 relative ${
-            isPanning ? "cursor-grabbing select-none" : zoom > 100 ? "cursor-grab" : ""
+          className={`flex-1 overflow-auto p-3 bg-slate-200/50 relative ${
+            isPanning ? "cursor-grabbing select-none" : zoom > fitZoom ? "cursor-grab" : ""
           }`}
         >
           {isNotFound || loadError ? (

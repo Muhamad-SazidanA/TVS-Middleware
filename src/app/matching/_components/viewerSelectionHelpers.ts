@@ -157,17 +157,52 @@ export function resolveViewerFieldPage(
 }
 
 /**
+ * Computes the zoom percentage so a document page fills 100% of its available
+ * container width (with minimal breathing padding) without horizontal clipping.
+ */
+export function computeFitContainerZoom(params: {
+  containerWidth: number;
+  containerHeight?: number;
+  pageWidth: number;
+  pageHeight: number;
+  rotation?: number;
+  paddingX?: number;
+  minZoom?: number;
+  maxZoom?: number;
+}): number {
+  const {
+    containerWidth,
+    pageWidth,
+    pageHeight,
+    rotation = 0,
+    paddingX = 28,
+    minZoom = 35,
+    maxZoom = 200,
+  } = params;
+  if (!containerWidth || containerWidth <= paddingX || !pageWidth || !pageHeight) {
+    return TABLE_FULL_PAGE_ZOOM;
+  }
+  const rotNorm = ((rotation % 360) + 360) % 360;
+  const effectivePageWidth = rotNorm === 90 || rotNorm === 270 ? pageHeight : pageWidth;
+  if (!effectivePageWidth) return TABLE_FULL_PAGE_ZOOM;
+  const availableWidth = Math.max(120, containerWidth - paddingX);
+  const rawPct = Math.floor((availableWidth / effectivePageWidth) * 100);
+  return Math.min(Math.max(rawPct, minZoom), maxZoom);
+}
+
+/**
  * Computes the next DocumentViewer zoom percentage when a Header field or Table row
- * is selected. Table selections reset to full-page zoom (100%); explicit Header
- * selections zoom to 160% unless already inside the 140%-180% reading band.
+ * is selected. Table selections reset to full-page fit zoom (or 100% fallback);
+ * explicit Header selections zoom to 160% unless already inside the 140%-180% reading band.
  */
 export function resolveZoomForViewerSelection(params: {
   isInitialField: boolean;
   isTableSelection: boolean;
   prevZoom: number;
+  fitPageZoom?: number;
 }): number {
   if (params.isTableSelection) {
-    return TABLE_FULL_PAGE_ZOOM;
+    return params.fitPageZoom ?? TABLE_FULL_PAGE_ZOOM;
   }
   if (params.isInitialField) {
     return params.prevZoom;
