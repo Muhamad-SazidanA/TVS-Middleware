@@ -19,6 +19,7 @@ import {
   AlertCircle,
   RefreshCw,
   ArrowLeft,
+  X,
 } from "lucide-react";
 import type { BatchDocumentModel, ComparisonFieldModel, NormalizedBbox } from "./detailTypes";
 import {
@@ -87,7 +88,7 @@ export interface DocumentViewerProps {
   // Comparison fields & active field
   fields: ComparisonFieldModel[];
   activeFieldId: string | null;
-  onSelectField: (fieldId: string) => void;
+  onSelectField: (fieldId: string | null) => void;
 
   // Explicit page navigation request (e.g. from line items card click)
   targetPage?: { page: number; timestamp: number } | null;
@@ -566,7 +567,20 @@ export default function DocumentViewer({
   const handleZoomReset = () => {
     setZoomMode("fit");
     setZoom(fitZoom);
+    containerRef.current?.scrollTo({ left: 0, behavior: "smooth" });
   };
+
+  const handleClearFocus = useCallback(
+    (e?: React.SyntheticEvent) => {
+      e?.stopPropagation();
+      lastCenteredFieldRef.current = null;
+      setZoomMode("fit");
+      setZoom(fitZoom);
+      onSelectField(null);
+      containerRef.current?.scrollTo({ left: 0, behavior: "smooth" });
+    },
+    [fitZoom, onSelectField]
+  );
 
   // Rotate handler
   const handleRotate = () => {
@@ -616,6 +630,20 @@ export default function DocumentViewer({
     },
     [activeFieldId]
   );
+
+  // Label for the active Header focus pill in the toolbar
+  const activeHeaderFieldLabel = useMemo(() => {
+    if (!activeFieldId || isActiveTableSelection(activeFieldId, fields)) return null;
+    const matchHl = allHighlights.find((h) => isHighlightActive(h));
+    if (matchHl) {
+      return matchHl.number ? `${matchHl.number}. ${matchHl.label}` : matchHl.label;
+    }
+    const matchField = fields.find(
+      (f) => f.id.toLowerCase().trim() === activeFieldId.toLowerCase().trim()
+    );
+    if (!matchField) return null;
+    return matchField.number ? `${matchField.number}. ${matchField.label}` : matchField.label;
+  }, [activeFieldId, fields, allHighlights, isHighlightActive]);
 
   // Clear activeHighlightRef whenever activeFieldId or visible page changes
   useEffect(() => {
@@ -798,60 +826,88 @@ export default function DocumentViewer({
           const isActive = isHighlightActive(hl);
           const { x, y, width, height } = hl.bbox;
           const isTable = Boolean(hl.isTableItem);
+          const displayLabel = isTable
+            ? `Baris #${hl.rowNumber}`
+            : hl.number
+            ? `${hl.number}. ${hl.label}`
+            : hl.label;
+          const showBadge =
+            !isTable ||
+            hl.label.toLowerCase().includes("pos tarif") ||
+            hl.label.toLowerCase().includes("hs") ||
+            x < 25;
+          const badgeVerticalClass = y < 4 ? "-bottom-5" : "-top-5";
 
           return (
-            <button
+            <div
               key={hl.id}
-              ref={isActive ? (el) => { if (el) activeHighlightRef.current = el; } : null}
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setZoomMode("manual");
-                setZoom((prevZoom) =>
-                  resolveZoomForViewerSelection({
-                    isInitialField: false,
-                    isTableSelection: false,
-                    prevZoom,
-                    fitPageZoom: fitZoom,
-                  })
-                );
-                onSelectField(hl.fieldId);
-              }}
-              className={`absolute pointer-events-auto transition-all cursor-pointer text-left group ${
-                isActive
-                  ? "border-2 border-blue-600 bg-blue-500/15 ring-2 ring-blue-400/40 ring-offset-1 z-30 rounded-xs"
-                  : "border border-emerald-500/40 bg-emerald-500/5 hover:border-emerald-600 hover:bg-emerald-500/20 z-10 rounded-xs"
-              }`}
+              className={`absolute pointer-events-none group ${isActive ? "z-30" : "z-10"}`}
               style={{
                 left: `${x}%`,
                 top: `${y}%`,
                 width: `${width}%`,
                 height: `${height}%`,
               }}
-              title={
-                isTable
-                  ? `Baris #${hl.rowNumber}: ${hl.label} (Klik untuk pilih)`
-                  : `${hl.number ? `${hl.number}. ` : ""}${hl.label} (Klik untuk pilih)`
-              }
             >
-              {/* Badge: For table items, show a single row badge on the first cell to prevent horizontal clumping */}
-              {(!isTable || hl.label.toLowerCase().includes("pos tarif") || hl.label.toLowerCase().includes("hs") || x < 25) && (
-                <span
-                  className={`absolute -top-4 left-0 px-1.5 py-0.2 rounded text-[9px] font-bold shadow-xs select-none pointer-events-none whitespace-nowrap z-40 ${
+              <button
+                ref={isActive ? (el) => { if (el) activeHighlightRef.current = el; } : null}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setZoomMode("manual");
+                  setZoom((prevZoom) =>
+                    resolveZoomForViewerSelection({
+                      isInitialField: false,
+                      isTableSelection: false,
+                      prevZoom,
+                      fitPageZoom: fitZoom,
+                    })
+                  );
+                  onSelectField(hl.fieldId);
+                }}
+                className={`w-full h-full pointer-events-auto transition-all cursor-pointer text-left block ${
+                  isActive
+                    ? "border-2 border-blue-600 bg-blue-500/15 ring-2 ring-blue-400/40 ring-offset-1 rounded-xs"
+                    : "border border-emerald-500/40 bg-emerald-500/5 hover:border-emerald-600 hover:bg-emerald-500/20 rounded-xs"
+                }`}
+                title={
+                  isTable
+                    ? `Baris #${hl.rowNumber}: ${hl.label} (Klik untuk pilih)`
+                    : `${hl.number ? `${hl.number}. ` : ""}${hl.label} (Klik untuk pilih)`
+                }
+              />
+
+              {/* Badge: Active box also displays an inline Close (×) button to exit focus & Fit page */}
+              {showBadge && (
+                <div
+                  className={`absolute ${badgeVerticalClass} left-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-bold shadow-xs select-none whitespace-nowrap z-40 ${
                     isActive
-                      ? "bg-blue-600 text-white ring-1 ring-blue-700"
-                      : "bg-emerald-700/85 text-white"
+                      ? "bg-blue-600 text-white ring-1 ring-blue-700 pointer-events-auto"
+                      : "bg-emerald-700/85 text-white pointer-events-none"
                   }`}
                 >
-                  {isTable ? `Baris #${hl.rowNumber}` : hl.number ? `${hl.number}. ${hl.label}` : hl.label}
-                </span>
+                  <span>{displayLabel}</span>
+                  {isActive && (
+                    <button
+                      type="button"
+                      onClick={handleClearFocus}
+                      className="inline-flex items-center justify-center rounded-full bg-blue-700/70 hover:bg-blue-800 text-white p-0.5 transition-colors cursor-pointer"
+                      title="Tutup fokus bounding box & Fit halaman"
+                      aria-label="Tutup fokus bounding box"
+                    >
+                      <X className="w-2.5 h-2.5 stroke-[2.75]" />
+                    </button>
+                  )}
+                </div>
               )}
 
-              {/* Hover Tooltip */}
-              <span className="absolute -bottom-6 left-0 px-1.5 py-0.5 rounded-md bg-slate-900 text-white text-[10px] font-medium whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none shadow-md z-40">
-                {isTable ? `Baris #${hl.rowNumber}: ${hl.label}` : `${hl.number ? `${hl.number}. ` : ""}${hl.label}`}
-              </span>
-            </button>
+              {/* Hover Tooltip (non-active boxes) */}
+              {!isActive && (
+                <span className="absolute -bottom-6 left-0 px-1.5 py-0.5 rounded-md bg-slate-900 text-white text-[10px] font-medium whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none shadow-md z-40">
+                  {isTable ? `Baris #${hl.rowNumber}: ${hl.label}` : `${hl.number ? `${hl.number}. ` : ""}${hl.label}`}
+                </span>
+              )}
+            </div>
           );
         })}
       </div>
@@ -964,6 +1020,17 @@ export default function DocumentViewer({
             >
               {activeDoc.name || activeDoc.code}
             </span>
+          )}
+          {activeHeaderFieldLabel && (
+            <button
+              type="button"
+              onClick={handleClearFocus}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 transition-colors cursor-pointer min-w-0 max-w-[190px] shrink"
+              title={`Fokus aktif: ${activeHeaderFieldLabel} — klik untuk tutup bounding box & Fit halaman`}
+            >
+              <span className="truncate">{activeHeaderFieldLabel}</span>
+              <X className="w-3 h-3 shrink-0" />
+            </button>
           )}
         </div>
 
