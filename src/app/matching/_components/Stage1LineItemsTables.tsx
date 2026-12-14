@@ -47,6 +47,7 @@ export interface Stage1SpreadsheetRow {
   discrepancies: string[];
   mismatchedFields: string[];
   cellDiscrepancies: Record<string, string>;
+  kamusReasons?: Record<string, string>;
   docCode: Stage1DocCode;
   docPresent: boolean;
   detailId: number;
@@ -253,9 +254,9 @@ export function doesStage1ItemRowBelongToDoc(
   }
   return Boolean(
     row.blApplicable &&
-      (row.bl.present ||
-        row.missingDocs?.includes("BL") ||
-        row.disagreeingDocs?.includes("BL"))
+    (row.bl.present ||
+      row.missingDocs?.includes("BL") ||
+      row.disagreeingDocs?.includes("BL"))
   );
 }
 
@@ -327,6 +328,8 @@ function rowMatchesQuery(
     checkSide(row.bl) ||
     (row.isManualConfirmed && "manual dikonfirmasi setujui".includes(q)) ||
     (row.matchReason?.toLowerCase().includes(q) ?? false) ||
+    Object.values(row.kamusReasons || {}).some((kr) => kr.toLowerCase().includes(q)) ||
+    (Object.keys(row.kamusReasons || {}).length > 0 && "kamus ekuivalensi".includes(q)) ||
     row.discrepancies.some((d) => d.toLowerCase().includes(q)) ||
     (row.manualNotes || []).some(
       (n) => n.text.toLowerCase().includes(q) || n.author.toLowerCase().includes(q)
@@ -349,6 +352,8 @@ function blSummaryMatchesQuery(row: Stage1BlSummaryRowModel, q: string): boolean
     row.bl.rawValues.netWeight.toLowerCase().includes(q) ||
     (row.isManualConfirmed && "manual dikonfirmasi setujui".includes(q)) ||
     (row.matchReason?.toLowerCase().includes(q) ?? false) ||
+    Object.values(row.kamusReasons || {}).some((kr) => kr.toLowerCase().includes(q)) ||
+    (Object.keys(row.kamusReasons || {}).length > 0 && "kamus ekuivalensi".includes(q)) ||
     (row.manualNotes || []).some(
       (n) => n.text.toLowerCase().includes(q) || n.author.toLowerCase().includes(q)
     )
@@ -393,9 +398,9 @@ export function buildStage1SpreadsheetTables(params: {
   const hasSummaryBlRows = blSummaryRows.some((r) => r.bl.present);
   const emptyBlSummaryRow =
     !has1to1BlRows &&
-    !hasSummaryBlRows &&
-    blSummaryRows.length > 0 &&
-    !blSummaryRows[0]!.bl.present
+      !hasSummaryBlRows &&
+      blSummaryRows.length > 0 &&
+      !blSummaryRows[0]!.bl.present
       ? blSummaryRows[0]!
       : null;
 
@@ -421,8 +426,8 @@ export function buildStage1SpreadsheetTables(params: {
         docCode === "Invoice"
           ? row.invoice
           : docCode === "PL"
-          ? row.pl
-          : row.bl;
+            ? row.pl
+            : row.bl;
       return {
         rowId: row.id,
         number: row.number,
@@ -432,6 +437,7 @@ export function buildStage1SpreadsheetTables(params: {
         discrepancies: row.discrepancies,
         mismatchedFields: row.mismatchedFields || [],
         cellDiscrepancies: row.cellDiscrepancies || {},
+        kamusReasons: row.kamusReasons,
         docCode,
         docPresent: side.present,
         detailId: side.detailId || row.primaryDetailId || 0,
@@ -488,6 +494,7 @@ export function buildStage1SpreadsheetTables(params: {
           discrepancies: sr.discrepancies,
           mismatchedFields: sr.mismatchedFields || [],
           cellDiscrepancies: sr.cellDiscrepancies || {},
+          kamusReasons: sr.kamusReasons,
           docCode: "BL",
           docPresent: sr.bl.present,
           detailId: sr.bl.detailId || sr.primaryDetailId || 0,
@@ -500,9 +507,8 @@ export function buildStage1SpreadsheetTables(params: {
           primaryDetailId: sr.primaryDetailId,
           primaryDocCode: sr.primaryDocCode || "BL",
           manualNotes: sr.manualNotes,
-          summaryContextText: `vs Akumulasi ${sr.sourceRowCount} baris Inv/PL: Coil ${sr.aggregated.jumlahCoil} • GW ${sr.aggregated.grossWeight}${
-            sr.blHasNetWeight ? ` • NW ${sr.aggregated.netWeight}` : ""
-          }`,
+          summaryContextText: `vs Akumulasi ${sr.sourceRowCount} baris Inv/PL: Coil ${sr.aggregated.jumlahCoil} • GW ${sr.aggregated.grossWeight}${sr.blHasNetWeight ? ` • NW ${sr.aggregated.netWeight}` : ""
+            }`,
         }));
 
       if (rows.length > 0) {
@@ -790,8 +796,8 @@ export default function Stage1LineItemsTables({
         const activeFilter = colStatusFilter[section.id] || null;
         const displayedRows = activeFilter
           ? section.rows.filter((r) =>
-              matchesStage1TableColumnFilter(r, activeFilter.fieldName, activeFilter.mode)
-            )
+            matchesStage1TableColumnFilter(r, activeFilter.fieldName, activeFilter.mode)
+          )
           : section.rows;
 
         const isExpanded = fullWidthTableId === section.id;
@@ -823,11 +829,10 @@ export default function Stage1LineItemsTables({
                   type="button"
                   onClick={() => handleJumpSectionStatus(section, displayedRows, "MATCH")}
                   disabled={visibleMatchedCount === 0}
-                  className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70 transition-all ${
-                    visibleMatchedCount > 0
-                      ? "cursor-pointer hover:bg-emerald-100 active:scale-95"
-                      : "opacity-60 cursor-default"
-                  }`}
+                  className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70 transition-all ${visibleMatchedCount > 0
+                    ? "cursor-pointer hover:bg-emerald-100 active:scale-95"
+                    : "opacity-60 cursor-default"
+                    }`}
                   title="Klik untuk melompati baris match secara berurutan"
                 >
                   {section.matchedCount} Match
@@ -839,11 +844,10 @@ export default function Stage1LineItemsTables({
                       handleJumpSectionStatus(section, displayedRows, "MISMATCH")
                     }
                     disabled={visibleMismatchedCount === 0}
-                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/70 transition-all ${
-                      visibleMismatchedCount > 0
-                        ? "cursor-pointer hover:bg-rose-100 active:scale-95"
-                        : "opacity-60 cursor-default"
-                    }`}
+                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/70 transition-all ${visibleMismatchedCount > 0
+                      ? "cursor-pointer hover:bg-rose-100 active:scale-95"
+                      : "opacity-60 cursor-default"
+                      }`}
                     title="Klik untuk melompati baris mismatch secara berurutan"
                   >
                     {section.mismatchedCount} Mismatch
@@ -953,11 +957,10 @@ export default function Stage1LineItemsTables({
               <button
                 type="button"
                 onClick={() => onToggleFullWidth(isExpanded ? null : section.id)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
-                  isExpanded
-                    ? "bg-slate-900 text-white border-slate-900 hover:bg-slate-800"
-                    : "bg-white text-slate-600 border-slate-200 hover:text-slate-900 hover:bg-slate-100"
-                }`}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${isExpanded
+                  ? "bg-slate-900 text-white border-slate-900 hover:bg-slate-800"
+                  : "bg-white text-slate-600 border-slate-200 hover:text-slate-900 hover:bg-slate-100"
+                  }`}
                 title={
                   isExpanded
                     ? "Kembalikan ke tampilan split PDF & panel"
@@ -989,9 +992,8 @@ export default function Stage1LineItemsTables({
               className="relative w-full max-w-full overflow-auto max-h-[228px] slim-scrollbar"
             >
               <table
-                className={`border-collapse text-left text-[13px] ${
-                  isExpanded ? "w-full min-w-full" : "w-max min-w-full"
-                }`}
+                className={`border-collapse text-left text-[13px] ${isExpanded ? "w-full min-w-full" : "w-max min-w-full"
+                  }`}
               >
                 <thead className="sticky top-0 z-20 bg-slate-50/95 border-b border-slate-200/90">
                   <tr>
@@ -1158,8 +1160,8 @@ export default function Stage1LineItemsTables({
                       const rowBgClass = isRowActive
                         ? "bg-blue-50/45"
                         : isRowMismatch
-                        ? "bg-rose-50/25 hover:bg-rose-50/45"
-                        : "bg-white hover:bg-slate-50/80";
+                          ? "bg-rose-50/25 hover:bg-rose-50/45"
+                          : "bg-white hover:bg-slate-50/80";
 
                       return (
                         <tr
@@ -1177,19 +1179,17 @@ export default function Stage1LineItemsTables({
                             onClick={() =>
                               onSelectRow?.(row.rowId, section.docCode, row.page || 1)
                             }
-                            className={`sticky left-0 z-10 border-r border-slate-200/80 px-2 py-1.5 whitespace-nowrap cursor-pointer w-[72px] min-w-[72px] max-w-[72px] ${
-                              isRowActive
-                                ? "bg-[#eff6ff]"
-                                : isRowMismatch
+                            className={`sticky left-0 z-10 border-r border-slate-200/80 px-2 py-1.5 whitespace-nowrap cursor-pointer w-[72px] min-w-[72px] max-w-[72px] ${isRowActive
+                              ? "bg-[#eff6ff]"
+                              : isRowMismatch
                                 ? "bg-[#fff1f2]"
                                 : "bg-white group-hover/row:bg-slate-50"
-                            }`}
+                              }`}
                           >
                             <div className="flex items-center justify-between gap-1">
                               <span
-                                className={`font-mono text-xs font-semibold ${
-                                  isRowMismatch ? "text-rose-700" : "text-slate-600"
-                                }`}
+                                className={`font-mono text-xs font-semibold ${isRowMismatch ? "text-rose-700" : "text-slate-600"
+                                  }`}
                                 title={row.matchReason || "Baris item Stage 1"}
                               >
                                 {row.number}
@@ -1219,16 +1219,15 @@ export default function Stage1LineItemsTables({
                                       row.isManualConfirmed
                                         ? "Dikonfirmasi manual — klik untuk batalkan"
                                         : isRowMismatch
-                                        ? `Mismatch: ${row.matchReason || ""} — klik untuk setujui manual`
-                                        : row.summaryContextText || row.matchReason || "Match"
+                                          ? `Mismatch: ${row.matchReason || ""} — klik untuk setujui manual`
+                                          : row.summaryContextText || row.matchReason || "Match"
                                     }
-                                    className={`w-5 h-5 rounded-full flex items-center justify-center transition-all ${
-                                      row.isManualConfirmed
-                                        ? "bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
-                                        : isRowMismatch
+                                    className={`w-5 h-5 rounded-full flex items-center justify-center transition-all ${row.isManualConfirmed
+                                      ? "bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
+                                      : isRowMismatch
                                         ? "border border-rose-300 bg-white text-rose-500 hover:border-emerald-400 hover:bg-emerald-50 hover:text-emerald-600 cursor-pointer"
                                         : "bg-emerald-50 text-emerald-600 border border-emerald-200/80 cursor-default"
-                                    }`}
+                                      }`}
                                   >
                                     {isRowMismatch ? (
                                       <AlertTriangle className="w-2.5 h-2.5" />
@@ -1238,11 +1237,10 @@ export default function Stage1LineItemsTables({
                                   </button>
                                 ) : (
                                   <span
-                                    className={`inline-flex items-center justify-center w-5 h-5 rounded-full ${
-                                      isRowMismatch
-                                        ? "bg-rose-100 text-rose-600"
-                                        : "bg-emerald-100 text-emerald-600"
-                                    }`}
+                                    className={`inline-flex items-center justify-center w-5 h-5 rounded-full ${isRowMismatch
+                                      ? "bg-rose-100 text-rose-600"
+                                      : "bg-emerald-100 text-emerald-600"
+                                      }`}
                                   >
                                     {isRowMismatch ? (
                                       <AlertTriangle className="w-2.5 h-2.5" />
@@ -1263,11 +1261,10 @@ export default function Stage1LineItemsTables({
                                       );
                                     }}
                                     aria-label={`Opsi baris ${row.number}`}
-                                    className={`p-0.5 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 cursor-pointer ${
-                                      row.manualNotes?.length
-                                        ? "text-amber-600"
-                                        : "opacity-60 group-hover/row:opacity-100"
-                                    }`}
+                                    className={`p-0.5 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 cursor-pointer ${row.manualNotes?.length
+                                      ? "text-amber-600"
+                                      : "opacity-60 group-hover/row:opacity-100"
+                                      }`}
                                     title={
                                       row.manualNotes?.length
                                         ? `${row.manualNotes.length} catatan tersimpan`
@@ -1362,6 +1359,12 @@ export default function Stage1LineItemsTables({
                               const isDataAction = Boolean(
                                 row.dataActionFields[col.fieldName]
                               );
+                              const kamusReason =
+                                COMPARE_VERIFIABLE_COLS.has(col.fieldName) &&
+                                !isCellMismatch &&
+                                cellVal !== "-"
+                                  ? row.kamusReasons?.[col.fieldName]
+                                  : undefined;
                               const isComparableCell =
                                 COMPARE_VERIFIABLE_COLS.has(col.fieldName) &&
                                 !col.optional;
@@ -1374,12 +1377,16 @@ export default function Stage1LineItemsTables({
                                 row.cellDiscrepancies[col.fieldName] ||
                                 (isCellMismatch ? row.matchReason : undefined) ||
                                 row.summaryContextText;
-                              const editMeta =
+                              const editMeta = [
                                 isManual
                                   ? `Diedit manual (Raw OCR: ${rawVal})`
                                   : isDataAction
-                                  ? `Data Action (Raw OCR: ${rawVal})`
-                                  : undefined;
+                                    ? `Data Action (Raw OCR: ${rawVal})`
+                                    : null,
+                                kamusReason || null,
+                              ]
+                                .filter(Boolean)
+                                .join(" • ") || undefined;
 
                               return (
                                 <td
@@ -1416,7 +1423,7 @@ export default function Stage1LineItemsTables({
                                       e,
                                       cellVal,
                                       [mismatchDetail, editMeta].filter(Boolean).join(" • ") ||
-                                        undefined,
+                                      undefined,
                                       isCellMismatch
                                     )
                                   }
@@ -1424,36 +1431,48 @@ export default function Stage1LineItemsTables({
                                   className={`group/cell relative border-r border-slate-100 last:border-r-0 px-3 py-2 cursor-pointer transition-colors ${getColumnWidthClass(
                                     col.fieldName,
                                     isExpanded
-                                  )} ${
-                                    isSelected
-                                      ? "ring-2 ring-inset ring-blue-500 bg-blue-50/40"
-                                      : isCellMismatch
+                                  )} ${isSelected
+                                    ? "ring-2 ring-inset ring-blue-500 bg-blue-50/40"
+                                    : isCellMismatch
                                       ? "bg-rose-50/70 text-rose-900"
                                       : ""
-                                  }`}
+                                    }`}
                                 >
                                   <div className="flex items-center justify-between gap-1.5 min-w-0">
                                     <span
-                                      className={`truncate tabular-nums text-[13px] ${
-                                        cellVal === "-"
-                                          ? "text-slate-300 font-normal"
-                                          : isCellMismatch
+                                      className={`truncate tabular-nums text-[13px] ${cellVal === "-"
+                                        ? "text-slate-300 font-normal"
+                                        : isCellMismatch
                                           ? "text-rose-900 font-semibold"
                                           : "text-slate-800 font-medium"
-                                      }`}
+                                        }`}
                                     >
                                       {cellVal}
                                     </span>
 
                                     <div className="flex items-center gap-1 shrink-0">
                                       {isManual && (
-                                        <span className="text-[9.5px] font-medium px-1 rounded bg-amber-50 text-amber-700">
+                                        <span
+                                          className="text-[9.5px] font-medium px-1 rounded bg-amber-50 text-amber-700"
+                                          title={`Diedit manual (Raw OCR: ${rawVal})`}
+                                        >
                                           edit
                                         </span>
                                       )}
                                       {!isManual && isDataAction && (
-                                        <span className="text-[9.5px] font-medium px-1 rounded bg-teal-50 text-teal-700">
+                                        <span
+                                          className="text-[9.5px] font-medium px-1 rounded bg-teal-50 text-teal-700"
+                                          title={`Data Action (Raw OCR: ${rawVal} -> ${cellVal})`}
+                                        >
                                           DA
+                                        </span>
+                                      )}
+                                      {kamusReason && (
+                                        <span
+                                          className="text-[9.5px] font-medium px-1 rounded bg-violet-50 text-violet-700"
+                                          title={kamusReason}
+                                        >
+                                          Kamus
                                         </span>
                                       )}
                                       {!isReadOnly &&
@@ -1580,11 +1599,10 @@ export default function Stage1LineItemsTables({
       {/* Honest notice when B/L table is empty — kept in slot #3 below Table 1 & Table 2 */}
       {emptyBlSummaryRow && (!activeDocFilter || activeDocFilter === "BL") && (
         <div
-          className={`rounded-xl border px-4 py-3 text-[13px] transition-all bg-white ${
-            emptyBlSummaryRow.status === "MATCH"
-              ? "border-emerald-200 border-l-[3px] border-l-emerald-500 text-slate-800"
-              : "border-rose-200 border-l-[3px] border-l-rose-500 text-slate-800"
-          }`}
+          className={`rounded-xl border px-4 py-3 text-[13px] transition-all bg-white ${emptyBlSummaryRow.status === "MATCH"
+            ? "border-emerald-200 border-l-[3px] border-l-emerald-500 text-slate-800"
+            : "border-rose-200 border-l-[3px] border-l-rose-500 text-slate-800"
+            }`}
         >
           <div className="flex items-start justify-between gap-3 flex-wrap">
             <div className="min-w-0 flex-1 space-y-1">
@@ -1593,11 +1611,10 @@ export default function Stage1LineItemsTables({
                   Table 3 · B/L (0 baris terekstrak)
                 </span>
                 <span
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
-                    emptyBlSummaryRow.status === "MATCH"
-                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                      : "bg-rose-50 text-rose-700 border-rose-200"
-                  }`}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${emptyBlSummaryRow.status === "MATCH"
+                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                    : "bg-rose-50 text-rose-700 border-rose-200"
+                    }`}
                 >
                   {emptyBlSummaryRow.status === "MATCH" ? "Match" : "Mismatch"}
                 </span>
@@ -1648,11 +1665,10 @@ export default function Stage1LineItemsTables({
                         currentlyConfirmed: Boolean(emptyBlSummaryRow.isManualConfirmed),
                       })
                     }
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
-                      emptyBlSummaryRow.isManualConfirmed
-                        ? "bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700"
-                        : "bg-white border-rose-200 text-rose-700 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-300"
-                    }`}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${emptyBlSummaryRow.isManualConfirmed
+                      ? "bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700"
+                      : "bg-white border-rose-200 text-rose-700 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-300"
+                      }`}
                     title={
                       emptyBlSummaryRow.isManualConfirmed
                         ? "Batalkan konfirmasi manual B/L Summary"
@@ -1682,9 +1698,8 @@ export default function Stage1LineItemsTables({
           <div className="font-mono break-words whitespace-pre-wrap">{tooltip.text}</div>
           {tooltip.subtext && (
             <div
-              className={`mt-0.5 text-[10px] leading-snug ${
-                tooltip.isMismatch ? "text-rose-300" : "text-slate-300"
-              }`}
+              className={`mt-0.5 text-[10px] leading-snug ${tooltip.isMismatch ? "text-rose-300" : "text-slate-300"
+                }`}
             >
               {tooltip.subtext}
             </div>

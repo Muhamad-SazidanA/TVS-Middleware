@@ -1673,17 +1673,33 @@ function isItemCellEmpty(val?: string | null): boolean {
   return !val || val === "-" || !String(val).trim();
 }
 
+function extractKamusReason(reason?: string): string | undefined {
+  if (!reason || !reason.toLowerCase().includes("kamus")) return undefined;
+  return reason.replace(/^\(|\)$/g, "").trim() || undefined;
+}
+
+function evaluateItemCellMatch(
+  a: string | undefined,
+  b: string | undefined,
+  fieldName: string,
+  equivalencyGroups: DbEquivalencyGroup[]
+): { isMismatch: boolean; kamusReason?: string } {
+  const emptyA = isItemCellEmpty(a);
+  const emptyB = isItemCellEmpty(b);
+  if (emptyA && emptyB) return { isMismatch: false };
+  if (emptyA || emptyB) return { isMismatch: true };
+  const eq = isEquivalentMatch(a, b, fieldName, equivalencyGroups);
+  if (!eq.isMatch) return { isMismatch: true };
+  return { isMismatch: false, kamusReason: extractKamusReason(eq.reason) };
+}
+
 function isItemCellMismatch(
   a: string | undefined,
   b: string | undefined,
   fieldName: string,
   equivalencyGroups: DbEquivalencyGroup[]
 ): boolean {
-  const emptyA = isItemCellEmpty(a);
-  const emptyB = isItemCellEmpty(b);
-  if (emptyA && emptyB) return false;
-  if (emptyA || emptyB) return true;
-  return !isEquivalentMatch(a, b, fieldName, equivalencyGroups).isMatch;
+  return evaluateItemCellMatch(a, b, fieldName, equivalencyGroups).isMismatch;
 }
 
 function parseStrictNumericParts(raw?: string | null): { scaled: bigint; scale: number } | null {
@@ -1743,29 +1759,39 @@ function sumStage1NumericStrings(
   return { sum: `${neg ? "-" : ""}${intStr}.${fracStr}` };
 }
 
-function compareStage1SummaryKomoditi(
+function evaluateStage1SummaryKomoditi(
   uniqueKoms: string[],
   blKomRaw: string,
   equivalencyGroups: DbEquivalencyGroup[]
-): boolean {
-  if (uniqueKoms.length === 0 || isItemCellEmpty(blKomRaw)) return false;
+): { isMatch: boolean; kamusReason?: string } {
+  if (uniqueKoms.length === 0 || isItemCellEmpty(blKomRaw)) {
+    return { isMatch: false };
+  }
   const joined = uniqueKoms.join("\n");
-  if (isEquivalentMatch(joined, blKomRaw, "Nama_Komoditi", equivalencyGroups).isMatch) {
-    return true;
+  const joinedMatch = isEquivalentMatch(joined, blKomRaw, "Nama_Komoditi", equivalencyGroups);
+  if (joinedMatch.isMatch) {
+    return { isMatch: true, kamusReason: extractKamusReason(joinedMatch.reason) };
   }
   const blLines = blKomRaw.split(/\r?\n/).filter((l) => l.length > 0 && l.trim() !== "");
-  if (blLines.length !== uniqueKoms.length) return false;
+  if (blLines.length !== uniqueKoms.length) return { isMatch: false };
   const usedBlLines = new Set<number>();
+  let kamusReason: string | undefined;
   for (const k of uniqueKoms) {
-    const matchIdx = blLines.findIndex(
-      (line, idx) =>
-        !usedBlLines.has(idx) &&
-        isEquivalentMatch(k, line, "Nama_Komoditi", equivalencyGroups).isMatch
-    );
-    if (matchIdx === -1) return false;
+    let matchedReason: string | undefined;
+    const matchIdx = blLines.findIndex((line, idx) => {
+      if (usedBlLines.has(idx)) return false;
+      const res = isEquivalentMatch(k, line, "Nama_Komoditi", equivalencyGroups);
+      if (res.isMatch) {
+        matchedReason = extractKamusReason(res.reason);
+        return true;
+      }
+      return false;
+    });
+    if (matchIdx === -1) return { isMatch: false };
+    if (!kamusReason && matchedReason) kamusReason = matchedReason;
     usedBlLines.add(matchIdx);
   }
-  return true;
+  return { isMatch: true, kamusReason };
 }
 
 function buildStage1TableColumnBbox(
@@ -1972,8 +1998,15 @@ export function buildStage1ItemComparison(
     const discrepancies: string[] = [];
     const mismatchedFieldsSet = new Set<string>();
     const cellDiscrepancies: Record<string, string> = {};
+    const cellKamusReasons: Record<string, string> = {};
     const missingDocsSet = new Set<Stage1DocCode>();
     const disagreeingDocsSet = new Set<Stage1DocCode>();
+
+    const recordCellKamus = (fieldName: string, reason?: string) => {
+      if (reason && !cellKamusReasons[fieldName]) {
+        cellKamusReasons[fieldName] = reason;
+      }
+    };
 
     const recordCellMismatch = (
       fieldName: string,
@@ -2004,44 +2037,38 @@ export function buildStage1ItemComparison(
       const iv = pair.inv.values;
       const pv = pair.pl.values;
 
-      // Spec (Row 32)
-      if (isItemCellMismatch(iv.spesifikasi, pv.spesifikasi, "Spesifikasi", equivalencyGroups)) {
-        recordCellMismatch("Spesifikasi", `Spesifikasi: Inv "${iv.spesifikasi}" vs PL "${pv.spesifikasi}"`, ["Invoice", "PL"]);
-      }
+      const invPlChecks: Array<{
+        fieldName: string;
+        label: string;
+        a: string;
+        b: string;
+        enabled: boolean;
+        fallbackEmpty?: boolean;
+      }> = [
+        { fieldName: "Spesifikasi", label: "Spesifikasi", a: iv.spesifikasi, b: pv.spesifikasi, enabled: true },
+        { fieldName: "Ukuran_Barang", label: "Ukuran", a: iv.ukuranBarang, b: pv.ukuranBarang, enabled: true },
+        { fieldName: "Jumlah_Coil_Table", label: "Qty Coil", a: iv.jumlahCoil, b: pv.jumlahCoil, enabled: true },
+        { fieldName: "Gross_Weight", label: "Gross Weight", a: iv.grossWeight, b: pv.grossWeight, enabled: invHasGrossWeightCol },
+        { fieldName: "Net_Weight", label: "Net Weight", a: iv.netWeight, b: pv.netWeight, enabled: true },
+        { fieldName: "No_SC", label: "No SC", a: iv.noSc, b: pv.noSc, enabled: true, fallbackEmpty: true },
+        { fieldName: "PO_Number", label: "PO Number", a: iv.poNumber, b: pv.poNumber, enabled: true, fallbackEmpty: true },
+        { fieldName: "Nama_Komoditi", label: "Komoditi", a: iv.namaKomoditi, b: pv.namaKomoditi, enabled: true },
+      ];
 
-      // Dimension (Row 33)
-      if (isItemCellMismatch(iv.ukuranBarang, pv.ukuranBarang, "Ukuran_Barang", equivalencyGroups)) {
-        recordCellMismatch("Ukuran_Barang", `Ukuran: Inv "${iv.ukuranBarang}" vs PL "${pv.ukuranBarang}"`, ["Invoice", "PL"]);
-      }
-
-      // Coil Table (Row 35)
-      if (isItemCellMismatch(iv.jumlahCoil, pv.jumlahCoil, "Jumlah_Coil_Table", equivalencyGroups)) {
-        recordCellMismatch("Jumlah_Coil_Table", `Qty Coil: Inv "${iv.jumlahCoil}" vs PL "${pv.jumlahCoil}"`, ["Invoice", "PL"]);
-      }
-
-      // Gross Weight (Row 36) - optional on Invoice (`SUPPLIER TERTENTU TIDAK ADA GROSS WEIGHT DI INVOICE`)
-      if (invHasGrossWeightCol && isItemCellMismatch(iv.grossWeight, pv.grossWeight, "Gross_Weight", equivalencyGroups)) {
-        recordCellMismatch("Gross_Weight", `Gross Weight: Inv "${iv.grossWeight}" vs PL "${pv.grossWeight}"`, ["Invoice", "PL"]);
-      }
-
-      // Net Weight (Row 38)
-      if (isItemCellMismatch(iv.netWeight, pv.netWeight, "Net_Weight", equivalencyGroups)) {
-        recordCellMismatch("Net_Weight", `Net Weight: Inv "${iv.netWeight}" vs PL "${pv.netWeight}"`, ["Invoice", "PL"]);
-      }
-
-      // No_SC (Row 39)
-      if (isItemCellMismatch(iv.noSc, pv.noSc, "No_SC", equivalencyGroups)) {
-        recordCellMismatch("No_SC", `No SC: Inv "${iv.noSc || "-"}" vs PL "${pv.noSc || "-"}"`, ["Invoice", "PL"]);
-      }
-
-      // PO_Number (Row 40)
-      if (isItemCellMismatch(iv.poNumber, pv.poNumber, "PO_Number", equivalencyGroups)) {
-        recordCellMismatch("PO_Number", `PO Number: Inv "${iv.poNumber || "-"}" vs PL "${pv.poNumber || "-"}"`, ["Invoice", "PL"]);
-      }
-
-      // Nama_Komoditi (Row 41)
-      if (isItemCellMismatch(iv.namaKomoditi, pv.namaKomoditi, "Nama_Komoditi", equivalencyGroups)) {
-        recordCellMismatch("Nama_Komoditi", `Komoditi: Inv "${iv.namaKomoditi}" vs PL "${pv.namaKomoditi}"`, ["Invoice", "PL"]);
+      for (const chk of invPlChecks) {
+        if (!chk.enabled) continue;
+        const res = evaluateItemCellMatch(chk.a, chk.b, chk.fieldName, equivalencyGroups);
+        if (res.isMismatch) {
+          const dispA = chk.fallbackEmpty ? chk.a || "-" : chk.a;
+          const dispB = chk.fallbackEmpty ? chk.b || "-" : chk.b;
+          recordCellMismatch(
+            chk.fieldName,
+            `${chk.label}: Inv "${dispA}" vs PL "${dispB}"`,
+            ["Invoice", "PL"]
+          );
+        } else {
+          recordCellKamus(chk.fieldName, res.kamusReason);
+        }
       }
     }
 
@@ -2077,23 +2104,61 @@ export function buildStage1ItemComparison(
             ? pv.namaKomoditi
             : iv.namaKomoditi;
 
-        if (isItemCellMismatch(refCoil, bv.jumlahCoil, "Jumlah_Coil_Table", equivalencyGroups)) {
-          recordCellMismatch("Jumlah_Coil_Table", `Qty Coil (BL): "${bv.jumlahCoil}" vs "${refCoil}"`, ["BL"]);
-        } else if (isItemCellEmpty(bv.jumlahCoil)) {
-          recordCellMismatch("Jumlah_Coil_Table", "Qty Coil (BL): wajib ada di B/L", ["BL"]);
-        }
-        if (isItemCellMismatch(refGw, bv.grossWeight, "Gross_Weight", equivalencyGroups)) {
-          recordCellMismatch("Gross_Weight", `Gross Weight (BL): "${bv.grossWeight}" vs "${refGw}"`, ["BL"]);
-        } else if (isItemCellEmpty(bv.grossWeight)) {
-          recordCellMismatch("Gross_Weight", "Gross Weight (BL): wajib ada di B/L", ["BL"]);
-        }
-        if (blHasNetWeightCol && isItemCellMismatch(refNw, bv.netWeight, "Net_Weight", equivalencyGroups)) {
-          recordCellMismatch("Net_Weight", `Net Weight (BL): "${bv.netWeight}" vs "${refNw}"`, ["BL"]);
-        }
-        if (isItemCellMismatch(refKom, bv.namaKomoditi, "Nama_Komoditi", equivalencyGroups)) {
-          recordCellMismatch("Nama_Komoditi", `Komoditi (BL): "${bv.namaKomoditi}" vs "${refKom}"`, ["BL"]);
-        } else if (isItemCellEmpty(bv.namaKomoditi)) {
-          recordCellMismatch("Nama_Komoditi", "Komoditi (BL): wajib ada di B/L", ["BL"]);
+        const blChecks: Array<{
+          fieldName: string;
+          label: string;
+          refVal: string;
+          blVal: string;
+          enabled: boolean;
+          emptyMessage?: string;
+        }> = [
+          {
+            fieldName: "Jumlah_Coil_Table",
+            label: "Qty Coil (BL)",
+            refVal: refCoil,
+            blVal: bv.jumlahCoil,
+            enabled: true,
+            emptyMessage: "Qty Coil (BL): wajib ada di B/L",
+          },
+          {
+            fieldName: "Gross_Weight",
+            label: "Gross Weight (BL)",
+            refVal: refGw,
+            blVal: bv.grossWeight,
+            enabled: true,
+            emptyMessage: "Gross Weight (BL): wajib ada di B/L",
+          },
+          {
+            fieldName: "Net_Weight",
+            label: "Net Weight (BL)",
+            refVal: refNw,
+            blVal: bv.netWeight,
+            enabled: blHasNetWeightCol,
+          },
+          {
+            fieldName: "Nama_Komoditi",
+            label: "Komoditi (BL)",
+            refVal: refKom,
+            blVal: bv.namaKomoditi,
+            enabled: true,
+            emptyMessage: "Komoditi (BL): wajib ada di B/L",
+          },
+        ];
+
+        for (const chk of blChecks) {
+          if (!chk.enabled) continue;
+          const res = evaluateItemCellMatch(chk.refVal, chk.blVal, chk.fieldName, equivalencyGroups);
+          if (res.isMismatch) {
+            recordCellMismatch(
+              chk.fieldName,
+              `${chk.label}: "${chk.blVal}" vs "${chk.refVal}"`,
+              ["BL"]
+            );
+          } else if (chk.emptyMessage && isItemCellEmpty(chk.blVal)) {
+            recordCellMismatch(chk.fieldName, chk.emptyMessage, ["BL"]);
+          } else {
+            recordCellKamus(chk.fieldName, res.kamusReason);
+          }
         }
       }
     } else if (itemRowsBlApplicable && !pair.bl.present && (pair.inv.present || pair.pl.present)) {
@@ -2149,6 +2214,7 @@ export function buildStage1ItemComparison(
       discrepancies,
       ...(mismatchedFieldsSet.size > 0 ? { mismatchedFields: Array.from(mismatchedFieldsSet) } : {}),
       ...(Object.keys(cellDiscrepancies).length > 0 ? { cellDiscrepancies } : {}),
+      ...(Object.keys(cellKamusReasons).length > 0 ? { kamusReasons: cellKamusReasons } : {}),
       ...(missingDocsSet.size > 0 ? { missingDocs: Array.from(missingDocsSet) } : {}),
       ...(disagreeingDocsSet.size > 0 ? { disagreeingDocs: Array.from(disagreeingDocsSet) } : {}),
       invHasGrossWeightCol,
@@ -2225,6 +2291,7 @@ export function buildStage1ItemComparison(
       const discrepancies: string[] = [...extraDiscrepancies];
       const mismatchedFieldsSet = new Set<string>();
       const cellDiscrepancies: Record<string, string> = {};
+      const cellKamusReasons: Record<string, string> = {};
       const recordSummaryErr = (fieldName: string, message: string) => {
         discrepancies.push(message);
         mismatchedFieldsSet.add(fieldName);
@@ -2239,16 +2306,28 @@ export function buildStage1ItemComparison(
           recordSummaryErr("Jumlah_Coil_Table", "Qty Coil (BL): wajib ada di B/L");
         } else if (!coilSum.sum) {
           recordSummaryErr("Jumlah_Coil_Table", coilSum.invalidReason || "Qty Coil total tidak dapat dihitung");
-        } else if (!isEquivalentMatch(coilSum.sum, bv.jumlahCoil, "Jumlah_Coil_Table", equivalencyGroups).isMatch) {
-          recordSummaryErr("Jumlah_Coil_Table", `Qty Coil (BL): "${bv.jumlahCoil}" vs total "${coilSum.sum}"`);
+        } else {
+          const coilEq = isEquivalentMatch(coilSum.sum, bv.jumlahCoil, "Jumlah_Coil_Table", equivalencyGroups);
+          if (!coilEq.isMatch) {
+            recordSummaryErr("Jumlah_Coil_Table", `Qty Coil (BL): "${bv.jumlahCoil}" vs total "${coilSum.sum}"`);
+          } else {
+            const kr = extractKamusReason(coilEq.reason);
+            if (kr) cellKamusReasons.Jumlah_Coil_Table = kr;
+          }
         }
 
         if (isItemCellEmpty(bv.grossWeight)) {
           recordSummaryErr("Gross_Weight", "Gross Weight (BL): wajib ada di B/L");
         } else if (!gwSum.sum) {
           recordSummaryErr("Gross_Weight", gwSum.invalidReason || "Gross Weight total tidak dapat dihitung");
-        } else if (!isEquivalentMatch(gwSum.sum, bv.grossWeight, "Gross_Weight", equivalencyGroups).isMatch) {
-          recordSummaryErr("Gross_Weight", `Gross Weight (BL): "${bv.grossWeight}" vs total "${gwSum.sum}"`);
+        } else {
+          const gwEq = isEquivalentMatch(gwSum.sum, bv.grossWeight, "Gross_Weight", equivalencyGroups);
+          if (!gwEq.isMatch) {
+            recordSummaryErr("Gross_Weight", `Gross Weight (BL): "${bv.grossWeight}" vs total "${gwSum.sum}"`);
+          } else {
+            const kr = extractKamusReason(gwEq.reason);
+            if (kr) cellKamusReasons.Gross_Weight = kr;
+          }
         }
 
         if (blHasNetWeightCol) {
@@ -2256,15 +2335,26 @@ export function buildStage1ItemComparison(
             recordSummaryErr("Net_Weight", "Net Weight (BL): kosong di salah satu baris B/L");
           } else if (!nwSum.sum) {
             recordSummaryErr("Net_Weight", nwSum.invalidReason || "Net Weight total tidak dapat dihitung");
-          } else if (!isEquivalentMatch(nwSum.sum, bv.netWeight, "Net_Weight", equivalencyGroups).isMatch) {
-            recordSummaryErr("Net_Weight", `Net Weight (BL): "${bv.netWeight}" vs total "${nwSum.sum}"`);
+          } else {
+            const nwEq = isEquivalentMatch(nwSum.sum, bv.netWeight, "Net_Weight", equivalencyGroups);
+            if (!nwEq.isMatch) {
+              recordSummaryErr("Net_Weight", `Net Weight (BL): "${bv.netWeight}" vs total "${nwSum.sum}"`);
+            } else {
+              const kr = extractKamusReason(nwEq.reason);
+              if (kr) cellKamusReasons.Net_Weight = kr;
+            }
           }
         }
 
         if (isItemCellEmpty(bv.namaKomoditi)) {
           recordSummaryErr("Nama_Komoditi", "Komoditi (BL): wajib ada di B/L");
-        } else if (!compareStage1SummaryKomoditi(uniqueKoms, bv.namaKomoditi, equivalencyGroups)) {
-          recordSummaryErr("Nama_Komoditi", `Komoditi (BL): "${bv.namaKomoditi}" vs "${uniqueKoms.join(" / ") || "-"}"`);
+        } else {
+          const komRes = evaluateStage1SummaryKomoditi(uniqueKoms, bv.namaKomoditi, equivalencyGroups);
+          if (!komRes.isMatch) {
+            recordSummaryErr("Nama_Komoditi", `Komoditi (BL): "${bv.namaKomoditi}" vs "${uniqueKoms.join(" / ") || "-"}"`);
+          } else if (komRes.kamusReason) {
+            cellKamusReasons.Nama_Komoditi = komRes.kamusReason;
+          }
         }
       }
 
@@ -2306,6 +2396,7 @@ export function buildStage1ItemComparison(
         discrepancies,
         ...(mismatchedFieldsSet.size > 0 ? { mismatchedFields: Array.from(mismatchedFieldsSet) } : {}),
         ...(Object.keys(cellDiscrepancies).length > 0 ? { cellDiscrepancies } : {}),
+        ...(Object.keys(cellKamusReasons).length > 0 ? { kamusReasons: cellKamusReasons } : {}),
         ...(discrepancies.length > 0 ? { disagreeingDocs: ["BL"] as Stage1DocCode[] } : {}),
         primaryDetailId: blSide.detailId || docByCode.BL?.id,
         primaryDocCode: "BL",

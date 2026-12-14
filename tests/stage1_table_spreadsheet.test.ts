@@ -660,3 +660,123 @@ test("Table rows omit PDF bounding boxes, stay excluded from Tampilkan grid, and
     71
   );
 });
+
+test("Stage 1 Table propagates Kamus Ekuivalensi metadata for 1:1 items and B/L summary rows and supports 'kamus' search", () => {
+  const batch = {
+    id: "7006",
+    totalFile: 3,
+    details: [
+      {
+        id: 301,
+        fileType: "Invoice",
+        isi: JSON.stringify({
+          ocrPending: false,
+          fields: { No_Invoice: "INV-K1" },
+          table: [
+            {
+              Spesifikasi: "JSC270C",
+              Jumlah_Coil_Table: "2",
+              Gross_Weight: "18.504",
+              Ukuran_Barang: "1.0MM X 821MM X C",
+              Net_Weight: "18.360",
+              Nama_Komoditi: "COLD ROLLED COIL",
+            },
+            {
+              Spesifikasi: "JSC270D",
+              Jumlah_Coil_Table: "3",
+              Gross_Weight: "21.961",
+              Ukuran_Barang: "0.7MM X 1455MM X C",
+              Net_Weight: "21.730",
+              Nama_Komoditi: "COLD ROLLED COIL",
+            },
+          ],
+        }),
+      },
+      {
+        id: 302,
+        fileType: "Packing List",
+        isi: JSON.stringify({
+          ocrPending: false,
+          fields: { No_Invoice: "INV-K1" },
+          table: [
+            {
+              Spesifikasi: "JSC 270C CRC",
+              Jumlah_Coil_Table: "2",
+              Gross_Weight: "18.504",
+              Ukuran_Barang: "1.0MM X 821MM X C",
+              Net_Weight: "18.360",
+              Nama_Komoditi: "COLD ROLLED COIL",
+            },
+            {
+              Spesifikasi: "JSC270D",
+              Jumlah_Coil_Table: "3",
+              Gross_Weight: "21.961",
+              Ukuran_Barang: "0.7MM X 1455MM X C",
+              Net_Weight: "21.730",
+              Nama_Komoditi: "COLD ROLLED COIL",
+            },
+          ],
+        }),
+      },
+      {
+        id: 303,
+        fileType: "Bill of Lading",
+        isi: JSON.stringify({
+          ocrPending: false,
+          fields: { No_BL: "BL-K1" },
+          table: [
+            {
+              Jumlah_Coil_Table: "5",
+              Gross_Weight: "40.465",
+              Nama_Komoditi: "COLD ROLLED STEEL COIL",
+            },
+          ],
+        }),
+      },
+    ],
+  };
+
+  const eqGroups = [
+    {
+      id: 1,
+      name: "Spesifikasi",
+      category: "table",
+      canonical: "JSC270C",
+      values: ["JSC 270C CRC"],
+    },
+    {
+      id: 2,
+      name: "Nama_Komoditi",
+      category: "table",
+      canonical: "COLD ROLLED COIL",
+      values: ["COLD ROLLED STEEL COIL"],
+    },
+  ];
+
+  const evalRes = evaluateBatchComparison(batch, eqGroups, []);
+  const itemRow = evalRes.stage1ItemRows?.[0];
+  const blRow = evalRes.stage1BlSummaryRows?.[0];
+  assert.ok(itemRow);
+  assert.ok(blRow);
+  assert.equal(itemRow.status, "MATCH");
+  assert.equal(blRow.status, "MATCH");
+  assert.match(itemRow.kamusReasons?.Spesifikasi || "", /Kamus/i);
+  assert.match(blRow.kamusReasons?.Nama_Komoditi || "", /Kamus/i);
+
+  const builtAll = buildStage1SpreadsheetTables({
+    itemRows: evalRes.stage1ItemRows || [],
+    blSummaryRows: evalRes.stage1BlSummaryRows || [],
+  });
+  assert.equal(builtAll.sections.length, 3);
+  assert.match(builtAll.sections[0]?.rows[0]?.kamusReasons?.Spesifikasi || "", /Kamus/i);
+  assert.match(builtAll.sections[2]?.rows[0]?.kamusReasons?.Nama_Komoditi || "", /Kamus/i);
+
+  const builtSearchKamus = buildStage1SpreadsheetTables({
+    itemRows: evalRes.stage1ItemRows || [],
+    blSummaryRows: evalRes.stage1BlSummaryRows || [],
+    searchQuery: "kamus",
+  });
+  assert.equal(builtSearchKamus.sections[0]?.rows.length, 1);
+  assert.equal(builtSearchKamus.sections[1]?.rows.length, 1);
+  assert.equal(builtSearchKamus.sections[2]?.rows.length, 1);
+});

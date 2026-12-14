@@ -1292,7 +1292,7 @@ export default function ComparisonPanel({
             {cell.isDataAction && cell.originalValue && !isRowActive && (
               <span
                 className="ml-1 inline-block text-[10px] font-medium text-teal-700 bg-teal-50/80 px-1 rounded align-middle"
-                title={`Data Action dari OCR: ${cell.originalValue}`}
+                title={`Data Action dari OCR: "${cell.originalValue}" -> "${cell.value}"`}
               >
                 DA
               </span>
@@ -1472,6 +1472,8 @@ export default function ComparisonPanel({
       STAGE1_DOC_ORDER.map((c) => row.cells[c]).find((c) => c.applicable && c.docPresent);
 
     const kf = stage1Kuncian?.byFieldName?.[lockKey];
+    const hasRowKamus = Boolean(row.kamusReason);
+    const rowHistoryCount = row.changeHistory?.length || 0;
     const headerTooltip = [
       `Field: ${row.fieldName}`,
       kf ? `Kuncian S1 (${kf.sourceDocLabel}): ${kf.value.replace(/\n/g, " ")}` : null,
@@ -1517,6 +1519,27 @@ export default function ComparisonPanel({
                 >
                   {displayTitle}
                 </div>
+                {(hasRowKamus || (!isActive && rowHistoryCount > 0)) && (
+                  <div className="mt-1 flex flex-wrap items-center gap-1">
+                    {hasRowKamus && (
+                      <span
+                        className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-medium bg-violet-50/90 text-violet-700 border border-violet-200/70"
+                        title={row.kamusReason || "Cocok melalui Kamus Ekuivalensi"}
+                      >
+                        Kamus
+                      </span>
+                    )}
+                    {!isActive && rowHistoryCount > 0 && (
+                      <span
+                        className="inline-flex items-center gap-0.5 text-[10px] text-slate-400"
+                        title={`Ada ${rowHistoryCount} riwayat perubahan (Data Action / Kamus / Edit) — klik baris untuk melihat detail`}
+                      >
+                        <History className="w-2.5 h-2.5" />
+                        <span>{rowHistoryCount}</span>
+                      </span>
+                    )}
+                  </div>
+                )}
                 {!isReadOnly && (
                   <button
                     type="button"
@@ -1562,25 +1585,23 @@ export default function ComparisonPanel({
           </div>
         </div>
 
-        {/* Explanatory match/mismatch note shown cleanly only when row is selected */}
-        {isActive && row.matchReason && (
-          <div className="md:pl-[160px] md:pr-9 mt-1.5">
-            <p
-              className={`text-[11.5px] leading-snug ${
-                isMatch ? "text-emerald-700" : isMismatch ? "text-rose-700" : "text-slate-500"
-              }`}
-            >
-              <span>{row.matchReason}</span>
-              {row.manualConfirmedBy && (
-                <span className="ml-1 text-emerald-600/90">(oleh {row.manualConfirmedBy})</span>
-              )}
-            </p>
-          </div>
-        )}
-
-        {(row.changeHistory?.length || row.manualNotes?.length) ? (
-          <div className="md:pl-[160px] md:pr-9">
-            {renderChangeHistoryAccordion(row.id, row.changeHistory)}
+        {/* Explanatory audit detail shown cleanly on row click + human manual notes when present */}
+        {(isActive && (row.matchReason || (row.changeHistory?.length ?? 0) > 0)) ||
+        (row.manualNotes?.length ?? 0) > 0 ? (
+          <div className="md:pl-[160px] md:pr-9 mt-2 pt-1.5 border-t border-slate-100/90 space-y-1">
+            {isActive && row.matchReason && (
+              <p
+                className={`text-[11.5px] leading-snug ${
+                  isMatch ? "text-emerald-700" : isMismatch ? "text-rose-700" : "text-slate-500"
+                }`}
+              >
+                <span>{row.matchReason}</span>
+                {row.manualConfirmedBy && (
+                  <span className="ml-1 text-emerald-600/90">(oleh {row.manualConfirmedBy})</span>
+                )}
+              </p>
+            )}
+            {isActive && renderChangeHistoryAccordion(row.id, row.changeHistory)}
             {renderManualNotesBlock({
               notes: row.manualNotes,
               fieldName: lockKey,

@@ -208,6 +208,7 @@ export interface Stage1AlignedItemRowModel {
   discrepancies: string[];
   mismatchedFields?: string[];
   cellDiscrepancies?: Record<string, string>;
+  kamusReasons?: Record<string, string>;
   missingDocs?: Array<"Invoice" | "PL" | "BL">;
   disagreeingDocs?: Array<"Invoice" | "PL" | "BL">;
   invHasGrossWeightCol?: boolean;
@@ -234,6 +235,7 @@ export interface Stage1BlSummaryRowModel {
   discrepancies: string[];
   mismatchedFields?: string[];
   cellDiscrepancies?: Record<string, string>;
+  kamusReasons?: Record<string, string>;
   disagreeingDocs?: Array<"Invoice" | "PL" | "BL">;
   primaryDetailId?: number;
   primaryDocCode?: "Invoice" | "PL" | "BL";
