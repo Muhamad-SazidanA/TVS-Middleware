@@ -1203,12 +1203,12 @@ export default function MatchingDetailView({
       {/* Main Areas (Split / Responsive Layout) */}
       <main className="flex-1 overflow-hidden p-2 sm:p-3 bg-slate-100/70">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 h-full overflow-y-auto lg:overflow-hidden">
-          {/* LEFT AREA: DOCUMENT VIEWER */}
+          {/* LEFT AREA: DOCUMENT VIEWER (50% desktop split so right comparison panel stays wide & legible) */}
           <div
             className={
               isTableFullWidth
                 ? "hidden"
-                : "lg:col-span-6 xl:col-span-7 h-[500px] lg:h-full flex flex-col min-h-0"
+                : "lg:col-span-6 xl:col-span-6 h-[500px] lg:h-full flex flex-col min-h-0"
             }
           >
             <ViewerErrorBoundary resetKey={`${batchId}-${currentDocCode}`}>
@@ -1227,12 +1227,12 @@ export default function MatchingDetailView({
             </ViewerErrorBoundary>
           </div>
 
-          {/* RIGHT AREA: COMPARISON PANEL */}
+          {/* RIGHT AREA: COMPARISON PANEL (50% desktop split) */}
           <div
             className={
               isTableFullWidth
                 ? "lg:col-span-12 xl:col-span-12 h-[600px] lg:h-full flex flex-col min-h-0"
-                : "lg:col-span-6 xl:col-span-5 h-[600px] lg:h-full flex flex-col min-h-0"
+                : "lg:col-span-6 xl:col-span-6 h-[600px] lg:h-full flex flex-col min-h-0"
             }
           >
             <ComparisonPanel
@@ -1295,14 +1295,14 @@ export default function MatchingDetailView({
                         </span>
                       </span>
                     ) : totalBatchMismatchRemaining > 0 ? (
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200/80 px-2.5 py-1 rounded-lg">
-                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                        <span>{totalBatchMismatchRemaining} field mismatch (siap Approve)</span>
+                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-700">
+                        <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                        <span>{totalBatchMismatchRemaining} mismatch</span>
                       </span>
                     ) : totalBatchFields > 0 ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2.5 py-1 rounded-lg">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
                         <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[2.5]" />
-                        <span>Semua {totalBatchFields} komponen tervalidasi</span>
+                        <span>Semua tervalidasi ({totalBatchFields})</span>
                       </span>
                     ) : null}
                   </div>

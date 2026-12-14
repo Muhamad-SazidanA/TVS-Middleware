@@ -112,27 +112,27 @@ const COMPARE_VERIFIABLE_COLS = new Set<string>([
 
 function getColumnWidthClass(fieldName: string, isExpanded: boolean): string {
   if (isExpanded) {
-    return "min-w-[96px] max-w-[180px]";
+    return "min-w-[112px] max-w-[204px]";
   }
   switch (fieldName) {
     case "Jumlah_Coil_Table":
-      return "w-[136px] min-w-[136px] max-w-[136px]";
+      return "w-[152px] min-w-[152px] max-w-[152px]";
     case "Gross_Weight":
     case "Net_Weight":
-      return "w-[140px] min-w-[140px] max-w-[140px]";
+      return "w-[156px] min-w-[156px] max-w-[156px]";
     case "Harga_Satuan":
     case "Nilai_Barang":
-      return "w-[122px] min-w-[122px] max-w-[122px]";
+      return "w-[136px] min-w-[136px] max-w-[136px]";
     case "Spesifikasi":
-      return "w-[118px] min-w-[118px] max-w-[118px]";
+      return "w-[136px] min-w-[136px] max-w-[136px]";
     case "No_SC":
     case "PO_Number":
-      return "w-[112px] min-w-[112px] max-w-[112px]";
+      return "w-[128px] min-w-[128px] max-w-[128px]";
     case "Ukuran_Barang":
     case "Nama_Komoditi":
-      return "w-[152px] min-w-[152px] max-w-[152px]";
+      return "w-[178px] min-w-[178px] max-w-[178px]";
     default:
-      return "w-[116px] min-w-[116px] max-w-[116px]";
+      return "w-[132px] min-w-[132px] max-w-[132px]";
   }
 }
 
@@ -810,22 +810,22 @@ export default function Stage1LineItemsTables({
             className="isolate rounded-xl border border-slate-200/90 bg-white shadow-xs overflow-hidden"
           >
             {/* Table Heading Bar */}
-            <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 border-b border-slate-200/80 bg-slate-50 flex-wrap">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span className="text-[11.5px] font-bold text-slate-900">{section.title}</span>
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-white border border-slate-200 text-slate-700">
+            <div className="flex items-center justify-between gap-2 px-3.5 py-2 border-b border-slate-200/80 bg-white flex-wrap">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-[13px] font-semibold text-slate-900">{section.title}</span>
+                <span className="px-1.5 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-700">
                   {section.docLabel}
                 </span>
-                <span className="text-[10.5px] text-slate-500 font-medium">
+                <span className="text-xs text-slate-400 font-medium">
                   ({section.rows.length})
                 </span>
                 <button
                   type="button"
                   onClick={() => handleJumpSectionStatus(section, displayedRows, "MATCH")}
                   disabled={visibleMatchedCount === 0}
-                  className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/80 transition-all ${
+                  className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70 transition-all ${
                     visibleMatchedCount > 0
-                      ? "cursor-pointer hover:bg-emerald-100 hover:border-emerald-300 active:scale-95"
+                      ? "cursor-pointer hover:bg-emerald-100 active:scale-95"
                       : "opacity-60 cursor-default"
                   }`}
                   title="Klik untuk melompati baris match secara berurutan"
@@ -839,9 +839,9 @@ export default function Stage1LineItemsTables({
                       handleJumpSectionStatus(section, displayedRows, "MISMATCH")
                     }
                     disabled={visibleMismatchedCount === 0}
-                    className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/80 transition-all ${
+                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/70 transition-all ${
                       visibleMismatchedCount > 0
-                        ? "cursor-pointer hover:bg-rose-100 hover:border-rose-300 active:scale-95"
+                        ? "cursor-pointer hover:bg-rose-100 active:scale-95"
                         : "opacity-60 cursor-default"
                     }`}
                     title="Klik untuk melompati baris mismatch secara berurutan"
@@ -978,7 +978,7 @@ export default function Stage1LineItemsTables({
               </button>
             </div>
 
-            {/* Per-table Scroll Container (shows 5 data rows + sticky header, remainder scrolled & synced across Table 1/2/3) */}
+            {/* Per-table Scroll Container (shows 5 legible 13px data rows + sticky header, remainder scrolled & synced across Table 1/2/3) */}
             <div
               ref={(el) => {
                 if (el) {
@@ -986,19 +986,19 @@ export default function Stage1LineItemsTables({
                 }
               }}
               data-stage1-scroll-id={section.id}
-              className="relative w-full max-w-full overflow-auto max-h-[182px] slim-scrollbar"
+              className="relative w-full max-w-full overflow-auto max-h-[228px] slim-scrollbar"
             >
               <table
-                className={`border-collapse text-left text-[11px] ${
+                className={`border-collapse text-left text-[13px] ${
                   isExpanded ? "w-full min-w-full" : "w-max min-w-full"
                 }`}
               >
-                <thead className="sticky top-0 z-20 bg-slate-50 border-b border-slate-200/90 shadow-2xs">
+                <thead className="sticky top-0 z-20 bg-slate-50/95 border-b border-slate-200/90">
                   <tr>
-                    <th className="sticky left-0 z-30 bg-slate-50 border-r border-slate-200/80 px-1.5 py-1.5 text-[10.5px] font-semibold text-slate-500 whitespace-nowrap w-[66px] min-w-[66px] max-w-[66px]">
+                    <th className="sticky left-0 z-30 bg-slate-50 border-r border-slate-200/80 px-2 py-2 text-xs font-semibold text-slate-500 whitespace-nowrap w-[72px] min-w-[72px] max-w-[72px]">
                       <div className="flex items-center justify-between gap-1">
                         <span>#</span>
-                        <span className="text-[9.5px] font-normal text-slate-400">
+                        <span className="text-[10.5px] font-normal text-slate-400">
                           St
                         </span>
                       </div>
@@ -1021,7 +1021,7 @@ export default function Stage1LineItemsTables({
                       return (
                         <th
                           key={col.key}
-                          className={`border-r border-slate-200/60 last:border-r-0 px-2 py-1.5 text-[10.5px] font-semibold text-slate-700 whitespace-nowrap bg-slate-50 ${getColumnWidthClass(
+                          className={`border-r border-slate-200/60 last:border-r-0 px-3 py-2 text-xs font-semibold text-slate-600 whitespace-nowrap bg-slate-50 ${getColumnWidthClass(
                             col.fieldName,
                             isExpanded
                           )}`}
@@ -1039,12 +1039,12 @@ export default function Stage1LineItemsTables({
                               />
                               <span className="truncate">{col.fieldName}</span>
                               {col.optional && (
-                                <span className="text-[9px] font-normal px-1 py-0.2 rounded bg-slate-200/70 text-slate-500">
+                                <span className="text-[10px] font-normal px-1 rounded bg-slate-200/60 text-slate-500">
                                   ops
                                 </span>
                               )}
                               {colMismatchCount > 0 && (
-                                <span className="text-[9.5px] font-bold px-1 rounded-full bg-rose-100 text-rose-700">
+                                <span className="text-[10.5px] font-semibold px-1.5 rounded-full bg-rose-50 text-rose-600">
                                   {colMismatchCount}
                                 </span>
                               )}
@@ -1177,7 +1177,7 @@ export default function Stage1LineItemsTables({
                             onClick={() =>
                               onSelectRow?.(row.rowId, section.docCode, row.page || 1)
                             }
-                            className={`sticky left-0 z-10 border-r border-slate-200/80 px-1.5 py-1 whitespace-nowrap cursor-pointer w-[66px] min-w-[66px] max-w-[66px] ${
+                            className={`sticky left-0 z-10 border-r border-slate-200/80 px-2 py-1.5 whitespace-nowrap cursor-pointer w-[72px] min-w-[72px] max-w-[72px] ${
                               isRowActive
                                 ? "bg-[#eff6ff]"
                                 : isRowMismatch
@@ -1187,7 +1187,7 @@ export default function Stage1LineItemsTables({
                           >
                             <div className="flex items-center justify-between gap-1">
                               <span
-                                className={`font-mono text-[11px] font-semibold ${
+                                className={`font-mono text-xs font-semibold ${
                                   isRowMismatch ? "text-rose-700" : "text-slate-600"
                                 }`}
                                 title={row.matchReason || "Baris item Stage 1"}
@@ -1339,7 +1339,7 @@ export default function Stage1LineItemsTables({
                                 )
                               }
                               onMouseLeave={() => setTooltip(null)}
-                              className="px-3 py-1.5 text-[11px] italic text-rose-700 bg-rose-50/40 cursor-pointer"
+                              className="px-3.5 py-2 text-xs italic text-rose-700 bg-rose-50/40 cursor-pointer"
                             >
                               Tidak ada pasangan baris di tabel {section.docLabel}
                             </td>
@@ -1421,38 +1421,38 @@ export default function Stage1LineItemsTables({
                                     )
                                   }
                                   onMouseLeave={() => setTooltip(null)}
-                                  className={`group/cell relative border-r border-slate-100 last:border-r-0 px-2 py-1 cursor-pointer transition-colors ${getColumnWidthClass(
+                                  className={`group/cell relative border-r border-slate-100 last:border-r-0 px-3 py-2 cursor-pointer transition-colors ${getColumnWidthClass(
                                     col.fieldName,
                                     isExpanded
                                   )} ${
                                     isSelected
                                       ? "ring-2 ring-inset ring-blue-500 bg-blue-50/40"
                                       : isCellMismatch
-                                      ? "bg-rose-50/75 text-rose-900"
+                                      ? "bg-rose-50/70 text-rose-900"
                                       : ""
                                   }`}
                                 >
-                                  <div className="flex items-center justify-between gap-1 min-w-0">
+                                  <div className="flex items-center justify-between gap-1.5 min-w-0">
                                     <span
-                                      className={`truncate font-mono text-[11px] ${
+                                      className={`truncate tabular-nums text-[13px] ${
                                         cellVal === "-"
-                                          ? "text-slate-300"
+                                          ? "text-slate-300 font-normal"
                                           : isCellMismatch
                                           ? "text-rose-900 font-semibold"
-                                          : "text-slate-800"
+                                          : "text-slate-800 font-medium"
                                       }`}
                                     >
                                       {cellVal}
                                     </span>
 
-                                    <div className="flex items-center gap-0.5 shrink-0">
+                                    <div className="flex items-center gap-1 shrink-0">
                                       {isManual && (
-                                        <span className="text-[8.5px] font-semibold px-1 rounded bg-amber-50 text-amber-700 border border-amber-200">
+                                        <span className="text-[9.5px] font-medium px-1 rounded bg-amber-50 text-amber-700">
                                           edit
                                         </span>
                                       )}
                                       {!isManual && isDataAction && (
-                                        <span className="text-[8.5px] font-semibold px-1 rounded bg-teal-50 text-teal-700 border border-teal-200">
+                                        <span className="text-[9.5px] font-medium px-1 rounded bg-teal-50 text-teal-700">
                                           DA
                                         </span>
                                       )}
@@ -1580,32 +1580,32 @@ export default function Stage1LineItemsTables({
       {/* Honest notice when B/L table is empty — kept in slot #3 below Table 1 & Table 2 */}
       {emptyBlSummaryRow && (!activeDocFilter || activeDocFilter === "BL") && (
         <div
-          className={`rounded-xl border px-3.5 py-2.5 text-xs transition-all ${
+          className={`rounded-xl border px-4 py-3 text-[13px] transition-all bg-white ${
             emptyBlSummaryRow.status === "MATCH"
-              ? "border-emerald-200 bg-emerald-50/60 text-emerald-900"
-              : "border-rose-200 bg-rose-50/80 text-rose-900"
+              ? "border-emerald-200 border-l-[3px] border-l-emerald-500 text-slate-800"
+              : "border-rose-200 border-l-[3px] border-l-rose-500 text-slate-800"
           }`}
         >
-          <div className="flex items-start justify-between gap-2.5 flex-wrap">
+          <div className="flex items-start justify-between gap-3 flex-wrap">
             <div className="min-w-0 flex-1 space-y-1">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-semibold text-slate-900">
+                <span className="font-semibold text-[13.5px] text-slate-900">
                   Table 3 · B/L (0 baris terekstrak)
                 </span>
                 <span
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold border ${
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
                     emptyBlSummaryRow.status === "MATCH"
-                      ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                      : "bg-rose-100 text-rose-800 border-rose-200"
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      : "bg-rose-50 text-rose-700 border-rose-200"
                   }`}
                 >
                   {emptyBlSummaryRow.status === "MATCH" ? "Match" : "Mismatch"}
                 </span>
               </div>
-              <p className="text-[11px] leading-snug opacity-90">
+              <p className="text-xs leading-snug text-slate-600">
                 {emptyBlSummaryRow.matchReason}
               </p>
-              <p className="text-[10.5px] text-slate-600 font-mono">
+              <p className="text-xs text-slate-500 tabular-nums">
                 Akumulasi {emptyBlSummaryRow.sourceRowCount} baris Inv/PL: Qty Coil{" "}
                 {emptyBlSummaryRow.aggregated.jumlahCoil} • Gross Weight{" "}
                 {emptyBlSummaryRow.aggregated.grossWeight}
