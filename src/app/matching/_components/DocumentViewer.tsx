@@ -1010,15 +1010,15 @@ export default function DocumentViewer({
 
   return (
     <div className={`flex flex-col h-full bg-slate-50/70 rounded-2xl border border-slate-200/90 overflow-hidden shadow-xs ${className}`}>
-      {/* Top Viewer Controls Bar (Unified, Seamless & Clean) */}
-      <div className="bg-white border-b border-slate-200/80 px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
-        {/* Left: Back Button + Active Doc Label */}
-        <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+      {/* Top Viewer Controls Bar (Strictly Single-Row, Unified & Clean) */}
+      <div className="bg-white border-b border-slate-200/80 px-2.5 py-1.5 flex flex-nowrap items-center justify-between gap-1.5 shrink-0 overflow-x-auto no-scrollbar">
+        {/* Left: Back Button + Active Doc Label + Compact Flag */}
+        <div className="flex flex-nowrap items-center gap-1.5 min-w-0 shrink-0">
           {onBack && (
             <button
               type="button"
               onClick={onBack}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200/70 active:bg-slate-200 text-slate-700 hover:text-slate-900 rounded-lg text-xs font-medium transition-colors cursor-pointer select-none shrink-0"
+              className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 hover:bg-slate-200/70 active:bg-slate-200 text-slate-700 hover:text-slate-900 rounded-lg text-xs font-medium transition-colors cursor-pointer select-none whitespace-nowrap shrink-0"
               title="Kembali ke daftar file"
             >
               <ArrowLeft className="w-3.5 h-3.5 text-slate-500 shrink-0" />
@@ -1027,8 +1027,8 @@ export default function DocumentViewer({
           )}
           {activeDoc && (
             <span
-              className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100/80 text-slate-800 border border-slate-200/80 whitespace-nowrap shrink-0"
-              title={activeDoc.fileName}
+              className="inline-flex items-center px-2 py-1 rounded-lg text-xs font-semibold bg-slate-100/80 text-slate-800 border border-slate-200/80 whitespace-nowrap shrink-0"
+              title={`${activeDoc.name || activeDoc.code} • ${activeDoc.fileName}`}
             >
               {activeDoc.name || activeDoc.code}
             </span>
@@ -1036,6 +1036,7 @@ export default function DocumentViewer({
           {activeDoc &&
             activeDoc.id > 0 &&
             normalizeDocCode(activeDoc.code) &&
+            onFlagDocument &&
             (() => {
               const sentReport = latestReportByDetailId?.[activeDoc.id];
               const reportedDate =
@@ -1043,35 +1044,29 @@ export default function DocumentViewer({
                   ? formatReportShortDate(sentReport.sentAt || sentReport.createdAt)
                   : "";
               return (
-                <>
+                <button
+                  type="button"
+                  onClick={() => onFlagDocument(activeDoc.id, activeDoc.code)}
+                  className="relative inline-flex items-center justify-center p-1.5 rounded-lg bg-white border border-rose-200 text-rose-600 hover:bg-rose-50 hover:text-rose-700 transition-colors cursor-pointer shrink-0"
+                  title={
+                    reportedDate
+                      ? `Reported • ${reportedDate} (${sentReport?.recipientEmail}) — Klik untuk Report lagi`
+                      : "Laporkan kesalahan / mismatch dokumen ini ke Vendor"
+                  }
+                  aria-label={`Report ${activeDoc.code} ke Vendor`}
+                >
+                  <Flag className="w-3.5 h-3.5" />
                   {reportedDate && (
-                    <span
-                      className="inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap shrink-0"
-                      title={`Terakhir dikirim ke ${sentReport?.recipientEmail}`}
-                    >
-                      Reported &bull; {reportedDate}
-                    </span>
+                    <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 ring-1 ring-white" />
                   )}
-                  {onFlagDocument && (
-                    <button
-                      type="button"
-                      onClick={() => onFlagDocument(activeDoc.id, activeDoc.code)}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium bg-white border border-rose-200 text-rose-600 hover:bg-rose-50 hover:text-rose-700 transition-colors cursor-pointer shrink-0"
-                      title="Laporkan kesalahan / mismatch dokumen ini ke Vendor"
-                      aria-label={`Report ${activeDoc.code} ke Vendor`}
-                    >
-                      <Flag className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Report</span>
-                    </button>
-                  )}
-                </>
+                </button>
               );
             })()}
           {activeHeaderFieldLabel && (
             <button
               type="button"
               onClick={handleClearFocus}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 transition-colors cursor-pointer min-w-0 max-w-[190px] shrink"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 transition-colors cursor-pointer min-w-0 max-w-[140px] shrink"
               title={`Fokus aktif: ${activeHeaderFieldLabel} — klik untuk tutup bounding box & Fit halaman`}
             >
               <span className="truncate">{activeHeaderFieldLabel}</span>
@@ -1080,21 +1075,22 @@ export default function DocumentViewer({
           )}
         </div>
 
-        {/* Right: Streamlined Toolbar Controls */}
-        <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+        {/* Right: Streamlined Single-Row Toolbar Controls */}
+        <div className="flex flex-nowrap items-center gap-1.5 shrink-0">
           {/* Tampilkan grid toggle */}
           <button
             type="button"
             onClick={() => setShowGrid((prev) => !prev)}
-            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition-colors cursor-pointer select-none ${
+            className={`px-2 py-1 rounded-lg text-xs font-medium border flex items-center gap-1 transition-colors cursor-pointer select-none whitespace-nowrap shrink-0 ${
               showGrid
                 ? "bg-blue-50 text-blue-700 border-blue-200 font-semibold"
                 : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50 hover:text-slate-900"
             }`}
             title="Tampilkan seluruh bounding box field pada halaman ini"
           >
-            <Grid className="w-3.5 h-3.5 text-slate-500" />
-            <span>Tampilkan grid</span>
+            <Grid className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            <span className="hidden 2xl:inline">Tampilkan grid</span>
+            <span className="2xl:hidden">Grid</span>
           </button>
 
           {/* Rotate Button */}
