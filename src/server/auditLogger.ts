@@ -2,7 +2,12 @@ import { db } from "~/server/db";
 import { auth } from "~/server/auth";
 
 export type AuditAction = "CREATE" | "UPDATE" | "DELETE" | "OVERRIDE";
-export type AuditCategory = "DATA_ACTION" | "EQUIVALENCY" | "BATCH_DATA" | "SYSTEM_SETTING";
+export type AuditCategory =
+  | "DATA_ACTION"
+  | "EQUIVALENCY"
+  | "BATCH_DATA"
+  | "SYSTEM_SETTING"
+  | "VENDOR_MASTER";
 
 export interface LogAuditParams {
   action: AuditAction;

@@ -1,4 +1,4 @@
-"use client";
+  "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
 import ToastNotification, {
@@ -7,6 +7,7 @@ import ToastNotification, {
 import WorkflowBuilder from "./_components/WorkflowBuilder";
 import EquivalencyManager from "./_components/EquivalencyManager";
 import AuditLogViewer from "./_components/AuditLogViewer";
+import VendorManager from "./_components/VendorManager";
 
 interface ModelConfig {
   name: string;
@@ -16,7 +17,7 @@ interface ModelConfig {
 }
 
 export default function ManageSystemPage() {
-  const [activeTab, setActiveTab] = useState<"workflow" | "equivalency" | "audit" | "models">("workflow");
+  const [activeTab, setActiveTab] = useState<"workflow" | "equivalency" | "vendors" | "audit" | "models">("workflow");
   const [apiKey, setApiKey] = useState("");
   const [showApiKey, setShowApiKey] = useState(false);
   const [models, setModels] = useState<ModelConfig[]>([]);
@@ -103,9 +104,10 @@ export default function ManageSystemPage() {
     }
   };
 
-  const tabs: { id: "workflow" | "equivalency" | "audit" | "models"; label: string }[] = [
+  const tabs: { id: "workflow" | "equivalency" | "vendors" | "audit" | "models"; label: string }[] = [
     { id: "workflow", label: "Data Actions" },
     { id: "equivalency", label: "Kamus Ekuivalensi" },
+    { id: "vendors", label: "Vendor & Email" },
     { id: "audit", label: "Riwayat & Audit Log" },
     { id: "models", label: "Model OCR & API" },
   ];
@@ -149,6 +151,8 @@ export default function ManageSystemPage() {
         {activeTab === "workflow" && <WorkflowBuilder />}
 
         {activeTab === "equivalency" && <EquivalencyManager />}
+
+        {activeTab === "vendors" && <VendorManager />}
 
         {activeTab === "audit" && <AuditLogViewer />}
 

@@ -408,6 +408,25 @@ export async function DELETE(req: Request) {
       return NextResponse.json({ error: "Array of batch IDs required" }, { status: 400 });
     }
 
+    // Prevent bulk deleting batches that have VendorReport audit history (onDelete: Restrict)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const blockedReports = await (db as any).vendorReport.findMany({
+      where: { batchId: { in: ids } },
+      select: { batchId: true },
+      distinct: ["batchId"],
+    });
+    if (Array.isArray(blockedReports) && blockedReports.length > 0) {
+      const blockedIds = blockedReports.map((r: { batchId: string }) => r.batchId).join(", ");
+      return NextResponse.json(
+        {
+          error: `Batch (${blockedIds}) tidak dapat dihapus karena dokumen di dalamnya sudah pernah di-report ke vendor (jejak audit).`,
+          code: "VENDOR_REPORT_EXISTS",
+          blockedBatchIds: blockedReports.map((r: { batchId: string }) => r.batchId),
+        },
+        { status: 409 }
+      );
+    }
+
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const deleteResult = await (db as any).batch.deleteMany({
       where: {
@@ -423,6 +442,17 @@ export async function DELETE(req: Request) {
       deletedCount: deleteResult.count,
     });
   } catch (error: unknown) {
+    const prismaCode = (error as { code?: string })?.code;
+    if (prismaCode === "P2003") {
+      return NextResponse.json(
+        {
+          error:
+            "Salah satu batch yang dipilih tidak dapat dihapus karena sudah pernah di-report ke vendor (jejak audit).",
+          code: "VENDOR_REPORT_EXISTS",
+        },
+        { status: 409 }
+      );
+    }
     console.error("Error in DELETE /api/batches:", error);
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Gagal menghapus batch dari database" },

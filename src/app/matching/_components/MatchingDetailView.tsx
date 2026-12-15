@@ -21,7 +21,14 @@ import ToastNotification, {
 } from "@/app/_components/ui/ToastNotification";
 import ComparisonPanel from "./ComparisonPanel";
 import BatchDocumentsModal from "./BatchDocumentsModal";
+import VendorReportModal from "./VendorReportModal";
 import ConfirmDialog from "@/app/_components/ui/ConfirmDialog";
+import {
+  buildAllDocCandidateItems,
+  buildAllDocMismatches,
+  type VendorReportRecord,
+} from "~/lib/vendorReportUiHelpers";
+import type { ReportedItemInput } from "~/lib/vendorReportTemplates";
 import { resolveStage1Kuncian } from "~/utils/stageLocks";
 import {
   ComparisonPanelSkeleton,
@@ -168,6 +175,14 @@ export default function MatchingDetailView({
   const [rollbackNote, setRollbackNote] = useState<string>("");
   const [isRollingBack, setIsRollingBack] = useState<boolean>(false);
   const [docsModalOpen, setDocsModalOpen] = useState<boolean>(false);
+  const [vendorReports, setVendorReports] = useState<VendorReportRecord[]>([]);
+  const [reportModalTarget, setReportModalTarget] = useState<{
+    detailId: number;
+    docCode: string;
+    docLabel: string;
+    initialItems: ReportedItemInput[];
+  } | null>(null);
+  const [retryingReportId, setRetryingReportId] = useState<string | null>(null);
   const { toast, showToast, dismissToast } = useToastState();
 
   // Non-blocking background OCR tracking state
@@ -307,6 +322,20 @@ export default function MatchingDetailView({
     }
   }, []);
 
+  const loadVendorReports = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/batches/${batchId}/vendor-reports`, { cache: "no-store" });
+      if (res.ok) {
+        const d = await res.json();
+        if (d.success && Array.isArray(d.reports)) {
+          setVendorReports(d.reports as VendorReportRecord[]);
+        }
+      }
+    } catch (err) {
+      console.warn("Vendor reports fetch error:", err);
+    }
+  }, [batchId]);
+
   const loadDataActions = useCallback(async () => {
     try {
       const res = await fetch("/api/data-actions", { cache: "no-store" });
@@ -334,6 +363,7 @@ export default function MatchingDetailView({
         loadBatch(true),
         loadEquivalencies(),
         loadDataActions(),
+        loadVendorReports(),
       ]);
       setReadyOcrUpdate(null);
       setDismissedPendingSig(null);
@@ -346,7 +376,7 @@ export default function MatchingDetailView({
     } finally {
       setIsRefreshingInPlace(false);
     }
-  }, [isRefreshingInPlace, loadBatch, loadEquivalencies, loadDataActions, onStatusUpdate, batchId, showToast]);
+  }, [isRefreshingInPlace, loadBatch, loadEquivalencies, loadDataActions, loadVendorReports, onStatusUpdate, batchId, showToast]);
 
   const ocrBannerItem: ToastItem | null = useMemo(() => {
     if (readyOcrUpdate) {
@@ -398,8 +428,9 @@ export default function MatchingDetailView({
       loadBatch();
       loadEquivalencies();
       loadDataActions();
+      loadVendorReports();
     }
-  }, [batchId, loadBatch, loadEquivalencies, loadDataActions]);
+  }, [batchId, loadBatch, loadEquivalencies, loadDataActions, loadVendorReports]);
 
   // Lock background scroll when detail view is active
   useEffect(() => {
@@ -723,6 +754,64 @@ export default function MatchingDetailView({
   const isBatchPendingLocked = workflowStatus === "Pending";
 
   const isDetailReadOnly = isBatchApproved || isBatchExported || isBatchPendingLocked;
+
+  const latestReportByDetailId = useMemo<Record<number, VendorReportRecord>>(() => {
+    const map: Record<number, VendorReportRecord> = {};
+    for (const rep of vendorReports) {
+      if (rep.status !== "SENT") continue;
+      if (!map[rep.detailId]) {
+        map[rep.detailId] = rep;
+      }
+    }
+    return map;
+  }, [vendorReports]);
+
+  const handleOpenReportFromViewer = useCallback(
+    (detailId: number, docCode: string) => {
+      const stage1Code = normalizeStage1DocCode(docCode) || "Invoice";
+      const items = isStage1Mode
+        ? buildAllDocMismatches({
+            docCode: stage1Code,
+            stage1Rows,
+            stage1ItemRows,
+            stage1BlSummaryRows,
+            stage1Kuncian,
+          })
+        : [];
+      setReportModalTarget({
+        detailId,
+        docCode: stage1Code,
+        docLabel: STAGE1_DOC_LABELS[stage1Code] || docCode,
+        initialItems: items,
+      });
+    },
+    [isStage1Mode, stage1Rows, stage1ItemRows, stage1BlSummaryRows, stage1Kuncian]
+  );
+
+  const handleRetryVendorReportFromLog = useCallback(
+    async (reportId: string) => {
+      if (retryingReportId) return;
+      setRetryingReportId(reportId);
+      try {
+        const res = await fetch(`/api/vendor-reports/${encodeURIComponent(reportId)}/retry`, {
+          method: "POST",
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast(data?.error || "Gagal mengirim ulang report ke vendor.", "error");
+          await loadVendorReports();
+          return;
+        }
+        showToast("Retry report berhasil dikirim ke vendor.", "success");
+        await Promise.all([loadVendorReports(), loadBatch(true)]);
+      } catch {
+        showToast("Terjadi kesalahan jaringan saat retry report.", "error");
+      } finally {
+        setRetryingReportId(null);
+      }
+    },
+    [retryingReportId, showToast, loadVendorReports, loadBatch]
+  );
 
   const totalBatchFields = useMemo(() => {
     if (isStage1Mode) {
@@ -1221,6 +1310,8 @@ export default function MatchingDetailView({
                 onSelectField={setActiveFieldId}
                 targetPage={viewerTargetPage}
                 onBack={onClose}
+                latestReportByDetailId={latestReportByDetailId}
+                onFlagDocument={handleOpenReportFromViewer}
                 className="h-full"
               />
             </ViewerErrorBoundary>
@@ -1271,6 +1362,19 @@ export default function MatchingDetailView({
               isRefreshingDetail={isRefreshingInPlace}
               onNotify={(msg, type) => showToast(msg, type || "info")}
               batchChangeLogs={batchChangeLogs}
+              vendorReports={vendorReports}
+              latestReportByDetailId={latestReportByDetailId}
+              onOpenVendorReport={({ detailId, docCode, items }) => {
+                const s1 = normalizeStage1DocCode(docCode);
+                setReportModalTarget({
+                  detailId,
+                  docCode: s1 || docCode,
+                  docLabel: (s1 && STAGE1_DOC_LABELS[s1]) || docCode,
+                  initialItems: items,
+                });
+              }}
+              onRetryVendorReport={handleRetryVendorReportFromLog}
+              retryingReportId={retryingReportId}
               workflowStatus={workflowStatus}
               isReadOnly={isDetailReadOnly}
               className="h-full"
@@ -1450,6 +1554,7 @@ export default function MatchingDetailView({
         onClose={() => setDocsModalOpen(false)}
         onDocumentsChanged={(_id, newStatus) => {
           onStatusUpdate?.(batchId, newStatus || "PROSES");
+          void Promise.all([loadBatch(true), loadVendorReports()]);
         }}
         onReturnToTable={() => {
           setDocsModalOpen(false);
@@ -1538,6 +1643,31 @@ export default function MatchingDetailView({
       />
 
       {/* Non-blocking Top-Right Light Toast & OCR Refresh Notifications */}
+      <VendorReportModal
+        isOpen={Boolean(reportModalTarget)}
+        batchId={batchId}
+        detailId={reportModalTarget?.detailId ?? null}
+        docLabel={reportModalTarget?.docLabel}
+        initialItems={reportModalTarget?.initialItems ?? []}
+        availableItems={
+          reportModalTarget && isStage1Mode
+            ? buildAllDocCandidateItems({
+                docCode: (normalizeStage1DocCode(reportModalTarget.docCode) ||
+                  "Invoice") as Stage1DocCode,
+                stage1Rows,
+                stage1ItemRows,
+                stage1BlSummaryRows,
+                stage1Kuncian,
+              })
+            : []
+        }
+        onClose={() => setReportModalTarget(null)}
+        onReportSuccess={() => {
+          void Promise.all([loadVendorReports(), loadBatch(true)]);
+        }}
+        onNotify={(msg, type) => showToast(msg, type || "info")}
+      />
+
       <ToastNotification
         items={[ocrBannerItem, toast]}
         onClose={(id) => {

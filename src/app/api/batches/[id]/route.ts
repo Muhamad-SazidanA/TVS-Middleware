@@ -340,6 +340,23 @@ export async function DELETE(
   try {
     const { id } = await params;
 
+    // Prevent deleting batches that already have VendorReport audit records (onDelete: Restrict)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const existingReport = await (db as any).vendorReport.findFirst({
+      where: { batchId: id },
+      select: { id: true },
+    });
+    if (existingReport) {
+      return NextResponse.json(
+        {
+          error:
+            "Batch ini tidak dapat dihapus karena terdapat dokumen yang sudah pernah di-report ke vendor (jejak audit).",
+          code: "VENDOR_REPORT_EXISTS",
+        },
+        { status: 409 }
+      );
+    }
+
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     await (db as any).batch.delete({
       where: { id },
@@ -350,6 +367,17 @@ export async function DELETE(
       message: `Batch #${id} berhasil dihapus dari database`,
     });
   } catch (error: unknown) {
+    const prismaCode = (error as { code?: string })?.code;
+    if (prismaCode === "P2003") {
+      return NextResponse.json(
+        {
+          error:
+            "Batch ini tidak dapat dihapus karena masih terkait riwayat report ke vendor (jejak audit).",
+          code: "VENDOR_REPORT_EXISTS",
+        },
+        { status: 409 }
+      );
+    }
     console.error("Error deleting single batch:", error);
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Gagal menghapus batch dari database" },

@@ -212,12 +212,36 @@ export async function POST(
 
     let savedDetail = null;
     if (isReplace && existingTarget) {
-      // Remove previous orphaned PDF on disk if replaced by a differently named file
+      // Keep any PDF files referenced by VendorReport snapshots intact on disk
+      // while still updating DetailBatch.isi.fileUrl to the newly uploaded PDF.
+      const cleanupProtectedUrls = new Set<string>(otherReferencedUrls);
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const existingReports = await (db as any).vendorReport.findMany({
+          where: { batchId },
+          select: { attachmentPath: true },
+        });
+        const expectedSegment = `${batchId}/`;
+        for (const rep of existingReports || []) {
+          const rawPath = String(rep?.attachmentPath || "").replace(/\\/g, "/");
+          const idx = rawPath.lastIndexOf(expectedSegment);
+          if (idx >= 0) {
+            const fileNamePart = rawPath.slice(idx + expectedSegment.length);
+            if (fileNamePart && !fileNamePart.includes("/")) {
+              cleanupProtectedUrls.add(`/uploads/${batchId}/${encodeURIComponent(fileNamePart)}`);
+            }
+          }
+        }
+      } catch {
+        // Ignore if table not yet pushed
+      }
+
+      // Remove previous orphaned PDF on disk only if not referenced by other details or report snapshots
       if (prevMeta.fileUrl && prevMeta.fileUrl !== fileUrl) {
         await cleanupOrphanBatchPdf(
           batchId,
           prevMeta.fileUrl,
-          otherReferencedUrls
+          cleanupProtectedUrls
         );
       }
 

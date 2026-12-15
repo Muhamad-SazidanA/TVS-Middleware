@@ -20,7 +20,20 @@ import {
   ChevronDown,
   RefreshCw,
   KeyRound,
+  Flag,
+  RotateCcw,
+  Mail,
 } from "lucide-react";
+import { normalizeDocCode } from "~/lib/vendorReportConstants";
+import {
+  buildAllDocMismatches,
+  buildSingleFieldMismatchItem,
+  buildSpreadsheetRowMismatchItems,
+  formatReportShortDate,
+  pickTargetDocForStage1FieldRow,
+  type VendorReportRecord,
+} from "~/lib/vendorReportUiHelpers";
+import type { ReportedItemInput } from "~/lib/vendorReportTemplates";
 import type {
   BatchDocumentModel,
   ChangeEventCategory,
@@ -146,6 +159,15 @@ export interface ComparisonPanelProps {
   isRefreshingDetail?: boolean;
   onNotify?: (message: string, type?: "success" | "info" | "warning" | "error") => void;
   batchChangeLogs?: FieldChangeEvent[];
+  vendorReports?: VendorReportRecord[];
+  latestReportByDetailId?: Record<number, VendorReportRecord>;
+  onOpenVendorReport?: (params: {
+    detailId: number;
+    docCode: string;
+    items: ReportedItemInput[];
+  }) => void;
+  onRetryVendorReport?: (reportId: string) => Promise<void> | void;
+  retryingReportId?: string | null;
   workflowStatus?: "Pending" | "Pending Validation" | "Approved" | "Exported" | "Failed";
   isReadOnly?: boolean;
   footer?: React.ReactNode;
@@ -183,6 +205,11 @@ export default function ComparisonPanel({
   isRefreshingDetail = false,
   onNotify,
   batchChangeLogs = [],
+  vendorReports = [],
+  latestReportByDetailId = {},
+  onOpenVendorReport,
+  onRetryVendorReport,
+  retryingReportId = null,
   workflowStatus = "Pending Validation",
   isReadOnly = false,
   footer,
@@ -190,6 +217,7 @@ export default function ComparisonPanel({
 }: ComparisonPanelProps) {
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [historyModalOpen, setHistoryModalOpen] = useState<boolean>(false);
+  const [historyModalTab, setHistoryModalTab] = useState<"audit" | "vendor_reports">("audit");
   const [expandedHistoryMap, setExpandedHistoryMap] = useState<Record<string, boolean>>({});
   const defaultDoc =
     activeDocCode && activeDocCode.toUpperCase() !== "PIB"
@@ -1533,6 +1561,70 @@ export default function ComparisonPanel({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {(() => {
+              const targetDocCodeForReport =
+                activeStage1DocCode ||
+                (normalizeDocCode(currentLoadedDoc?.code) ? currentLoadedDoc.code : null);
+              const matchedDocForReport =
+                (targetDocCodeForReport
+                  ? groups.find(
+                      (g) => g.docCode.toUpperCase() === targetDocCodeForReport.toUpperCase()
+                    )?.supportingDoc
+                  : null) ||
+                (currentLoadedDoc && normalizeDocCode(currentLoadedDoc.code)
+                  ? currentLoadedDoc
+                  : null) ||
+                groups.find((g) => Boolean(normalizeDocCode(g.docCode)) && g.supportingDoc.id > 0)
+                  ?.supportingDoc;
+              if (!matchedDocForReport || matchedDocForReport.id <= 0) return null;
+              const sentReport = latestReportByDetailId?.[matchedDocForReport.id];
+              const reportedDate =
+                sentReport?.status === "SENT"
+                  ? formatReportShortDate(sentReport.sentAt || sentReport.createdAt)
+                  : "";
+              const stage1TargetCode = (normalizeStage1DocCode(matchedDocForReport.code) ||
+                "Invoice") as Stage1DocCode;
+              const reportItems = isStage1Mode
+                ? buildAllDocMismatches({
+                    docCode: stage1TargetCode,
+                    stage1Rows,
+                    stage1ItemRows,
+                    stage1BlSummaryRows,
+                    stage1Kuncian,
+                  })
+                : [];
+
+              return (
+                <>
+                  {reportedDate && (
+                    <span
+                      className="inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap"
+                      title={`Terakhir dilaporkan ke ${sentReport?.recipientEmail}`}
+                    >
+                      Reported &bull; {reportedDate}
+                    </span>
+                  )}
+                  {onOpenVendorReport && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenVendorReport({
+                          detailId: matchedDocForReport.id,
+                          docCode: matchedDocForReport.code,
+                          items: reportItems,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-rose-600 hover:text-rose-700 bg-white hover:bg-rose-50 border border-rose-200 transition-colors cursor-pointer shrink-0"
+                      title={`Laporkan mismatch ${matchedDocForReport.name || matchedDocForReport.code} ke Vendor`}
+                      aria-label={`Report ${matchedDocForReport.code} ke Vendor`}
+                    >
+                      <Flag className="w-3.5 h-3.5" />
+                      <span className="hidden xl:inline">Report</span>
+                    </button>
+                  )}
+                </>
+              );
+            })()}
             {!isReadOnly && (
               <button
                 type="button"
@@ -1557,6 +1649,56 @@ export default function ComparisonPanel({
                 <span>Catatan</span>
               </button>
             )}
+            {(() => {
+              const cardTargetDoc = pickTargetDocForStage1FieldRow(row, activeStage1DocCode);
+              const targetCell = row.cells[cardTargetDoc];
+              const cardDetailId =
+                targetCell?.docPresent && targetCell.detailId > 0 ? targetCell.detailId : 0;
+              const cardReport = cardDetailId > 0 ? latestReportByDetailId?.[cardDetailId] : undefined;
+              const fieldLabelKey = (row.label || row.fieldName || "").toLowerCase();
+              const fieldWasReported =
+                cardReport?.status === "SENT" &&
+                Array.isArray(cardReport.reportedItemsJson) &&
+                cardReport.reportedItemsJson.some(
+                  (it) =>
+                    String(it.field || "").toLowerCase() === fieldLabelKey ||
+                    String(it.field || "").toLowerCase() === (row.fieldName || "").toLowerCase()
+                );
+              const reportedDate =
+                fieldWasReported && cardReport
+                  ? formatReportShortDate(cardReport.sentAt || cardReport.createdAt)
+                  : "";
+              return (
+                <>
+                  {reportedDate && (
+                    <span
+                      className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap"
+                      title={`Reported ke ${cardReport?.recipientEmail}`}
+                    >
+                      Reported &bull; {reportedDate}
+                    </span>
+                  )}
+                  {isMismatch && onOpenVendorReport && cardDetailId > 0 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenVendorReport({
+                          detailId: cardDetailId,
+                          docCode: cardTargetDoc,
+                          items: [buildSingleFieldMismatchItem(row, cardTargetDoc, stage1Kuncian)],
+                        });
+                      }}
+                      className="p-1 rounded-md text-rose-500 hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
+                      title={`Report mismatch ${displayTitle} ke Vendor`}
+                      aria-label={`Report mismatch ${displayTitle} ke Vendor`}
+                    >
+                      <Flag className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </>
+              );
+            })()}
             {renderFieldStatusBadge(
               row.status,
               row.isManualConfirmed,
@@ -1721,7 +1863,10 @@ export default function ComparisonPanel({
             {batchChangeLogs.length > 0 && (
               <button
                 type="button"
-                onClick={() => setHistoryModalOpen(true)}
+                onClick={() => {
+                  setHistoryModalTab("audit");
+                  setHistoryModalOpen(true);
+                }}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200/80 transition-colors cursor-pointer shrink-0"
                 title="Lihat seluruh log perubahan batch (Data Action, Kamus, Edit, Setujui)"
               >
@@ -1729,6 +1874,18 @@ export default function ComparisonPanel({
                 <span>Log ({batchChangeLogs.length})</span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => {
+                setHistoryModalTab("vendor_reports");
+                setHistoryModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200/80 transition-colors cursor-pointer shrink-0"
+              title="Lihat riwayat pengiriman email Report ke Vendor"
+            >
+              <Mail className="w-3.5 h-3.5 text-slate-400" />
+              <span>Vendor Reports ({vendorReports.length})</span>
+            </button>
             {onManageDocuments && !isReadOnly && (
               <button
                 type="button"
@@ -2113,6 +2270,21 @@ export default function ComparisonPanel({
                           onNavigateToDoc?.(docCode, page || 1);
                         }}
                         onToggleManualMatch={submitManualMatchToggle}
+                        onFlagRow={
+                          onOpenVendorReport
+                            ? ({ detailId, docCode, row }) => {
+                                onOpenVendorReport({
+                                  detailId,
+                                  docCode,
+                                  items: buildSpreadsheetRowMismatchItems(
+                                    row,
+                                    stage1ItemRows,
+                                    stage1BlSummaryRows
+                                  ),
+                                });
+                              }
+                            : undefined
+                        }
                         onOpenCellEdit={(cellParams) => {
                           if (isReadOnly || !cellParams.detailId) return;
                           setEditingField({
@@ -2714,10 +2886,10 @@ export default function ComparisonPanel({
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100">
               <div>
                 <h4 className="font-bold text-sm text-slate-900">
-                  Log Lengkap Perubahan Batch #{batchId}
+                  Log &amp; Vendor Reports Batch #{batchId}
                 </h4>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Menampilkan seluruh Data Action, Kamus Ekuivalensi, Edit Nilai, dan Setujui (Satuan/All/Berkas).
+                  Riwayat perubahan dokumen dan laporan email yang dikirim ke vendor
                 </p>
               </div>
               <button
@@ -2729,8 +2901,119 @@ export default function ComparisonPanel({
               </button>
             </div>
 
+            <div className="px-5 pt-2 border-b border-slate-100 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setHistoryModalTab("audit")}
+                className={`px-3 py-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
+                  historyModalTab === "audit"
+                    ? "border-blue-600 text-blue-700"
+                    : "border-transparent text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                Riwayat Perubahan ({batchChangeLogs.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setHistoryModalTab("vendor_reports")}
+                className={`px-3 py-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
+                  historyModalTab === "vendor_reports"
+                    ? "border-blue-600 text-blue-700"
+                    : "border-transparent text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                Vendor Reports ({vendorReports.length})
+              </button>
+            </div>
+
             <div className="flex-1 overflow-y-auto p-4 space-y-2">
-              {batchChangeLogs.length === 0 ? (
+              {historyModalTab === "vendor_reports" ? (
+                vendorReports.length === 0 ? (
+                  <div className="py-10 text-center text-xs text-slate-400">
+                    Belum ada laporan email ke vendor pada batch ini.
+                  </div>
+                ) : (
+                  vendorReports.map((rep) => {
+                    const isFailed = rep.status === "FAILED";
+                    const isSent = rep.status === "SENT";
+                    return (
+                      <div
+                        key={rep.id}
+                        className="p-3.5 rounded-xl border border-slate-200/90 bg-slate-50/50 space-y-1.5 text-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                                isSent
+                                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                  : isFailed
+                                  ? "bg-rose-50 text-rose-700 border-rose-200"
+                                  : "bg-blue-50 text-blue-700 border-blue-200"
+                              }`}
+                            >
+                              {rep.status}
+                            </span>
+                            <span className="font-semibold text-slate-900">{rep.docCode}</span>
+                            {rep.vendor?.name && (
+                              <span className="text-slate-600 font-medium">&bull; {rep.vendor.name}</span>
+                            )}
+                          </div>
+                          <span className="text-[10.5px] text-slate-400 shrink-0">
+                            {rep.sentByName} &bull;{" "}
+                            {formatNoteDate(rep.sentAt || rep.createdAt)}
+                          </span>
+                        </div>
+
+                        <div className="text-[11.5px] font-semibold text-slate-800">
+                          {rep.subject}
+                        </div>
+                        <div className="text-[11px] text-slate-600 flex flex-wrap gap-x-4 gap-y-0.5">
+                          <span>
+                            To: <strong className="font-medium text-slate-800">{rep.recipientEmail}</strong>
+                          </span>
+                          <span>
+                            Lampiran: <strong className="font-medium text-slate-800">{rep.attachmentFileName}</strong>
+                          </span>
+                          <span>
+                            Item dilaporkan:{" "}
+                            <strong className="font-medium text-slate-800">
+                              {Array.isArray(rep.reportedItemsJson) ? rep.reportedItemsJson.length : 0}
+                            </strong>
+                          </span>
+                        </div>
+                        {rep.userNote && (
+                          <div className="text-[11px] text-slate-600 bg-white border border-slate-200/80 rounded-lg px-2.5 py-1.5">
+                            Catatan: {rep.userNote}
+                          </div>
+                        )}
+                        {isFailed && (
+                          <div className="flex items-center justify-between gap-2 pt-1">
+                            <span className="text-[11px] text-rose-700">
+                              Error: {rep.errorMessage || "SMTP gagal"}
+                            </span>
+                            {onRetryVendorReport && (
+                              <button
+                                type="button"
+                                disabled={retryingReportId === rep.id}
+                                onClick={() => onRetryVendorReport(rep.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer shrink-0"
+                              >
+                                {retryingReportId === rep.id ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <RotateCcw className="w-3 h-3" />
+                                )}
+                                <span>Retry</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )
+              ) : batchChangeLogs.length === 0 ? (
                 <div className="py-10 text-center text-xs text-slate-400">
                   Belum ada riwayat perubahan pada batch ini.
                 </div>

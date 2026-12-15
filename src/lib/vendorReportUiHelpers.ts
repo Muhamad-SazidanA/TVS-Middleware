@@ -1,0 +1,287 @@
+import type {
+  Stage1AlignedItemRowModel,
+  Stage1AlignedRowModel,
+  Stage1BlSummaryRowModel,
+} from "~/app/matching/_components/detailTypes";
+import type { Stage1SpreadsheetRow } from "~/app/matching/_components/Stage1LineItemsTables";
+import type { ReportedItemInput } from "./vendorReportTemplates";
+import type { Stage1KuncianResolutionResult } from "~/utils/stageLocks";
+import { STAGE1_DOC_ORDER, type Stage1DocCode } from "~/utils/stage1Config";
+
+export interface VendorReportRecord {
+  id: string;
+  batchId: string;
+  detailId: number;
+  docCode: string;
+  vendorId?: string | null;
+  vendor?: { id: string; name: string } | null;
+  recipientEmail: string;
+  ccEmails: string[];
+  subject: string;
+  bodyText: string;
+  userNote?: string | null;
+  reportedItemsJson: ReportedItemInput[];
+  attachmentFileName: string;
+  attachmentPath: string;
+  status: "SENT" | "FAILED" | "RESOLVED" | string;
+  sentById?: string | null;
+  sentByName: string;
+  sentAt?: string | null;
+  errorMessage?: string | null;
+  createdAt: string;
+}
+
+export function formatReportShortDate(dateValue?: string | null): string {
+  if (!dateValue) return "";
+  const d = new Date(dateValue);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("id-ID", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+export function getExpectedValueForStage1Field(
+  row: Stage1AlignedRowModel,
+  targetDocCode: Stage1DocCode,
+  stage1Kuncian?: Stage1KuncianResolutionResult
+): string {
+  const lockKey = row.kuncianKey || row.fieldName;
+  const kuncian = stage1Kuncian?.byFieldName?.[lockKey];
+  if (kuncian && kuncian.sourceDoc !== targetDocCode && kuncian.value) {
+    return kuncian.value;
+  }
+
+  for (const candidate of STAGE1_DOC_ORDER) {
+    if (candidate === targetDocCode) continue;
+    if (row.disagreeingDocs?.includes(candidate)) continue;
+    const val = row.cells[candidate]?.value?.trim();
+    if (val) return row.cells[candidate].value;
+  }
+
+  for (const candidate of STAGE1_DOC_ORDER) {
+    if (candidate === targetDocCode) continue;
+    const val = row.cells[candidate]?.value?.trim();
+    if (val) return row.cells[candidate].value;
+  }
+
+  return kuncian?.value || "-";
+}
+
+export function buildSingleFieldMismatchItem(
+  row: Stage1AlignedRowModel,
+  targetDocCode: Stage1DocCode,
+  stage1Kuncian?: Stage1KuncianResolutionResult
+): ReportedItemInput {
+  return {
+    field: row.label || row.fieldName,
+    written: row.cells[targetDocCode]?.value?.trim() || "(kosong)",
+    expected: getExpectedValueForStage1Field(row, targetDocCode, stage1Kuncian),
+  };
+}
+
+export function pickTargetDocForStage1FieldRow(
+  row: Stage1AlignedRowModel,
+  preferredDocCode?: Stage1DocCode | null
+): Stage1DocCode {
+  if (
+    preferredDocCode &&
+    row.cells[preferredDocCode]?.docPresent &&
+    row.cells[preferredDocCode].detailId > 0
+  ) {
+    return preferredDocCode;
+  }
+  const disagreeing = (row.disagreeingDocs || []).find(
+    (code) => row.cells[code]?.docPresent && row.cells[code].detailId > 0
+  );
+  if (disagreeing) return disagreeing;
+  if (row.primaryDocCode && row.cells[row.primaryDocCode]?.detailId > 0) {
+    return row.primaryDocCode;
+  }
+  return (
+    STAGE1_DOC_ORDER.find((code) => row.cells[code]?.docPresent && row.cells[code].detailId > 0) ||
+    "Invoice"
+  );
+}
+
+export function buildLineItemMismatchItems(
+  row: Stage1AlignedItemRowModel,
+  targetDocCode: Stage1DocCode
+): ReportedItemInput[] {
+  const side =
+    targetDocCode === "Invoice"
+      ? row.invoice
+      : targetDocCode === "PL"
+        ? row.pl
+        : row.bl;
+  const fallbackSide =
+    targetDocCode === "Invoice" ? row.pl : targetDocCode === "PL" ? row.invoice : row.pl;
+
+  const discrepancies =
+    row.mismatchedFields && row.mismatchedFields.length > 0
+      ? row.mismatchedFields
+      : ["Spesifikasi"];
+
+  return discrepancies.map((key) => {
+    const labelMap: Record<string, keyof typeof side.values> = {
+      Nama_Komoditi: "namaKomoditi",
+      Spesifikasi: "spesifikasi",
+      Ukuran_Barang: "ukuranBarang",
+      Jumlah_Coil_Item: "jumlahCoil",
+      Jumlah_Coil_Table: "jumlahCoil",
+      Net_Weight: "netWeight",
+      Gross_Weight: "grossWeight",
+      No_SC: "noSc",
+      PO_Number: "poNumber",
+      Harga_Satuan: "hargaSatuan",
+      Nilai_Barang: "nilaiBarang",
+    };
+    const prop = labelMap[key];
+    const written = prop ? String(side.values?.[prop] || "").trim() : "";
+    const expected = prop ? String(fallbackSide.values?.[prop] || "").trim() : "";
+    return {
+      field: `Baris #${row.number} - ${key}`,
+      written: written || row.discrepancies[0] || "-",
+      expected: expected || "(sesuai dokumen pembanding)",
+    };
+  });
+}
+
+export function buildBlSummaryMismatchItems(
+  blRow: Stage1BlSummaryRowModel
+): ReportedItemInput[] {
+  const fields =
+    blRow.mismatchedFields && blRow.mismatchedFields.length > 0
+      ? blRow.mismatchedFields
+      : ["Ringkasan B/L"];
+
+  const out: ReportedItemInput[] = [];
+  for (const key of fields) {
+    if (key === "Jumlah_Coil_Table") {
+      out.push({
+        field: `Ringkasan B/L #${blRow.number} - Jumlah Coil`,
+        written: blRow.bl.values.jumlahCoil || "-",
+        expected: blRow.aggregated.jumlahCoil || "-",
+      });
+    } else if (key === "Gross_Weight") {
+      out.push({
+        field: `Ringkasan B/L #${blRow.number} - Gross Weight`,
+        written: blRow.bl.values.grossWeight || "-",
+        expected: blRow.aggregated.grossWeight || "-",
+      });
+    } else if (key === "Net_Weight") {
+      out.push({
+        field: `Ringkasan B/L #${blRow.number} - Net Weight`,
+        written: blRow.bl.values.netWeight || "-",
+        expected: blRow.aggregated.netWeight || "-",
+      });
+    } else {
+      out.push({
+        field: `Ringkasan B/L #${blRow.number} (${blRow.aggregated.namaKomoditi || "Total"})`,
+        written: `Coil: ${blRow.bl.values.jumlahCoil || "-"}, GW: ${blRow.bl.values.grossWeight || "-"}`,
+        expected: `Coil: ${blRow.aggregated.jumlahCoil || "-"}, GW: ${blRow.aggregated.grossWeight || "-"}`,
+      });
+    }
+  }
+  return out;
+}
+
+export function buildSpreadsheetRowMismatchItems(
+  row: Stage1SpreadsheetRow,
+  allItemRows: Stage1AlignedItemRowModel[],
+  allBlSummaryRows: Stage1BlSummaryRowModel[] = []
+): ReportedItemInput[] {
+  const matchedItem = allItemRows.find((r) => r.id === row.rowId);
+  if (matchedItem) {
+    return buildLineItemMismatchItems(matchedItem, row.docCode);
+  }
+  const matchedBlSummary = allBlSummaryRows.find((sr) => sr.id === row.rowId);
+  if (matchedBlSummary) {
+    return buildBlSummaryMismatchItems(matchedBlSummary);
+  }
+  const fields =
+    row.mismatchedFields && row.mismatchedFields.length > 0
+      ? row.mismatchedFields
+      : ["Item"];
+  return fields.map((key) => ({
+    field: `Baris #${row.number} - ${key}`,
+    written: row.cellDiscrepancies?.[key] || row.discrepancies?.[0] || "-",
+    expected: "(sesuai dokumen pembanding)",
+  }));
+}
+
+export function buildAllDocMismatches(params: {
+  docCode: Stage1DocCode;
+  stage1Rows: Stage1AlignedRowModel[];
+  stage1ItemRows: Stage1AlignedItemRowModel[];
+  stage1BlSummaryRows: Stage1BlSummaryRowModel[];
+  stage1Kuncian?: Stage1KuncianResolutionResult;
+}): ReportedItemInput[] {
+  const { docCode, stage1Rows, stage1ItemRows, stage1BlSummaryRows, stage1Kuncian } = params;
+  const items: ReportedItemInput[] = [];
+
+  for (const row of stage1Rows) {
+    if (row.rowType === "TABLE") continue;
+    if (row.status === "MISMATCH" && !row.isManualConfirmed && row.cells[docCode]?.docPresent) {
+      items.push(buildSingleFieldMismatchItem(row, docCode, stage1Kuncian));
+    }
+  }
+
+  if (docCode === "BL") {
+    for (const blRow of stage1BlSummaryRows) {
+      if (blRow.status === "MISMATCH" && !blRow.isManualConfirmed && blRow.bl.present) {
+        items.push(...buildBlSummaryMismatchItems(blRow));
+      }
+    }
+  } else {
+    for (const itemRow of stage1ItemRows) {
+      if (itemRow.status === "MISMATCH" && !itemRow.isManualConfirmed) {
+        const side = docCode === "Invoice" ? itemRow.invoice : itemRow.pl;
+        if (!side.present) continue;
+        items.push(...buildLineItemMismatchItems(itemRow, docCode));
+      }
+    }
+  }
+
+  return items;
+}
+
+/**
+ * Builds all extracted comparison fields and table items for a Stage 1 document
+ * with read-only comparison/Kuncian expected values so the UI modal never lets
+ * users invent arbitrary `expected` values.
+ */
+export function buildAllDocCandidateItems(params: {
+  docCode: Stage1DocCode;
+  stage1Rows: Stage1AlignedRowModel[];
+  stage1ItemRows: Stage1AlignedItemRowModel[];
+  stage1BlSummaryRows: Stage1BlSummaryRowModel[];
+  stage1Kuncian?: Stage1KuncianResolutionResult;
+}): ReportedItemInput[] {
+  const { docCode, stage1Rows, stage1ItemRows, stage1BlSummaryRows, stage1Kuncian } = params;
+  const items: ReportedItemInput[] = [];
+
+  for (const row of stage1Rows) {
+    if (row.rowType === "TABLE") continue;
+    if (row.cells[docCode]?.docPresent) {
+      items.push(buildSingleFieldMismatchItem(row, docCode, stage1Kuncian));
+    }
+  }
+
+  if (docCode === "BL") {
+    for (const blRow of stage1BlSummaryRows) {
+      if (blRow.bl.present) {
+        items.push(...buildBlSummaryMismatchItems(blRow));
+      }
+    }
+  } else {
+    for (const itemRow of stage1ItemRows) {
+      const side = docCode === "Invoice" ? itemRow.invoice : itemRow.pl;
+      if (!side.present) continue;
+      items.push(...buildLineItemMismatchItems(itemRow, docCode));
+    }
+  }
+
+  return items;
+}

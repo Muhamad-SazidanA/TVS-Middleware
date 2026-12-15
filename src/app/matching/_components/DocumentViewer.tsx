@@ -19,8 +19,14 @@ import {
   AlertCircle,
   RefreshCw,
   ArrowLeft,
+  Flag,
   X,
 } from "lucide-react";
+import { normalizeDocCode } from "~/lib/vendorReportConstants";
+import {
+  formatReportShortDate,
+  type VendorReportRecord,
+} from "~/lib/vendorReportUiHelpers";
 import type { BatchDocumentModel, ComparisonFieldModel, NormalizedBbox } from "./detailTypes";
 import {
   filterHeaderHighlightFields,
@@ -96,6 +102,10 @@ export interface DocumentViewerProps {
   // Optional back callback (returns to files / batch list)
   onBack?: () => void;
 
+  // Report to Vendor triggers & status badges
+  latestReportByDetailId?: Record<number, VendorReportRecord>;
+  onFlagDocument?: (detailId: number, docCode: string) => void;
+
   className?: string;
 }
 
@@ -109,6 +119,8 @@ export default function DocumentViewer({
   onSelectField,
   targetPage,
   onBack,
+  latestReportByDetailId,
+  onFlagDocument,
   className = "",
 }: DocumentViewerProps) {
   // Identify currently active document (fall back to first supporting doc when PIB is absent in Stage 1)
@@ -1021,6 +1033,40 @@ export default function DocumentViewer({
               {activeDoc.name || activeDoc.code}
             </span>
           )}
+          {activeDoc &&
+            activeDoc.id > 0 &&
+            normalizeDocCode(activeDoc.code) &&
+            (() => {
+              const sentReport = latestReportByDetailId?.[activeDoc.id];
+              const reportedDate =
+                sentReport?.status === "SENT"
+                  ? formatReportShortDate(sentReport.sentAt || sentReport.createdAt)
+                  : "";
+              return (
+                <>
+                  {reportedDate && (
+                    <span
+                      className="inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap shrink-0"
+                      title={`Terakhir dikirim ke ${sentReport?.recipientEmail}`}
+                    >
+                      Reported &bull; {reportedDate}
+                    </span>
+                  )}
+                  {onFlagDocument && (
+                    <button
+                      type="button"
+                      onClick={() => onFlagDocument(activeDoc.id, activeDoc.code)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium bg-white border border-rose-200 text-rose-600 hover:bg-rose-50 hover:text-rose-700 transition-colors cursor-pointer shrink-0"
+                      title="Laporkan kesalahan / mismatch dokumen ini ke Vendor"
+                      aria-label={`Report ${activeDoc.code} ke Vendor`}
+                    >
+                      <Flag className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Report</span>
+                    </button>
+                  )}
+                </>
+              );
+            })()}
           {activeHeaderFieldLabel && (
             <button
               type="button"

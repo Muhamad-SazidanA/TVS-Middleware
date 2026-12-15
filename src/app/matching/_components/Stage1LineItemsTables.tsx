@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Copy,
   Filter,
+  Flag,
   Maximize2,
   MessageSquarePlus,
   Minimize2,
@@ -51,6 +52,8 @@ export interface Stage1SpreadsheetRow {
   docCode: Stage1DocCode;
   docPresent: boolean;
   detailId: number;
+  /** Strict owning DetailBatch ID for this document's own section (never falls back to primaryDetailId). */
+  docOwnDetailId: number;
   docRowIndex?: number;
   page?: number;
   values: Stage1ItemCellValues;
@@ -454,6 +457,7 @@ export function buildStage1SpreadsheetTables(params: {
         docCode,
         docPresent: side.present,
         detailId: side.detailId || row.primaryDetailId || 0,
+        docOwnDetailId: side.present ? side.detailId || 0 : 0,
         docRowIndex: side.rowIndex,
         page: side.page,
         values: side.values,
@@ -511,6 +515,7 @@ export function buildStage1SpreadsheetTables(params: {
           docCode: "BL",
           docPresent: sr.bl.present,
           detailId: sr.bl.detailId || sr.primaryDetailId || 0,
+          docOwnDetailId: sr.bl.present ? sr.bl.detailId || 0 : 0,
           docRowIndex: sr.bl.rowIndex,
           page: sr.bl.page,
           values: sr.bl.values,
@@ -591,6 +596,11 @@ export interface Stage1LineItemsTablesProps {
   ) => void;
   onDeleteNote?: (noteId: string) => void;
   onBulkApproveRows?: (rows: Stage1SpreadsheetRow[], tableTitle: string) => void;
+  onFlagRow?: (params: {
+    detailId: number;
+    docCode: Stage1DocCode;
+    row: Stage1SpreadsheetRow;
+  }) => void;
   onNotify?: (msg: string, type?: "success" | "info" | "error") => void;
   rowElementRefs?: React.MutableRefObject<Record<string, HTMLTableRowElement | null>>;
 }
@@ -620,6 +630,7 @@ export default function Stage1LineItemsTables({
   onOpenNoteModal,
   onDeleteNote,
   onBulkApproveRows,
+  onFlagRow,
   onNotify,
   rowElementRefs,
 }: Stage1LineItemsTablesProps) {
@@ -1211,7 +1222,7 @@ export default function Stage1LineItemsTables({
                             onClick={() =>
                               onSelectRow?.(row.rowId, section.docCode, row.page || 1)
                             }
-                            className={`sticky left-0 z-10 border-r border-slate-200/80 px-2 py-1.5 whitespace-nowrap cursor-pointer w-[72px] min-w-[72px] max-w-[72px] ${isRowActive
+                            className={`sticky left-0 z-10 border-r border-slate-200/80 px-2 py-1.5 whitespace-nowrap cursor-pointer w-[88px] min-w-[88px] max-w-[88px] ${isRowActive
                               ? "bg-[#eff6ff]"
                               : isRowMismatch
                                 ? "bg-[#fff1f2]"
@@ -1281,6 +1292,29 @@ export default function Stage1LineItemsTables({
                                     )}
                                   </span>
                                 )}
+
+                                {/* Flag trigger on mismatched row — strictly uses owning docOwnDetailId */}
+                                {isRowMismatch &&
+                                  onFlagRow &&
+                                  row.docPresent &&
+                                  row.docOwnDetailId > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onFlagRow({
+                                          detailId: row.docOwnDetailId,
+                                          docCode: section.docCode,
+                                          row,
+                                        });
+                                      }}
+                                      aria-label={`Report baris ${row.number} ke vendor`}
+                                      title={`Report baris mismatch ${section.docLabel} ini ke Vendor`}
+                                      className="p-0.5 rounded text-rose-500 hover:text-rose-700 hover:bg-rose-100/80 cursor-pointer"
+                                    >
+                                      <Flag className="w-3 h-3" />
+                                    </button>
+                                  )}
 
                                 {/* Row kebab menu (+ Catatan / Notes count) */}
                                 <div className="relative">

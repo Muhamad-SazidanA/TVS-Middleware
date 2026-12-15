@@ -95,6 +95,7 @@ model Batch {
   logs           BatchLog[]
   actionLogs     ActionLog[]
   stageSnapshots StageSnapshot[]
+  vendorReports  VendorReport[]
 
   @@index([createdById])
   @@index([approvedById])
@@ -150,7 +151,8 @@ model DetailBatch {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  batch Batch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  batch         Batch          @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  vendorReports VendorReport[]
 
   @@index([batchId])
   @@map("detail_batches")
@@ -213,4 +215,60 @@ model SystemAuditLog {
   @@index([category])
   @@index([createdAt])
   @@map("system_audit_logs")
+}
+
+model Vendor {
+  id            String          @id @default(cuid())
+  name          String          // e.g. "Marubeni-Itochu Steel Inc."
+  aliases       String[]        // OCR match keywords, e.g. ["MARUBENI-ITOCHU", "MARUBENI ITOCHU"]
+  isActive      Boolean         @default(true)
+  contacts      VendorContact[]
+  vendorReports VendorReport[]
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  @@map("vendors")
+}
+
+model VendorContact {
+  id       String   @id @default(cuid())
+  vendorId String
+  vendor   Vendor   @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  docCode  String   // "INVOICE" | "PL" | "BL"
+  email    String
+  ccEmails String[]
+  picName  String?
+
+  @@unique([vendorId, docCode])
+  @@map("vendor_contacts")
+}
+
+model VendorReport {
+  id                 String      @id @default(cuid())
+  batchId            String
+  batch              Batch       @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  detailId           Int
+  detail             DetailBatch @relation(fields: [detailId], references: [id], onDelete: Restrict)
+  docCode            String
+  vendorId           String?
+  vendor             Vendor?     @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  recipientEmail     String      // snapshot at send time
+  ccEmails           String[]    // snapshot at send time
+  subject            String
+  bodyText           String      @db.Text // snapshot at send time
+  userNote           String?     @db.Text
+  reportedItemsJson  Json        // [{ field, written, expected }]
+  attachmentFileName String
+  attachmentPath     String      @db.Text // snapshot at send time
+  status             String      // "SENT" | "FAILED" | "RESOLVED"
+  sentById           String?
+  sentByName         String
+  sentAt             DateTime?
+  errorMessage       String?     @db.Text
+  createdAt          DateTime    @default(now())
+
+  @@index([batchId])
+  @@index([detailId])
+  @@index([vendorId])
+  @@map("vendor_reports")
 }
