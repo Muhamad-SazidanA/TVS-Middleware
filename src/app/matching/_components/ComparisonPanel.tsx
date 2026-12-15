@@ -269,14 +269,7 @@ export default function ComparisonPanel({
   const [editError, setEditError] = useState<string | null>(null);
   const [fullWidthTableId, setFullWidthTableId] = useState<string | null>(null);
   const [openStage1Section, setOpenStage1Section] = useState<"header" | "table" | null>("header");
-  const [headerStatusFilter, setHeaderStatusFilter] = useState<FieldMatchStatus | null>(null);
-  const [tableStatusFilter, setTableStatusFilter] = useState<"MATCH" | "MISMATCH" | null>(null);
   const [isBulkApprovingTable, setIsBulkApprovingTable] = useState<boolean>(false);
-
-  useEffect(() => {
-    setHeaderStatusFilter(null);
-    setTableStatusFilter(null);
-  }, [batchId]);
 
   useEffect(() => {
     if (!isTableFullWidth && fullWidthTableId !== null) {
@@ -413,6 +406,7 @@ export default function ComparisonPanel({
   const stage1HeaderScrollRef = useRef<HTMLDivElement | null>(null);
   const stage1TableScrollRef = useRef<HTMLDivElement | null>(null);
   const lastCycledFieldIdRef = useRef<string | null>(null);
+  const lastCycledGroupRef = useRef<string | null>(null);
   const pendingScrollBlockRef = useRef<"nearest" | "center">("nearest");
 
   const isAllSelected =
@@ -766,66 +760,22 @@ export default function ComparisonPanel({
     [buildVisibleTargetsByStatus]
   );
 
-  const handleToggleHeaderStatusFilter = (
-    targetStatus: FieldMatchStatus,
-    targets: FieldNavTarget[]
-  ) => {
-    setOpenStage1Section("header");
-    if (headerStatusFilter === targetStatus) {
-      setHeaderStatusFilter(null);
-      return;
-    }
-    setHeaderStatusFilter(targetStatus);
-    const first = targets[0];
-    if (first) {
-      lastCycledFieldIdRef.current = first.fieldId;
-      pendingScrollBlockRef.current = "center";
-      onSelectField(first.fieldId, first.docCode);
-      onNavigateToDoc?.(first.docCode, first.page);
-      setTimeout(() => {
-        cardRefs.current[first.fieldId]?.scrollIntoView({
-          behavior: "smooth",
-          block: "center",
-        });
-      }, 180);
-    } else if (stage1HeaderScrollRef.current) {
-      stage1HeaderScrollRef.current.scrollTo({ top: 0, behavior: "smooth" });
-    }
-  };
+  const handleCycleTargets = (targets: FieldNavTarget[], cycleGroup?: string) => {
+    const isSameGroup = !cycleGroup || lastCycledGroupRef.current === cycleGroup;
+    const effectiveAnchorId =
+      activeFieldId && targets.some((t) => t.fieldId === activeFieldId)
+        ? activeFieldId
+        : null;
+    const effectiveLastCycledId = isSameGroup ? lastCycledFieldIdRef.current : null;
 
-  const handleToggleTableStatusFilter = (
-    targetStatus: "MATCH" | "MISMATCH",
-    targets: FieldNavTarget[]
-  ) => {
-    setOpenStage1Section("table");
-    if (tableStatusFilter === targetStatus) {
-      setTableStatusFilter(null);
-      return;
-    }
-    setTableStatusFilter(targetStatus);
-    const first = targets[0];
-    if (first) {
-      lastCycledFieldIdRef.current = first.fieldId;
-      pendingScrollBlockRef.current = "center";
-      onSelectField(first.fieldId, first.docCode);
-      onNavigateToDoc?.(first.docCode, first.page);
-      setTimeout(() => {
-        tableRowRefs.current[first.fieldId]?.scrollIntoView({
-          behavior: "smooth",
-          block: "center",
-        });
-      }, 180);
-    }
-  };
-
-  const handleCycleTargets = (targets: FieldNavTarget[]) => {
     const next = getNextMismatchTarget(
       targets,
-      activeFieldId,
-      lastCycledFieldIdRef.current
+      effectiveAnchorId,
+      effectiveLastCycledId
     );
     if (!next) return;
 
+    lastCycledGroupRef.current = cycleGroup ?? null;
     lastCycledFieldIdRef.current = next.fieldId;
     pendingScrollBlockRef.current = "center";
 
@@ -833,24 +783,7 @@ export default function ComparisonPanel({
       next.fieldId.startsWith("stage1_item_") ||
       next.fieldId.startsWith("stage1_bl_summary_");
     if (isStage1Mode) {
-      if (isTableTarget) {
-        if (tableStatusFilter) {
-          const itemMatch = stage1ItemRows.find((r) => r.id === next.fieldId) ||
-            stage1BlSummaryRows.find((sr) => sr.id === next.fieldId);
-          if (itemMatch && itemMatch.status !== tableStatusFilter) {
-            setTableStatusFilter(null);
-          }
-        }
-        setOpenStage1Section("table");
-      } else {
-        if (headerStatusFilter) {
-          const hdrMatch = stage1Rows.find((r) => r.id === next.fieldId);
-          if (hdrMatch && hdrMatch.status !== headerStatusFilter) {
-            setHeaderStatusFilter(null);
-          }
-        }
-        setOpenStage1Section("header");
-      }
+      setOpenStage1Section(isTableTarget ? "table" : "header");
     }
 
     onSelectField(next.fieldId, next.docCode);
@@ -1974,11 +1907,7 @@ export default function ComparisonPanel({
                         Stage 1
                       </span>
                       <span className="text-[13.5px] font-semibold text-slate-900 group-hover:text-slate-600 truncate">
-                        Header (
-                        {headerStatusFilter
-                          ? `${filteredStage1Rows.filter((r) => r.status === headerStatusFilter).length}/${filteredStage1Rows.length}`
-                          : filteredStage1Rows.length}{" "}
-                        field)
+                        Header ({filteredStage1Rows.length} field sejajar)
                       </span>
                     </button>
 
@@ -1986,21 +1915,15 @@ export default function ComparisonPanel({
                       <button
                         type="button"
                         onClick={() =>
-                          handleToggleHeaderStatusFilter("MATCH", headerMatchTargets)
+                          handleCycleTargets(headerMatchTargets, "header-MATCH")
                         }
-                        disabled={headerMatchTargets.length === 0 && headerStatusFilter !== "MATCH"}
-                        className={`text-[11px] font-semibold border px-2 py-0.5 rounded-full transition-all ${
-                          headerStatusFilter === "MATCH"
-                            ? "bg-emerald-600 text-white border-emerald-600 cursor-pointer shadow-2xs"
-                            : headerMatchTargets.length > 0
-                            ? "text-emerald-700 bg-emerald-50 border-emerald-200/70 cursor-pointer hover:bg-emerald-100 active:scale-95"
-                            : "text-emerald-700 bg-emerald-50 border-emerald-200/70 opacity-60 cursor-default"
+                        disabled={headerMatchTargets.length === 0}
+                        className={`text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/70 px-2 py-0.5 rounded-full transition-all ${
+                          headerMatchTargets.length > 0
+                            ? "cursor-pointer hover:bg-emerald-100 active:scale-95"
+                            : "opacity-60 cursor-default"
                         }`}
-                        title={
-                          headerStatusFilter === "MATCH"
-                            ? "Filter Match aktif — klik lagi untuk tampilkan semua field"
-                            : "Klik untuk menampilkan hanya field Match"
-                        }
+                        title="Klik untuk melompati field Match secara berurutan (awal → akhir → awal)"
                       >
                         {visibleMatchCount} Match
                       </button>
@@ -2008,23 +1931,15 @@ export default function ComparisonPanel({
                         <button
                           type="button"
                           onClick={() =>
-                            handleToggleHeaderStatusFilter("MISMATCH", headerMismatchTargets)
+                            handleCycleTargets(headerMismatchTargets, "header-MISMATCH")
                           }
-                          disabled={
-                            headerMismatchTargets.length === 0 && headerStatusFilter !== "MISMATCH"
-                          }
-                          className={`text-[11px] font-semibold border px-2 py-0.5 rounded-full transition-all ${
-                            headerStatusFilter === "MISMATCH"
-                              ? "bg-rose-600 text-white border-rose-600 cursor-pointer shadow-2xs"
-                              : headerMismatchTargets.length > 0
-                              ? "text-rose-700 bg-rose-50 border-rose-200/70 cursor-pointer hover:bg-rose-100 active:scale-95"
-                              : "text-rose-700 bg-rose-50 border-rose-200/70 opacity-60 cursor-default"
+                          disabled={headerMismatchTargets.length === 0}
+                          className={`text-[11px] font-semibold text-rose-700 bg-rose-50 border border-rose-200/70 px-2 py-0.5 rounded-full transition-all ${
+                            headerMismatchTargets.length > 0
+                              ? "cursor-pointer hover:bg-rose-100 active:scale-95"
+                              : "opacity-60 cursor-default"
                           }`}
-                          title={
-                            headerStatusFilter === "MISMATCH"
-                              ? "Filter Mismatch aktif — klik lagi untuk tampilkan semua field"
-                              : "Klik untuk menampilkan hanya field Mismatch"
-                          }
+                          title="Klik untuk melompati field Mismatch secara berurutan (awal → akhir → awal)"
                         >
                           {visibleMismatchCount} Mismatch
                         </button>
@@ -2033,21 +1948,15 @@ export default function ComparisonPanel({
                         <button
                           type="button"
                           onClick={() =>
-                            handleToggleHeaderStatusFilter("NEUTRAL", headerInfoTargets)
+                            handleCycleTargets(headerInfoTargets, "header-NEUTRAL")
                           }
-                          disabled={headerInfoTargets.length === 0 && headerStatusFilter !== "NEUTRAL"}
-                          className={`text-[11px] font-medium border px-2 py-0.5 rounded-full transition-all ${
-                            headerStatusFilter === "NEUTRAL"
-                              ? "bg-slate-700 text-white border-slate-700 cursor-pointer shadow-2xs"
-                              : headerInfoTargets.length > 0
-                              ? "text-slate-600 bg-slate-100 border-slate-200/80 cursor-pointer hover:bg-slate-200/80 active:scale-95"
-                              : "text-slate-600 bg-slate-100 border-slate-200/80 opacity-60 cursor-default"
+                          disabled={headerInfoTargets.length === 0}
+                          className={`text-[11px] font-medium text-slate-600 bg-slate-100 border border-slate-200/80 px-2 py-0.5 rounded-full transition-all ${
+                            headerInfoTargets.length > 0
+                              ? "cursor-pointer hover:bg-slate-200/80 active:scale-95"
+                              : "opacity-60 cursor-default"
                           }`}
-                          title={
-                            headerStatusFilter === "NEUTRAL"
-                              ? "Filter Info aktif — klik lagi untuk tampilkan semua field"
-                              : "Klik untuk menampilkan hanya field Info"
-                          }
+                          title="Klik untuk melompati field Info secara berurutan (awal → akhir → awal)"
                         >
                           {visibleInfoCount} Info
                         </button>
@@ -2088,38 +1997,7 @@ export default function ComparisonPanel({
                         ref={stage1HeaderScrollRef}
                         className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden slim-scrollbar px-3 py-2.5 space-y-2.5"
                       >
-                        {(() => {
-                          const displayedHeaderRows = headerStatusFilter
-                            ? filteredStage1Rows.filter((r) => r.status === headerStatusFilter)
-                            : filteredStage1Rows;
-                          if (displayedHeaderRows.length === 0) {
-                            return (
-                              <div className="p-6 text-center bg-white rounded-xl border border-dashed border-slate-200 text-xs text-slate-500 space-y-2">
-                                <p>
-                                  Tidak ada field berstatus{" "}
-                                  <strong>
-                                    {headerStatusFilter === "MATCH"
-                                      ? "Match"
-                                      : headerStatusFilter === "MISMATCH"
-                                      ? "Mismatch"
-                                      : "Info"}
-                                  </strong>
-                                  .
-                                </p>
-                                {headerStatusFilter && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setHeaderStatusFilter(null)}
-                                    className="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-medium hover:bg-slate-800 cursor-pointer"
-                                  >
-                                    Tampilkan semua field
-                                  </button>
-                                )}
-                              </div>
-                            );
-                          }
-                          return displayedHeaderRows.map((row) => renderStage1FlatRow(row));
-                        })()}
+                        {filteredStage1Rows.map((row) => renderStage1FlatRow(row))}
                       </div>
                     </div>
                   </div>
@@ -2156,21 +2034,15 @@ export default function ComparisonPanel({
                       <button
                         type="button"
                         onClick={() =>
-                          handleToggleTableStatusFilter("MATCH", tableMatchTargets)
+                          handleCycleTargets(tableMatchTargets, "table-MATCH")
                         }
-                        disabled={tableMatchTargets.length === 0 && tableStatusFilter !== "MATCH"}
-                        className={`text-[11px] font-semibold border px-2 py-0.5 rounded-full transition-all ${
-                          tableStatusFilter === "MATCH"
-                            ? "bg-emerald-600 text-white border-emerald-600 cursor-pointer shadow-2xs"
-                            : tableMatchTargets.length > 0
-                            ? "text-emerald-700 bg-emerald-50 border-emerald-200/70 cursor-pointer hover:bg-emerald-100 active:scale-95"
-                            : "text-emerald-700 bg-emerald-50 border-emerald-200/70 opacity-60 cursor-default"
+                        disabled={tableMatchTargets.length === 0}
+                        className={`text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/70 px-2 py-0.5 rounded-full transition-all ${
+                          tableMatchTargets.length > 0
+                            ? "cursor-pointer hover:bg-emerald-100 active:scale-95"
+                            : "opacity-60 cursor-default"
                         }`}
-                        title={
-                          tableStatusFilter === "MATCH"
-                            ? "Filter Match aktif — klik lagi untuk tampilkan semua baris"
-                            : "Klik untuk menampilkan hanya baris tabel Match"
-                        }
+                        title="Klik untuk melompati baris tabel Match secara berurutan (awal → akhir → awal)"
                       >
                         {tableMatchCount} Match
                       </button>
@@ -2178,23 +2050,15 @@ export default function ComparisonPanel({
                         <button
                           type="button"
                           onClick={() =>
-                            handleToggleTableStatusFilter("MISMATCH", tableMismatchTargets)
+                            handleCycleTargets(tableMismatchTargets, "table-MISMATCH")
                           }
-                          disabled={
-                            tableMismatchTargets.length === 0 && tableStatusFilter !== "MISMATCH"
-                          }
-                          className={`text-[11px] font-semibold border px-2 py-0.5 rounded-full transition-all ${
-                            tableStatusFilter === "MISMATCH"
-                              ? "bg-rose-600 text-white border-rose-600 cursor-pointer shadow-2xs"
-                              : tableMismatchTargets.length > 0
-                              ? "text-rose-700 bg-rose-50 border-rose-200/70 cursor-pointer hover:bg-rose-100 active:scale-95"
-                              : "text-rose-700 bg-rose-50 border-rose-200/70 opacity-60 cursor-default"
+                          disabled={tableMismatchTargets.length === 0}
+                          className={`text-[11px] font-semibold text-rose-700 bg-rose-50 border border-rose-200/70 px-2 py-0.5 rounded-full transition-all ${
+                            tableMismatchTargets.length > 0
+                              ? "cursor-pointer hover:bg-rose-100 active:scale-95"
+                              : "opacity-60 cursor-default"
                           }`}
-                          title={
-                            tableStatusFilter === "MISMATCH"
-                              ? "Filter Mismatch aktif — klik lagi untuk tampilkan semua baris"
-                              : "Klik untuk menampilkan hanya baris tabel Mismatch"
-                          }
+                          title="Klik untuk melompati baris tabel Mismatch secara berurutan (awal → akhir → awal)"
                         >
                           {tableMismatchCount} Mismatch
                         </button>
@@ -2239,8 +2103,6 @@ export default function ComparisonPanel({
                         blSummaryRows={stage1BlSummaryRows}
                         activeDocFilter={isAllSelected ? null : activeStage1DocCode}
                         searchQuery={searchQuery}
-                        statusFilter={tableStatusFilter}
-                        onStatusFilterChange={setTableStatusFilter}
                         activeFieldId={activeFieldId}
                         isReadOnly={isReadOnly}
                         togglingManualMatchId={togglingManualMatchId}
