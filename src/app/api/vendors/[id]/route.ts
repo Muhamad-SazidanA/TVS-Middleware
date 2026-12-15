@@ -2,8 +2,10 @@ import { NextResponse } from "next/server";
 import { db } from "~/server/db";
 import { auth } from "~/server/auth";
 import { logSystemAudit } from "~/server/auditLogger";
-import { canManageVendors } from "~/lib/vendorReportConstants";
-import { validateAndNormalizeVendorPayload } from "../route";
+import {
+  canManageVendors,
+  validateAndNormalizeVendorPayload,
+} from "~/lib/vendorReportConstants";
 
 export const dynamic = "force-dynamic";
 

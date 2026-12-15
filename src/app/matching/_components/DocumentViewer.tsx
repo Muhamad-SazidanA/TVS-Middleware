@@ -1011,9 +1011,9 @@ export default function DocumentViewer({
   return (
     <div className={`flex flex-col h-full bg-slate-50/70 rounded-2xl border border-slate-200/90 overflow-hidden shadow-xs ${className}`}>
       {/* Top Viewer Controls Bar (Unified, Seamless & Clean) */}
-      <div className="bg-white border-b border-slate-200/80 px-3 py-2 flex items-center justify-between gap-2 shrink-0">
+      <div className="bg-white border-b border-slate-200/80 px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
         {/* Left: Back Button + Active Doc Label */}
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
           {onBack && (
             <button
               type="button"
@@ -1027,7 +1027,7 @@ export default function DocumentViewer({
           )}
           {activeDoc && (
             <span
-              className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100/80 text-slate-800 border border-slate-200/80 truncate"
+              className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100/80 text-slate-800 border border-slate-200/80 whitespace-nowrap shrink-0"
               title={activeDoc.fileName}
             >
               {activeDoc.name || activeDoc.code}

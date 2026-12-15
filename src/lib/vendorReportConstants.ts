@@ -104,3 +104,111 @@ export function canRetryVendorReport(
   }
   return report.sentById === user.id;
 }
+
+export interface VendorContactInputPayload {
+  docCode: string;
+  email: string;
+  ccEmails?: string[] | string;
+  picName?: string | null;
+}
+
+export function validateAndNormalizeVendorPayload(body: unknown):
+  | {
+      ok: true;
+      data: {
+        name: string;
+        aliases: string[];
+        isActive: boolean;
+        contacts: Array<{
+          docCode: DocCode;
+          email: string;
+          ccEmails: string[];
+          picName: string | null;
+        }>;
+      };
+    }
+  | { ok: false; error: string } {
+  if (!body || typeof body !== "object") {
+    return { ok: false, error: "Payload vendor tidak valid." };
+  }
+  const obj = body as Record<string, unknown>;
+  const name = String(obj.name || "").trim();
+  if (!name || name.length > 160) {
+    return { ok: false, error: "Nama vendor wajib diisi (maksimal 160 karakter)." };
+  }
+
+  const rawAliases = Array.isArray(obj.aliases)
+    ? obj.aliases.map((a) => String(a ?? "").trim())
+    : typeof obj.aliases === "string"
+      ? obj.aliases.split(/[\n,]+/).map((a) => a.trim())
+      : [];
+
+  const seenAliases = new Set<string>();
+  const aliases: string[] = [];
+  for (const a of rawAliases) {
+    if (!a) continue;
+    const key = a.toUpperCase();
+    if (!seenAliases.has(key)) {
+      seenAliases.add(key);
+      aliases.push(a);
+    }
+  }
+
+  const isActive = typeof obj.isActive === "boolean" ? obj.isActive : true;
+
+  const rawContacts = Array.isArray(obj.contacts)
+    ? (obj.contacts as VendorContactInputPayload[])
+    : [];
+  const contacts: Array<{
+    docCode: DocCode;
+    email: string;
+    ccEmails: string[];
+    picName: string | null;
+  }> = [];
+  const seenDocCodes = new Set<string>();
+
+  for (const contact of rawContacts) {
+    if (!contact || typeof contact !== "object") continue;
+    const docCode = String(contact.docCode || "").trim().toUpperCase();
+    if (!(DOC_CODES as readonly string[]).includes(docCode)) {
+      return { ok: false, error: `docCode "${docCode}" tidak valid (harus INVOICE, PL, atau BL).` };
+    }
+    const email = normalizeEmail(String(contact.email || ""));
+    if (!email) {
+      continue;
+    }
+    if (!isValidEmail(email)) {
+      return { ok: false, error: `Format email untuk ${docCode} tidak valid: "${contact.email}".` };
+    }
+    if (seenDocCodes.has(docCode)) {
+      return { ok: false, error: `Kontak untuk ${docCode} tidak boleh duplikat.` };
+    }
+    seenDocCodes.add(docCode);
+
+    const parsedCc = parseEmailList(contact.ccEmails ?? []);
+    if (parsedCc.invalid.length > 0) {
+      return {
+        ok: false,
+        error: `Format email CC untuk ${docCode} tidak valid: ${parsedCc.invalid.join(", ")}.`,
+      };
+    }
+
+    const picNameRaw = String(contact.picName || "").trim();
+    contacts.push({
+      docCode: docCode as DocCode,
+      email,
+      ccEmails: parsedCc.emails,
+      picName: picNameRaw ? picNameRaw.slice(0, 120) : null,
+    });
+  }
+
+  return {
+    ok: true,
+    data: {
+      name,
+      aliases,
+      isActive,
+      contacts,
+    },
+  };
+}

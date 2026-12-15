@@ -1561,70 +1561,6 @@ export default function ComparisonPanel({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {(() => {
-              const targetDocCodeForReport =
-                activeStage1DocCode ||
-                (normalizeDocCode(currentLoadedDoc?.code) ? currentLoadedDoc.code : null);
-              const matchedDocForReport =
-                (targetDocCodeForReport
-                  ? groups.find(
-                      (g) => g.docCode.toUpperCase() === targetDocCodeForReport.toUpperCase()
-                    )?.supportingDoc
-                  : null) ||
-                (currentLoadedDoc && normalizeDocCode(currentLoadedDoc.code)
-                  ? currentLoadedDoc
-                  : null) ||
-                groups.find((g) => Boolean(normalizeDocCode(g.docCode)) && g.supportingDoc.id > 0)
-                  ?.supportingDoc;
-              if (!matchedDocForReport || matchedDocForReport.id <= 0) return null;
-              const sentReport = latestReportByDetailId?.[matchedDocForReport.id];
-              const reportedDate =
-                sentReport?.status === "SENT"
-                  ? formatReportShortDate(sentReport.sentAt || sentReport.createdAt)
-                  : "";
-              const stage1TargetCode = (normalizeStage1DocCode(matchedDocForReport.code) ||
-                "Invoice") as Stage1DocCode;
-              const reportItems = isStage1Mode
-                ? buildAllDocMismatches({
-                    docCode: stage1TargetCode,
-                    stage1Rows,
-                    stage1ItemRows,
-                    stage1BlSummaryRows,
-                    stage1Kuncian,
-                  })
-                : [];
-
-              return (
-                <>
-                  {reportedDate && (
-                    <span
-                      className="inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap"
-                      title={`Terakhir dilaporkan ke ${sentReport?.recipientEmail}`}
-                    >
-                      Reported &bull; {reportedDate}
-                    </span>
-                  )}
-                  {onOpenVendorReport && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onOpenVendorReport({
-                          detailId: matchedDocForReport.id,
-                          docCode: matchedDocForReport.code,
-                          items: reportItems,
-                        })
-                      }
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-rose-600 hover:text-rose-700 bg-white hover:bg-rose-50 border border-rose-200 transition-colors cursor-pointer shrink-0"
-                      title={`Laporkan mismatch ${matchedDocForReport.name || matchedDocForReport.code} ke Vendor`}
-                      aria-label={`Report ${matchedDocForReport.code} ke Vendor`}
-                    >
-                      <Flag className="w-3.5 h-3.5" />
-                      <span className="hidden xl:inline">Report</span>
-                    </button>
-                  )}
-                </>
-              );
-            })()}
             {!isReadOnly && (
               <button
                 type="button"
@@ -1843,7 +1779,71 @@ export default function ComparisonPanel({
             })()}
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+            {(() => {
+              const targetDocCodeForReport =
+                activeStage1DocCode ||
+                (normalizeDocCode(currentLoadedDoc?.code) ? currentLoadedDoc.code : null);
+              const matchedDocForReport =
+                (targetDocCodeForReport
+                  ? groups.find(
+                      (g) => g.docCode.toUpperCase() === targetDocCodeForReport.toUpperCase()
+                    )?.supportingDoc
+                  : null) ||
+                (currentLoadedDoc && normalizeDocCode(currentLoadedDoc.code)
+                  ? currentLoadedDoc
+                  : null) ||
+                groups.find((g) => Boolean(normalizeDocCode(g.docCode)) && g.supportingDoc.id > 0)
+                  ?.supportingDoc;
+              if (!matchedDocForReport || matchedDocForReport.id <= 0) return null;
+              const sentReport = latestReportByDetailId?.[matchedDocForReport.id];
+              const reportedDate =
+                sentReport?.status === "SENT"
+                  ? formatReportShortDate(sentReport.sentAt || sentReport.createdAt)
+                  : "";
+              const stage1TargetCode = (normalizeStage1DocCode(matchedDocForReport.code) ||
+                "Invoice") as Stage1DocCode;
+              const reportItems = isStage1Mode
+                ? buildAllDocMismatches({
+                    docCode: stage1TargetCode,
+                    stage1Rows,
+                    stage1ItemRows,
+                    stage1BlSummaryRows,
+                    stage1Kuncian,
+                  })
+                : [];
+
+              return (
+                <>
+                  {reportedDate && (
+                    <span
+                      className="inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap"
+                      title={`Terakhir dilaporkan ke ${sentReport?.recipientEmail}`}
+                    >
+                      Reported &bull; {reportedDate}
+                    </span>
+                  )}
+                  {onOpenVendorReport && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenVendorReport({
+                          detailId: matchedDocForReport.id,
+                          docCode: matchedDocForReport.code,
+                          items: reportItems,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-rose-600 hover:text-rose-700 bg-white hover:bg-rose-50 border border-rose-200 transition-colors cursor-pointer shrink-0"
+                      title={`Laporkan mismatch ${matchedDocForReport.name || matchedDocForReport.code} ke Vendor`}
+                      aria-label={`Report ${matchedDocForReport.code} ke Vendor`}
+                    >
+                      <Flag className="w-3.5 h-3.5" />
+                      <span className="hidden xl:inline">Report</span>
+                    </button>
+                  )}
+                </>
+              );
+            })()}
             {onRefreshDetail && (
               <button
                 type="button"
