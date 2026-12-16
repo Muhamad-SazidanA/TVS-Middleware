@@ -6,7 +6,7 @@ import test from "node:test";
 
 import { matchVendorByOcrText, type VendorCandidate } from "../src/lib/vendorMatching";
 import { resolveBatchAttachmentPath } from "../src/lib/vendorReportPath";
-import { buildVendorReportEmail } from "../src/lib/vendorReportTemplates";
+import { buildStageVendorReportEmail, buildVendorReportEmail } from "../src/lib/vendorReportTemplates";
 import { sendMail, type MailTransporterLike } from "../src/lib/mailer";
 import {
   canManageVendors,
@@ -21,8 +21,11 @@ import {
 import {
   buildSingleFieldMismatchItem,
   buildSpreadsheetRowMismatchItems,
+  buildStage1ReportDocumentOptions,
+  indexLatestSentReportsByDetailId,
   isStage1FieldDocMismatch,
   pickTargetDocForStage1FieldRow,
+  wasFieldReportedInRecord,
 } from "../src/lib/vendorReportUiHelpers";
 import { resolveStage1Kuncian } from "../src/utils/stageLocks";
 import type { Stage1AlignedRowModel, Stage1BlSummaryRowModel } from "../src/app/matching/_components/detailTypes";
@@ -613,4 +616,317 @@ test("UI helpers route exact detailId per docCode and resolve B/L summary expect
   assert.equal(blItems.length, 1);
   assert.equal(blItems[0]?.written, "117");
   assert.equal(blItems[0]?.expected, "118");
+});
+
+test("Stage 1 template & UI helpers support multi-file bundle indexing and badge matching", () => {
+  const email = buildStageVendorReportEmail({
+    lang: "id",
+    vendorName: "Marubeni-Itochu Steel Inc.",
+    picName: "Tanaka",
+    docs: [
+      {
+        docCode: "INVOICE",
+        docNumber: "4JV2X125",
+        attachmentFileName: "Invoice.pdf",
+        reportedItems: [{ field: "Pelabuhan Asal", written: "KWANGYANG", expected: "BUSAN" }],
+      },
+      {
+        docCode: "BL",
+        docNumber: "WHKWJK25032203",
+        attachmentFileName: "BL.pdf",
+        reportedItems: [{ field: "Jumlah Coil", written: "117", expected: "118" }],
+      },
+    ],
+    userNote: "<script>alert('xss')</script> Cek revisi kedua file",
+  });
+
+  assert.match(email.subject, /Stage 1/);
+  assert.match(email.subject, /Invoice \(4JV2X125\)/);
+  assert.match(email.subject, /Bill of Lading \(B\/L\) \(WHKWJK25032203\)/);
+  assert.match(email.bodyText, /Invoice\.pdf, BL\.pdf/);
+  assert.equal(email.bodyHtml.includes("<script>"), false);
+  assert.equal(email.bodyHtml.includes("&lt;script&gt;"), true);
+
+  const bundleIndex = indexLatestSentReportsByDetailId([
+    {
+      id: "rep_stage_1",
+      batchId: "0099",
+      detailId: 101,
+      docCode: "STAGE_1",
+      recipientEmail: "vendor@test.id",
+      ccEmails: [],
+      subject: email.subject,
+      bodyText: email.bodyText,
+      reportedItemsJson: [{ field: "[Invoice] Pelabuhan Asal", written: "KWANGYANG", expected: "BUSAN" }],
+      attachmentFileName: "Invoice.pdf, BL.pdf",
+      attachmentPath: "/tmp/Invoice.pdf",
+      bundleAttachmentsJson: [
+        {
+          detailId: 101,
+          docCode: "INVOICE",
+          attachmentFileName: "Invoice.pdf",
+          reportedItems: [{ field: "Pelabuhan Asal", written: "KWANGYANG", expected: "BUSAN" }],
+        },
+        {
+          detailId: 103,
+          docCode: "BL",
+          attachmentFileName: "BL.pdf",
+          reportedItems: [{ field: "Jumlah Coil", written: "117", expected: "118" }],
+        },
+      ],
+      status: "SENT",
+      sentByName: "Operator",
+      sentAt: "2026-12-16T00:00:00Z",
+      createdAt: "2026-12-16T00:00:00Z",
+    },
+  ]);
+
+  assert.equal(Boolean(bundleIndex[101]), true);
+  assert.equal(Boolean(bundleIndex[103]), true);
+  assert.equal(wasFieldReportedInRecord(bundleIndex[101], "Invoice", "Pelabuhan Asal", "Pelabuhan_Asal"), true);
+  assert.equal(wasFieldReportedInRecord(bundleIndex[103], "BL", "Jumlah Coil", "Jumlah_Coil"), true);
+  assert.equal(wasFieldReportedInRecord(bundleIndex[103], "BL", "Pelabuhan Asal", "Pelabuhan_Asal"), false);
+
+  const stageRow: Stage1AlignedRowModel = {
+    id: "f_pelabuhan",
+    number: "4",
+    label: "Pelabuhan Asal",
+    fieldName: "Pelabuhan_Asal",
+    applicableDocs: ["Invoice", "PL", "BL"],
+    disagreeingDocs: ["BL"],
+    isComparable: true,
+    status: "MISMATCH",
+    primaryDetailId: 101,
+    primaryDocCode: "Invoice",
+    cells: {
+      Invoice: { docCode: "Invoice", docLabel: "Invoice", detailId: 101, applicable: true, docPresent: true, value: "KWANGYANG" },
+      PL: { docCode: "PL", docLabel: "Packing List", detailId: 102, applicable: true, docPresent: true, value: "KWANGYANG" },
+      BL: { docCode: "BL", docLabel: "B/L", detailId: 103, applicable: true, docPresent: true, value: "BUSAN" },
+    },
+  };
+  const stageOpts = buildStage1ReportDocumentOptions({
+    stageDocs: [
+      { detailId: 101, docCode: "Invoice", fileName: "Invoice.pdf" },
+      { detailId: 102, docCode: "PL", fileName: "Packing List.pdf" },
+      { detailId: 103, docCode: "BL", fileName: "BL.pdf" },
+    ],
+    stage1Rows: [stageRow],
+    stage1ItemRows: [],
+    stage1BlSummaryRows: [],
+  });
+  assert.equal(stageOpts.length, 3);
+  assert.equal(stageOpts[0]?.mismatchItems.length, 0);
+  assert.equal(stageOpts[2]?.mismatchItems.length, 1);
+});
+
+test("Stage 1 bundle endpoint sends 1 email with 3 PDF attachments and retries failed bundle cleanly", async () => {
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), "docmatch-stage-bundle-"));
+  try {
+    const batchId = "0088";
+    const batchDir = path.join(tmpBase, "public", "uploads", batchId);
+    fs.mkdirSync(batchDir, { recursive: true });
+    fs.writeFileSync(path.join(batchDir, "Invoice.pdf"), "%PDF-inv");
+    fs.writeFileSync(path.join(batchDir, "Packing List.pdf"), "%PDF-pl");
+    fs.writeFileSync(path.join(batchDir, "BL.pdf"), "%PDF-bl");
+
+    const detailsMap = new Map<number, Record<string, unknown>>([
+      [
+        201,
+        {
+          id: 201,
+          batchId,
+          fileType: "Invoice",
+          fileId: "Invoice.pdf",
+          nomorInvoice: "INV-01",
+          isi: JSON.stringify({
+            fileUrl: `/uploads/${batchId}/Invoice.pdf`,
+            originalFileName: "Invoice.pdf",
+            fields: { Identitas_Penjual: { value: "Marubeni-Itochu Steel Inc." } },
+          }),
+        },
+      ],
+      [
+        202,
+        {
+          id: 202,
+          batchId,
+          fileType: "Packing List",
+          fileId: "Packing List.pdf",
+          nomorInvoice: "PL-01",
+          isi: JSON.stringify({
+            fileUrl: `/uploads/${batchId}/Packing List.pdf`,
+            originalFileName: "Packing List.pdf",
+            fields: { Identitas_Penjual: { value: "Marubeni-Itochu Steel Inc." } },
+          }),
+        },
+      ],
+      [
+        203,
+        {
+          id: 203,
+          batchId,
+          fileType: "Bill of Lading",
+          fileId: "BL.pdf",
+          nomorInvoice: "BL-01",
+          isi: JSON.stringify({
+            fileUrl: `/uploads/${batchId}/BL.pdf`,
+            originalFileName: "BL.pdf",
+            fields: { Shipper: { value: "MARUBENI-ITOCHU STEEL KOREA" } },
+          }),
+        },
+      ],
+    ]);
+
+    const storedReports = new Map<string, Record<string, unknown>>();
+    const actionLogs: Array<Record<string, unknown>> = [];
+    const batchLogs: Array<Record<string, unknown>> = [];
+    let seq = 1;
+    const db: VendorReportDbClient = {
+      detailBatch: {
+        async findUnique({ where }: { where: { id: number } }) {
+          return detailsMap.get(where.id) || null;
+        },
+      },
+      vendor: {
+        async findMany() {
+          return SAMPLE_VENDORS.filter((v) => v.isActive);
+        },
+        async findUnique({ where }: { where: { id: string } }) {
+          return SAMPLE_VENDORS.find((v) => v.id === where.id) || null;
+        },
+      },
+      vendorContact: {
+        async findUnique({ where }: { where: { vendorId_docCode: { vendorId: string; docCode: string } } }) {
+          if (where.vendorId_docCode.vendorId !== "v_marubeni") return null;
+          return {
+            id: `vc_${where.vendorId_docCode.docCode}`,
+            vendorId: "v_marubeni",
+            docCode: where.vendorId_docCode.docCode,
+            email: "vendor-same@marubeni.test",
+            ccEmails: ["ops@marubeni.test"],
+            picName: "Tanaka",
+          };
+        },
+      },
+      vendorReport: {
+        async create({ data }: { data: Record<string, unknown> }) {
+          const id = `rep_stage_${seq++}`;
+          const rec = { id, createdAt: new Date(), ...data };
+          storedReports.set(id, rec);
+          return rec;
+        },
+        async update({ where, data }: { where: { id: string }; data: Record<string, unknown> }) {
+          const existing = storedReports.get(where.id);
+          if (!existing) throw new Error("Not found");
+          const updated = { ...existing, ...data };
+          storedReports.set(where.id, updated);
+          return updated;
+        },
+        async findUnique({ where }: { where: { id: string } }) {
+          return storedReports.get(where.id) || null;
+        },
+        async findMany() {
+          return Array.from(storedReports.values());
+        },
+      },
+      actionLog: {
+        async create({ data }: { data: Record<string, unknown> }) {
+          actionLogs.push(data);
+          return data;
+        },
+      },
+    };
+
+    const smtpEnv = {
+      SMTP_HOST: "smtp.example.com",
+      SMTP_PORT: "587",
+      SMTP_SECURE: "false",
+      MAIL_FROM: "docmatch@example.com",
+    };
+
+    const sentPayloads: Array<{ attachments?: Array<{ filename: string; path?: string }> }> = [];
+    const okRes = await handleSubmitVendorReport({
+      db,
+      actor: { id: "user_1", name: "Operator", role: "STAFF" },
+      batchId,
+      body: {
+        mode: "stage1",
+        documents: [
+          { detailId: 201, reportedItems: [{ field: "Pelabuhan Asal", written: "A", expected: "B" }] },
+          { detailId: 202, reportedItems: [{ field: "Pelabuhan Asal", written: "A", expected: "B" }] },
+          { detailId: 203, reportedItems: [{ field: "Jumlah Coil", written: "117", expected: "118" }] },
+        ],
+        userNote: "Tolong revisi Stage 1",
+        lang: "id",
+      },
+      baseDir: tmpBase,
+      envSource: smtpEnv,
+      transporter: {
+        async sendMail(mailOptions) {
+          sentPayloads.push(mailOptions);
+          return { messageId: "stage-bundle-1" };
+        },
+      },
+      createBatchLogFn: async (entry) => {
+        batchLogs.push(entry);
+      },
+    });
+
+    assert.equal(okRes.status, 200);
+    assert.equal(sentPayloads.length, 1);
+    assert.deepEqual(
+      sentPayloads[0]?.attachments?.map((a) => a.filename),
+      ["Invoice.pdf", "Packing List.pdf", "BL.pdf"]
+    );
+    const saved = okRes.body.report as Record<string, unknown>;
+    assert.equal(saved.docCode, "STAGE_1");
+    assert.equal((saved.bundleAttachmentsJson as unknown[]).length, 3);
+
+    // Failed bundle + Retry preserves all 3 attachments
+    const failRes = await handleSubmitVendorReport({
+      db,
+      actor: { id: "user_1", name: "Operator", role: "STAFF" },
+      batchId,
+      body: {
+        mode: "stage1",
+        documents: [
+          { detailId: 201, reportedItems: [{ field: "Pelabuhan Asal", written: "A", expected: "B" }] },
+          { detailId: 203, reportedItems: [{ field: "Jumlah Coil", written: "117", expected: "118" }] },
+        ],
+        userNote: "Retry check",
+        lang: "en",
+      },
+      baseDir: tmpBase,
+      envSource: smtpEnv,
+      transporter: {
+        async sendMail() {
+          throw new Error("SMTP temp error");
+        },
+      },
+    });
+    assert.equal(failRes.status, 502);
+    const failedBundle = failRes.body.report as Record<string, unknown>;
+
+    const retrySent: Array<{ attachments?: Array<{ filename: string }> }> = [];
+    const retryRes = await handleRetryVendorReport({
+      db,
+      actor: { id: "user_1", name: "Operator", role: "STAFF" },
+      reportId: String(failedBundle.id),
+      baseDir: tmpBase,
+      envSource: smtpEnv,
+      transporter: {
+        async sendMail(mailOptions) {
+          retrySent.push(mailOptions);
+          return { messageId: "stage-bundle-retry" };
+        },
+      },
+    });
+    assert.equal(retryRes.status, 200);
+    assert.deepEqual(
+      retrySent[0]?.attachments?.map((a) => a.filename),
+      ["Invoice.pdf", "BL.pdf"]
+    );
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
 });

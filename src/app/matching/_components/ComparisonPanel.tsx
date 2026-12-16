@@ -31,6 +31,7 @@ import {
   buildSpreadsheetRowMismatchItems,
   formatReportShortDate,
   pickTargetDocForStage1FieldRow,
+  wasFieldReportedInRecord,
   type VendorReportRecord,
 } from "~/lib/vendorReportUiHelpers";
 import type { ReportedItemInput } from "~/lib/vendorReportTemplates";
@@ -172,6 +173,7 @@ export interface ComparisonPanelProps {
     detailId: number;
     docCode: string;
     items: ReportedItemInput[];
+    defaultMode?: "single" | "stage1";
   }) => void;
   onRetryVendorReport?: (reportId: string) => Promise<void> | void;
   retryingReportId?: string | null;
@@ -1642,15 +1644,12 @@ export default function ComparisonPanel({
               const cardDetailId =
                 targetCell?.docPresent && targetCell.detailId > 0 ? targetCell.detailId : 0;
               const cardReport = cardDetailId > 0 ? latestReportByDetailId?.[cardDetailId] : undefined;
-              const fieldLabelKey = (row.label || row.fieldName || "").toLowerCase();
-              const fieldWasReported =
-                cardReport?.status === "SENT" &&
-                Array.isArray(cardReport.reportedItemsJson) &&
-                cardReport.reportedItemsJson.some(
-                  (it) =>
-                    String(it.field || "").toLowerCase() === fieldLabelKey ||
-                    String(it.field || "").toLowerCase() === (row.fieldName || "").toLowerCase()
-                );
+              const fieldWasReported = wasFieldReportedInRecord(
+                cardReport,
+                cardTargetDoc,
+                row.label || row.fieldName,
+                row.fieldName
+              );
               const reportedDate =
                 fieldWasReported && cardReport
                   ? formatReportShortDate(cardReport.sentAt || cardReport.createdAt)
@@ -1674,6 +1673,7 @@ export default function ComparisonPanel({
                           detailId: cardDetailId,
                           docCode: cardTargetDoc,
                           items: [buildSingleFieldMismatchItem(row, cardTargetDoc, stage1Kuncian)],
+                          defaultMode: "single",
                         });
                       }}
                       className="p-1 rounded-md text-rose-500 hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
@@ -1863,6 +1863,9 @@ export default function ComparisonPanel({
                   : "";
               const stage1TargetCode = (normalizeStage1DocCode(matchedDocForReport.code) ||
                 "Invoice") as Stage1DocCode;
+              const stage1DocsCount = groups.filter(
+                (g) => Boolean(normalizeStage1DocCode(g.docCode)) && g.supportingDoc.id > 0
+              ).length;
               const reportItems = isStage1Mode
                 ? buildAllDocMismatches({
                     docCode: stage1TargetCode,
@@ -1892,10 +1895,18 @@ export default function ComparisonPanel({
                           detailId: matchedDocForReport.id,
                           docCode: matchedDocForReport.code,
                           items: reportItems,
+                          defaultMode:
+                            isStage1Mode && isAllSelected && stage1DocsCount > 1
+                              ? "stage1"
+                              : "single",
                         })
                       }
                       className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-rose-600 hover:text-rose-700 bg-white hover:bg-rose-50 border border-rose-200 transition-colors cursor-pointer shrink-0"
-                      title={`Laporkan mismatch ${matchedDocForReport.name || matchedDocForReport.code} ke Vendor`}
+                      title={
+                        isStage1Mode && isAllSelected && stage1DocsCount > 1
+                          ? "Laporkan dokumen Stage 1 (per file / sekaligus 3 file) ke Vendor"
+                          : `Laporkan mismatch ${matchedDocForReport.name || matchedDocForReport.code} ke Vendor`
+                      }
                       aria-label={`Report ${matchedDocForReport.code} ke Vendor`}
                     >
                       <Flag className="w-3.5 h-3.5" />
@@ -2420,6 +2431,7 @@ export default function ComparisonPanel({
                                     stage1ItemRows,
                                     stage1BlSummaryRows
                                   ),
+                                  defaultMode: "single",
                                 });
                               }
                             : undefined

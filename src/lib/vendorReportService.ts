@@ -7,21 +7,24 @@ import {
   canRetryVendorReport,
   canSendVendorReport,
   normalizeDocCode,
+  normalizeEmail,
   type DocCode,
 } from "./vendorReportConstants";
 import {
   extractDocNumberFromIsi,
   extractFileMetaFromIsi,
   extractVendorOcrSourceText,
+  getOcrFieldForDocCode,
   matchVendorByOcrText,
   type VendorCandidate,
 } from "./vendorMatching";
 import { resolveBatchAttachmentPath } from "./vendorReportPath";
 import {
+  buildStageVendorReportEmail,
   buildVendorReportEmail,
   type ReportedItemInput,
 } from "./vendorReportTemplates";
-import { sendMail, type MailTransporterLike, type SendMailInput } from "./mailer";
+import { sendMail, type MailAttachment, type MailTransporterLike, type SendMailInput } from "./mailer";
 
 export interface ActorContext {
   id: string;
@@ -29,12 +32,28 @@ export interface ActorContext {
   role: string;
 }
 
-export interface VendorReportRequestBody {
+export interface StageReportDocumentInput {
   detailId?: unknown;
   reportedItems?: unknown;
+}
+
+export interface VendorReportRequestBody {
+  mode?: unknown;
+  detailId?: unknown;
+  reportedItems?: unknown;
+  documents?: unknown;
   userNote?: unknown;
   lang?: unknown;
   manualVendorId?: unknown;
+}
+
+export interface BundleAttachmentSnapshot {
+  detailId: number;
+  docCode: DocCode;
+  docNumber: string;
+  attachmentFileName: string;
+  attachmentPath: string;
+  reportedItems: ReportedItemInput[];
 }
 
 export interface VendorReportDbClient {
@@ -318,6 +337,90 @@ export async function resolveReportTarget(params: {
   };
 }
 
+export type ResolvedReportTargetSuccess = {
+  ok: true;
+  detail: { id: number; batchId: string; fileType: string; fileId: string; isi: unknown };
+  docCode: DocCode;
+  docNumber: string;
+  attachment: { absolutePath: string; fileName: string };
+  ocrFieldName: "Identitas_Penjual" | "Shipper";
+  ocrFieldValue: string;
+  vendor: { id: string; name: string; matchedBy: "ocr" | "manual"; matchedAlias?: string };
+  contact: { id: string; docCode: DocCode; email: string; ccEmails: string[]; picName: string | null };
+};
+
+export type ResolvedReportTargetFailure = {
+  ok: false;
+  status: number;
+  code: string;
+  error: string;
+  extra?: Record<string, unknown>;
+};
+
+export async function resolveStageVendorTargetSummary(params: {
+  db: VendorReportDbClient;
+  batchId: string;
+  detailId: number;
+  manualVendorId?: string | null;
+  baseDir?: string;
+}): Promise<Record<string, unknown>> {
+  const { db, batchId, detailId, manualVendorId, baseDir } = params;
+  const target = await resolveReportTarget({
+    db,
+    batchId,
+    detailId,
+    manualVendorId,
+    baseDir,
+  });
+
+  if (target.ok === true) {
+    return {
+      detailId,
+      status: "ready",
+      docCode: target.docCode,
+      docNumber: target.docNumber,
+      attachmentFileName: target.attachment.fileName,
+      ocrFieldName: target.ocrFieldName,
+      ocrFieldValue: target.ocrFieldValue,
+      vendor: target.vendor,
+      contact: target.contact,
+    };
+  }
+
+  const failedTarget = target as ResolvedReportTargetFailure;
+  const detail = await db.detailBatch.findUnique({ where: { id: detailId } });
+  const docCode = detail ? normalizeDocCode(detail.fileType) : null;
+  const fileMeta = detail ? extractFileMetaFromIsi(detail.isi) : { fileUrl: null, originalFileName: null };
+  return {
+    detailId,
+    status: failedTarget.code,
+    error: failedTarget.error,
+    docCode,
+    docNumber:
+      detail && docCode
+        ? extractDocNumberFromIsi(detail.isi, docCode, detail.nomorInvoice)
+        : "",
+    attachmentFileName: fileMeta.originalFileName || detail?.fileId || "",
+    ocrFieldName: docCode ? getOcrFieldForDocCode(docCode) : "Identitas_Penjual",
+    ocrFieldValue: detail && docCode ? extractVendorOcrSourceText(detail.isi, docCode) : "",
+    ...(failedTarget.extra || {}),
+  };
+}
+
+function dedupeEmails(lists: string[][]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const list of lists) {
+    for (const raw of list) {
+      const normalized = normalizeEmail(raw);
+      if (!normalized || seen.has(normalized)) continue;
+      seen.add(normalized);
+      out.push(normalized);
+    }
+  }
+  return out;
+}
+
 export async function handleSubmitVendorReport(params: {
   db: VendorReportDbClient;
   actor: ActorContext | null;
@@ -346,11 +449,6 @@ export async function handleSubmitVendorReport(params: {
     return { status: 400, body: { error: "Batch ID tidak valid." } };
   }
 
-  const detailId = parsePositiveDetailId(body.detailId);
-  if (!detailId) {
-    return { status: 400, body: { error: "detailId wajib berupa angka positif yang valid." } };
-  }
-
   const lang = body.lang === "id" ? "id" : body.lang === "en" ? "en" : null;
   if (!lang) {
     return { status: 400, body: { error: "lang wajib bernilai 'en' atau 'id'." } };
@@ -365,76 +463,184 @@ export async function handleSubmitVendorReport(params: {
     };
   }
 
-  const itemsCheck = sanitizeReportedItems(body.reportedItems);
-  if (itemsCheck.ok === false) {
-    return { status: 400, body: { error: itemsCheck.error } };
-  }
+  const manualVendorId = typeof body.manualVendorId === "string" ? body.manualVendorId : undefined;
 
-  const target = await resolveReportTarget({
-    db,
-    batchId,
-    detailId,
-    manualVendorId:
-      typeof body.manualVendorId === "string" ? body.manualVendorId : undefined,
-    baseDir,
-  });
+  // Normalize either legacy single-document payload or multi-document Stage 1 payload
+  const rawDocs: StageReportDocumentInput[] = Array.isArray(body.documents)
+    ? (body.documents as StageReportDocumentInput[])
+    : [{ detailId: body.detailId, reportedItems: body.reportedItems }];
 
-  if (target.ok === false) {
+  if (rawDocs.length === 0 || rawDocs.length > 3) {
     return {
-      status: target.status,
-      body: {
-        error: target.error,
-        code: target.code,
-        ...(target.extra || {}),
-      },
+      status: 400,
+      body: { error: "Pilih minimal 1 dan maksimal 3 dokumen Stage 1 untuk dikirim." },
     };
   }
 
-  // Note (Step 4 & Step 5): Server always rebuilds subject, bodyText, and HTML-escaped bodyHtml
-  // strictly from templates using validated reportedItems and plain-text userNote.
-  const builtEmail = buildVendorReportEmail({
-    lang,
-    docCode: target.docCode,
-    docNumber: target.docNumber,
-    attachmentFileName: target.attachment.fileName,
-    vendorName: target.vendor.name,
-    picName: target.contact.picName,
-    reportedItems: itemsCheck.items,
-    userNote: trimmedNote || null,
-  });
+  const seenDetailIds = new Set<number>();
+  const normalizedDocs: Array<{ detailId: number; reportedItems: ReportedItemInput[] }> = [];
+  for (let i = 0; i < rawDocs.length; i++) {
+    const entry = rawDocs[i];
+    const parsedId = parsePositiveDetailId(entry?.detailId);
+    if (!parsedId) {
+      return {
+        status: 400,
+        body: { error: `detailId pada dokumen ke-${i + 1} wajib berupa angka positif yang valid.` },
+      };
+    }
+    if (seenDetailIds.has(parsedId)) {
+      return {
+        status: 400,
+        body: { error: "Dokumen yang sama tidak boleh dipilih lebih dari sekali." },
+      };
+    }
+    seenDetailIds.add(parsedId);
+
+    const itemsCheck = sanitizeReportedItems(entry?.reportedItems);
+    if (itemsCheck.ok === false) {
+      return { status: 400, body: { error: itemsCheck.error } };
+    }
+    normalizedDocs.push({ detailId: parsedId, reportedItems: itemsCheck.items });
+  }
+
+  const resolvedDocs: Array<{
+    target: ResolvedReportTargetSuccess;
+    reportedItems: ReportedItemInput[];
+  }> = [];
+
+  for (const docInput of normalizedDocs) {
+    const target = await resolveReportTarget({
+      db,
+      batchId,
+      detailId: docInput.detailId,
+      manualVendorId,
+      baseDir,
+    });
+    if (target.ok === false) {
+      return {
+        status: target.status,
+        body: {
+          error: target.error,
+          code: target.code,
+          detailId: docInput.detailId,
+          ...(target.extra || {}),
+        },
+      };
+    }
+    resolvedDocs.push({ target, reportedItems: docInput.reportedItems });
+  }
+
+  const primary = resolvedDocs[0]!;
+  const primaryVendorId = primary.target.vendor.id;
+  const primaryEmail = normalizeEmail(primary.target.contact.email);
+
+  for (const entry of resolvedDocs.slice(1)) {
+    if (entry.target.vendor.id !== primaryVendorId) {
+      return {
+        status: 422,
+        body: {
+          error: `Dokumen ${DOC_CODE_LABELS[entry.target.docCode]} terdeteksi milik vendor berbeda ("${entry.target.vendor.name}" vs "${primary.target.vendor.name}"). Kirim secara terpisah per dokumen.`,
+          code: "mixed_vendor_contact_conflict",
+        },
+      };
+    }
+    if (normalizeEmail(entry.target.contact.email) !== primaryEmail) {
+      return {
+        status: 422,
+        body: {
+          error: `Email tujuan ${DOC_CODE_LABELS[entry.target.docCode]} (${entry.target.contact.email}) berbeda dengan ${DOC_CODE_LABELS[primary.target.docCode]} (${primary.target.contact.email}). Kirim secara terpisah agar akurat.`,
+          code: "mixed_vendor_contact_conflict",
+        },
+      };
+    }
+  }
+
+  const mergedCcEmails = dedupeEmails(resolvedDocs.map((d) => d.target.contact.ccEmails));
+  const isStageBundle = resolvedDocs.length > 1;
+  const primaryDoc = primary.target;
+
+  // Server always rebuilds subject, bodyText, and HTML-escaped bodyHtml strictly from templates.
+  const builtEmail = isStageBundle
+    ? buildStageVendorReportEmail({
+        lang,
+        docs: resolvedDocs.map((d) => ({
+          docCode: d.target.docCode,
+          docNumber: d.target.docNumber,
+          attachmentFileName: d.target.attachment.fileName,
+          reportedItems: d.reportedItems,
+        })),
+        vendorName: primaryDoc.vendor.name,
+        picName: primaryDoc.contact.picName,
+        userNote: trimmedNote || null,
+      })
+    : buildVendorReportEmail({
+        lang,
+        docCode: primaryDoc.docCode,
+        docNumber: primaryDoc.docNumber,
+        attachmentFileName: primaryDoc.attachment.fileName,
+        vendorName: primaryDoc.vendor.name,
+        picName: primaryDoc.contact.picName,
+        reportedItems: primary.reportedItems,
+        userNote: trimmedNote || null,
+      });
+
+  const bundleSnapshots: BundleAttachmentSnapshot[] = resolvedDocs.map((d) => ({
+    detailId: d.target.detail.id,
+    docCode: d.target.docCode,
+    docNumber: d.target.docNumber,
+    attachmentFileName: d.target.attachment.fileName,
+    attachmentPath: d.target.attachment.absolutePath,
+    reportedItems: d.reportedItems,
+  }));
+
+  const storedItems: ReportedItemInput[] = isStageBundle
+    ? resolvedDocs.flatMap((d) =>
+        d.reportedItems.map((it) => ({
+          field: `[${DOC_CODE_LABELS[d.target.docCode]}] ${it.field}`,
+          written: it.written,
+          expected: it.expected,
+        }))
+      )
+    : primary.reportedItems;
+
+  const docLabelsSummary = resolvedDocs
+    .map((d) => DOC_CODE_LABELS[d.target.docCode])
+    .join(", ");
+  const fileNamesSummary = resolvedDocs.map((d) => d.target.attachment.fileName).join(", ");
 
   const baseSnapshot = {
     batchId,
-    detailId: target.detail.id,
-    docCode: target.docCode,
-    vendorId: target.vendor.id,
-    recipientEmail: target.contact.email,
-    ccEmails: target.contact.ccEmails,
+    detailId: primaryDoc.detail.id,
+    docCode: isStageBundle ? "STAGE_1" : primaryDoc.docCode,
+    vendorId: primaryDoc.vendor.id,
+    recipientEmail: primaryDoc.contact.email,
+    ccEmails: mergedCcEmails,
     subject: builtEmail.subject,
     bodyText: builtEmail.bodyText,
     userNote: trimmedNote || null,
-    reportedItemsJson: itemsCheck.items,
-    attachmentFileName: target.attachment.fileName,
-    attachmentPath: target.attachment.absolutePath,
+    reportedItemsJson: storedItems,
+    attachmentFileName: fileNamesSummary,
+    attachmentPath: primaryDoc.attachment.absolutePath,
+    ...(isStageBundle ? { bundleAttachmentsJson: bundleSnapshots } : {}),
     sentById: actor.id,
     sentByName: actor.name,
   };
 
+  const mailAttachments: MailAttachment[] = resolvedDocs.map((d) => ({
+    filename: d.target.attachment.fileName,
+    path: d.target.attachment.absolutePath,
+    contentType: "application/pdf",
+  }));
+
   try {
     await doSendMail(
       {
-        to: target.contact.email,
-        cc: target.contact.ccEmails,
+        to: primaryDoc.contact.email,
+        cc: mergedCcEmails,
         subject: builtEmail.subject,
         text: builtEmail.bodyText,
         html: builtEmail.bodyHtml,
-        attachments: [
-          {
-            filename: target.attachment.fileName,
-            path: target.attachment.absolutePath,
-            contentType: "application/pdf",
-          },
-        ],
+        attachments: mailAttachments,
       },
       { envSource, transporter }
     );
@@ -454,12 +660,12 @@ export async function handleSubmitVendorReport(params: {
     await db.actionLog.create({
       data: {
         batchId,
-        docType: target.detail.fileType,
-        docNumber: target.docNumber || null,
+        docType: isStageBundle ? "STAGE_1" : primaryDoc.detail.fileType,
+        docNumber: primaryDoc.docNumber || null,
         fieldName: "VENDOR_REPORT",
         oldValue: null,
-        newValue: `FAILED -> ${target.contact.email}`,
-        notes: `Gagal mengirim report vendor (${target.vendor.name}): ${errMsg}`,
+        newValue: `FAILED -> ${primaryDoc.contact.email}`,
+        notes: `Gagal mengirim report vendor (${primaryDoc.vendor.name} | ${docLabelsSummary}): ${errMsg}`,
         actionBy: actor.name,
       },
     });
@@ -470,15 +676,15 @@ export async function handleSubmitVendorReport(params: {
         step: "VENDOR_REPORT",
         stepNumber: 4,
         level: "ERROR",
-        title: `Gagal Report ke Vendor: ${DOC_CODE_LABELS[target.docCode]}`,
-        message: `Email ke ${target.contact.email} (${target.vendor.name}) gagal dikirim: ${errMsg}`,
-        fileType: target.detail.fileType,
-        fileName: target.attachment.fileName,
+        title: `Gagal Report ke Vendor: ${isStageBundle ? "Stage 1" : DOC_CODE_LABELS[primaryDoc.docCode]}`,
+        message: `Email ke ${primaryDoc.contact.email} (${primaryDoc.vendor.name}) gagal dikirim: ${errMsg}`,
+        fileType: isStageBundle ? "STAGE_1" : primaryDoc.detail.fileType,
+        fileName: fileNamesSummary,
         details: {
           reportId: failedReport.id,
-          detailId: target.detail.id,
-          docCode: target.docCode,
-          vendorId: target.vendor.id,
+          detailId: primaryDoc.detail.id,
+          docCode: baseSnapshot.docCode,
+          vendorId: primaryDoc.vendor.id,
           status: "FAILED",
         },
       });
@@ -507,12 +713,12 @@ export async function handleSubmitVendorReport(params: {
   await db.actionLog.create({
     data: {
       batchId,
-      docType: target.detail.fileType,
-      docNumber: target.docNumber || null,
+      docType: isStageBundle ? "STAGE_1" : primaryDoc.detail.fileType,
+      docNumber: primaryDoc.docNumber || null,
       fieldName: "VENDOR_REPORT",
       oldValue: null,
-      newValue: `SENT -> ${target.contact.email}`,
-      notes: `Report terkirim ke ${target.vendor.name} (${target.contact.email}) — ${itemsCheck.items.length} item${trimmedNote ? ` | Catatan: ${trimmedNote}` : ""}`,
+      newValue: `SENT -> ${primaryDoc.contact.email}`,
+      notes: `Report (${docLabelsSummary}) terkirim ke ${primaryDoc.vendor.name} (${primaryDoc.contact.email}) — ${storedItems.length} item${trimmedNote ? ` | Catatan: ${trimmedNote}` : ""}`,
       actionBy: actor.name,
     },
   });
@@ -523,16 +729,16 @@ export async function handleSubmitVendorReport(params: {
       step: "VENDOR_REPORT",
       stepNumber: 4,
       level: "SUCCESS",
-      title: `Report Terkirim ke Vendor: ${DOC_CODE_LABELS[target.docCode]}`,
-      message: `Email koreksi terkirim ke ${target.contact.email} (${target.vendor.name}) dengan lampiran "${target.attachment.fileName}".`,
-      fileType: target.detail.fileType,
-      fileName: target.attachment.fileName,
+      title: `Report Terkirim ke Vendor: ${isStageBundle ? `Stage 1 (${docLabelsSummary})` : DOC_CODE_LABELS[primaryDoc.docCode]}`,
+      message: `Email koreksi terkirim ke ${primaryDoc.contact.email} (${primaryDoc.vendor.name}) dengan lampiran "${fileNamesSummary}".`,
+      fileType: isStageBundle ? "STAGE_1" : primaryDoc.detail.fileType,
+      fileName: fileNamesSummary,
       details: {
         reportId: sentReport.id,
-        detailId: target.detail.id,
-        docCode: target.docCode,
-        vendorId: target.vendor.id,
-        recipientEmail: target.contact.email,
+        detailId: primaryDoc.detail.id,
+        docCode: baseSnapshot.docCode,
+        vendorId: primaryDoc.vendor.id,
+        recipientEmail: primaryDoc.contact.email,
         status: "SENT",
       },
     });
@@ -590,36 +796,97 @@ export async function handleRetryVendorReport(params: {
     };
   }
 
-  const attachmentCheck = resolveBatchAttachmentPath({
-    batchId: report.batchId,
-    storedAbsolutePath: report.attachmentPath,
-    fallbackFileName: report.attachmentFileName,
-    baseDir,
-  });
+  const bundleRaw = Array.isArray(report.bundleAttachmentsJson)
+    ? (report.bundleAttachmentsJson as BundleAttachmentSnapshot[])
+    : [];
 
-  if (attachmentCheck.ok === false) {
-    return {
-      status: attachmentCheck.code === "path_outside_batch_dir" ? 403 : 404,
-      body: { error: attachmentCheck.error, code: attachmentCheck.code },
-    };
+  let mailAttachments: MailAttachment[] = [];
+  let snapshotHtml = "";
+  const isLangId = String(report.subject || "").includes("Koreksi");
+
+  if (bundleRaw.length > 0) {
+    const validatedDocs: Array<{
+      docCode: DocCode;
+      docNumber: string;
+      attachmentFileName: string;
+      reportedItems: ReportedItemInput[];
+    }> = [];
+
+    for (const att of bundleRaw) {
+      const check = resolveBatchAttachmentPath({
+        batchId: report.batchId,
+        storedAbsolutePath: att.attachmentPath,
+        fallbackFileName: att.attachmentFileName,
+        baseDir,
+      });
+      if (check.ok === false) {
+        return {
+          status: check.code === "path_outside_batch_dir" ? 403 : 404,
+          body: { error: check.error, code: check.code },
+        };
+      }
+      mailAttachments.push({
+        filename: att.attachmentFileName,
+        path: check.absolutePath,
+        contentType: "application/pdf",
+      });
+      validatedDocs.push({
+        docCode: normalizeDocCode(att.docCode) || "INVOICE",
+        docNumber: att.docNumber || "",
+        attachmentFileName: att.attachmentFileName,
+        reportedItems: Array.isArray(att.reportedItems) ? att.reportedItems : [],
+      });
+    }
+
+    snapshotHtml = buildStageVendorReportEmail({
+      lang: isLangId ? "id" : "en",
+      docs: validatedDocs,
+      userNote: report.userNote,
+    }).bodyHtml;
+  } else {
+    const attachmentCheck = resolveBatchAttachmentPath({
+      batchId: report.batchId,
+      storedAbsolutePath: report.attachmentPath,
+      fallbackFileName: report.attachmentFileName,
+      baseDir,
+    });
+
+    if (attachmentCheck.ok === false) {
+      return {
+        status: attachmentCheck.code === "path_outside_batch_dir" ? 403 : 404,
+        body: { error: attachmentCheck.error, code: attachmentCheck.code },
+      };
+    }
+
+    const detail = await db.detailBatch.findUnique({ where: { id: report.detailId } });
+    const docCode = normalizeDocCode(report.docCode) || "INVOICE";
+    const docNumber = detail ? extractDocNumberFromIsi(detail.isi, docCode, detail.nomorInvoice) : "";
+    const items = Array.isArray(report.reportedItemsJson)
+      ? (report.reportedItemsJson as ReportedItemInput[])
+      : [];
+
+    // Re-build safe HTML only for multipart HTML parity while strictly using snapshot subject & text
+    snapshotHtml = buildVendorReportEmail({
+      lang: isLangId ? "id" : "en",
+      docCode,
+      docNumber,
+      attachmentFileName: report.attachmentFileName,
+      reportedItems: items,
+      userNote: report.userNote,
+    }).bodyHtml;
+
+    mailAttachments = [
+      {
+        filename: report.attachmentFileName,
+        path: attachmentCheck.absolutePath,
+        contentType: "application/pdf",
+      },
+    ];
   }
 
   const detail = await db.detailBatch.findUnique({ where: { id: report.detailId } });
-  const docCode = normalizeDocCode(report.docCode) || "INVOICE";
+  const docCode = normalizeDocCode(report.docCode) || (bundleRaw.length > 1 ? "INVOICE" : "INVOICE");
   const docNumber = detail ? extractDocNumberFromIsi(detail.isi, docCode, detail.nomorInvoice) : "";
-  const items = Array.isArray(report.reportedItemsJson)
-    ? (report.reportedItemsJson as ReportedItemInput[])
-    : [];
-
-  // Re-build safe HTML only for multipart HTML parity while strictly using snapshot subject & text
-  const snapshotHtml = buildVendorReportEmail({
-    lang: String(report.subject || "").includes("Koreksi") ? "id" : "en",
-    docCode,
-    docNumber,
-    attachmentFileName: report.attachmentFileName,
-    reportedItems: items,
-    userNote: report.userNote,
-  }).bodyHtml;
 
   const mailOptions: SendMailInput = {
     to: report.recipientEmail,
@@ -627,13 +894,7 @@ export async function handleRetryVendorReport(params: {
     subject: report.subject,
     text: report.bodyText,
     html: snapshotHtml,
-    attachments: [
-      {
-        filename: report.attachmentFileName,
-        path: attachmentCheck.absolutePath,
-        contentType: "application/pdf",
-      },
-    ],
+    attachments: mailAttachments,
   };
 
   try {

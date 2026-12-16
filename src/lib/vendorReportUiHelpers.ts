@@ -6,9 +6,19 @@ import type {
 import type { Stage1SpreadsheetRow } from "~/app/matching/_components/Stage1LineItemsTables";
 import type { ReportedItemInput } from "./vendorReportTemplates";
 import type { Stage1KuncianResolutionResult } from "~/utils/stageLocks";
-import { STAGE1_DOC_ORDER, type Stage1DocCode } from "~/utils/stage1Config";
+import { STAGE1_DOC_ORDER, STAGE1_DOC_LABELS, type Stage1DocCode } from "~/utils/stage1Config";
 import { getStage1CellComparisonStatus } from "~/app/matching/_components/detailAdapter";
 import type { DbEquivalencyGroup } from "~/utils/valueEquivalency";
+import { normalizeDocCode, type DocCode } from "./vendorReportConstants";
+
+export interface VendorReportBundleAttachment {
+  detailId: number;
+  docCode: DocCode | string;
+  docNumber?: string;
+  attachmentFileName: string;
+  attachmentPath?: string;
+  reportedItems: ReportedItemInput[];
+}
 
 export interface VendorReportRecord {
   id: string;
@@ -25,12 +35,78 @@ export interface VendorReportRecord {
   reportedItemsJson: ReportedItemInput[];
   attachmentFileName: string;
   attachmentPath: string;
+  bundleAttachmentsJson?: VendorReportBundleAttachment[] | null;
   status: "SENT" | "FAILED" | "RESOLVED" | string;
   sentById?: string | null;
   sentByName: string;
   sentAt?: string | null;
   errorMessage?: string | null;
   createdAt: string;
+}
+
+export interface ReportDocumentOption {
+  detailId: number;
+  docCode: Stage1DocCode;
+  normalizedDocCode: DocCode;
+  docLabel: string;
+  fileName: string;
+  mismatchItems: ReportedItemInput[];
+  candidateItems: ReportedItemInput[];
+}
+
+export function indexLatestSentReportsByDetailId(
+  vendorReports: VendorReportRecord[]
+): Record<number, VendorReportRecord> {
+  const map: Record<number, VendorReportRecord> = {};
+  for (const rep of vendorReports) {
+    if (rep.status !== "SENT") continue;
+    if (rep.detailId > 0 && !map[rep.detailId]) {
+      map[rep.detailId] = rep;
+    }
+    if (Array.isArray(rep.bundleAttachmentsJson)) {
+      for (const att of rep.bundleAttachmentsJson) {
+        if (att?.detailId > 0 && !map[att.detailId]) {
+          map[att.detailId] = rep;
+        }
+      }
+    }
+  }
+  return map;
+}
+
+export function wasFieldReportedInRecord(
+  report: VendorReportRecord | undefined,
+  docCode: Stage1DocCode,
+  fieldLabel: string,
+  fieldName?: string
+): boolean {
+  if (!report || report.status !== "SENT") return false;
+  const labelKey = (fieldLabel || fieldName || "").trim().toLowerCase();
+  const rawKey = (fieldName || "").trim().toLowerCase();
+  const normalizedTargetDoc = normalizeDocCode(docCode);
+
+  if (Array.isArray(report.bundleAttachmentsJson) && report.bundleAttachmentsJson.length > 0) {
+    const matchedDoc = report.bundleAttachmentsJson.find(
+      (att) => normalizeDocCode(att.docCode) === normalizedTargetDoc
+    );
+    if (matchedDoc && Array.isArray(matchedDoc.reportedItems)) {
+      return matchedDoc.reportedItems.some((it) => {
+        const k = String(it.field || "").trim().toLowerCase();
+        return k === labelKey || (rawKey && k === rawKey);
+      });
+    }
+  }
+
+  if (!Array.isArray(report.reportedItemsJson)) return false;
+  return report.reportedItemsJson.some((it) => {
+    const k = String(it.field || "").trim().toLowerCase();
+    return (
+      k === labelKey ||
+      (rawKey && k === rawKey) ||
+      (labelKey && k.endsWith(`] ${labelKey}`)) ||
+      (rawKey && k.endsWith(`] ${rawKey}`))
+    );
+  });
 }
 
 export function formatReportShortDate(dateValue?: string | null): string {
@@ -346,4 +422,54 @@ export function buildAllDocCandidateItems(params: {
   }
 
   return items;
+}
+
+export function buildStage1ReportDocumentOptions(params: {
+  stageDocs: Array<{ detailId: number; docCode: Stage1DocCode; fileName: string }>;
+  stage1Rows: Stage1AlignedRowModel[];
+  stage1ItemRows: Stage1AlignedItemRowModel[];
+  stage1BlSummaryRows: Stage1BlSummaryRowModel[];
+  stage1Kuncian?: Stage1KuncianResolutionResult;
+  equivalencyGroups?: DbEquivalencyGroup[];
+}): ReportDocumentOption[] {
+  const {
+    stageDocs,
+    stage1Rows,
+    stage1ItemRows,
+    stage1BlSummaryRows,
+    stage1Kuncian,
+    equivalencyGroups = [],
+  } = params;
+
+  const out: ReportDocumentOption[] = [];
+  for (const s1Code of STAGE1_DOC_ORDER) {
+    const doc = stageDocs.find((d) => d.docCode === s1Code && d.detailId > 0);
+    if (!doc) continue;
+    const normalizedDocCode = normalizeDocCode(s1Code);
+    if (!normalizedDocCode) continue;
+
+    out.push({
+      detailId: doc.detailId,
+      docCode: s1Code,
+      normalizedDocCode,
+      docLabel: STAGE1_DOC_LABELS[s1Code] || s1Code,
+      fileName: doc.fileName,
+      mismatchItems: buildAllDocMismatches({
+        docCode: s1Code,
+        stage1Rows,
+        stage1ItemRows,
+        stage1BlSummaryRows,
+        stage1Kuncian,
+        equivalencyGroups,
+      }),
+      candidateItems: buildAllDocCandidateItems({
+        docCode: s1Code,
+        stage1Rows,
+        stage1ItemRows,
+        stage1BlSummaryRows,
+        stage1Kuncian,
+      }),
+    });
+  }
+  return out;
 }

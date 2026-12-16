@@ -2,16 +2,9 @@ import { NextResponse } from "next/server";
 import { db } from "~/server/db";
 import { auth } from "~/server/auth";
 import {
-  resolveReportTarget,
+  resolveStageVendorTargetSummary,
   type VendorReportDbClient,
 } from "~/lib/vendorReportService";
-import {
-  extractDocNumberFromIsi,
-  extractFileMetaFromIsi,
-  extractVendorOcrSourceText,
-  getOcrFieldForDocCode,
-} from "~/lib/vendorMatching";
-import { normalizeDocCode } from "~/lib/vendorReportConstants";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +21,7 @@ export async function GET(
     const { id: batchId } = await params;
     const { searchParams } = new URL(req.url);
     const detailIdRaw = searchParams.get("detailId");
+    const detailIdsRaw = searchParams.get("detailIds");
     const resolveFlag = searchParams.get("resolve") === "1";
     const manualVendorId = searchParams.get("manualVendorId");
 
@@ -37,6 +31,21 @@ export async function GET(
         return NextResponse.json({ error: "detailId tidak valid." }, { status: 400 });
       }
       detailId = Number(detailIdRaw);
+    }
+
+    let detailIds: number[] = [];
+    if (detailIdsRaw) {
+      const parsed = detailIdsRaw
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      for (const p of parsed) {
+        if (!/^\d+$/.test(p)) {
+          return NextResponse.json({ error: "detailIds tidak valid." }, { status: 400 });
+        }
+        detailIds.push(Number(p));
+      }
+      detailIds = Array.from(new Set(detailIds)).slice(0, 6);
     }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -53,50 +62,33 @@ export async function GET(
       orderBy: { createdAt: "desc" },
     });
 
+    const dbClient = db as unknown as VendorReportDbClient;
     let resolution: Record<string, unknown> | null = null;
+    let resolutions: Record<number, Record<string, unknown>> | null = null;
+
     if (resolveFlag && detailId) {
-      const dbClient = db as unknown as VendorReportDbClient;
-      const target = await resolveReportTarget({
+      resolution = await resolveStageVendorTargetSummary({
         db: dbClient,
         batchId,
         detailId,
         manualVendorId,
       });
+    }
 
-      if (target.ok === true) {
-        resolution = {
-          status: "ready",
-          docCode: target.docCode,
-          docNumber: target.docNumber,
-          attachmentFileName: target.attachment.fileName,
-          ocrFieldName: target.ocrFieldName,
-          ocrFieldValue: target.ocrFieldValue,
-          vendor: target.vendor,
-          contact: target.contact,
-        };
-      } else {
-        const failedTarget = target as {
-          ok: false;
-          code: string;
-          error: string;
-          extra?: Record<string, unknown>;
-        };
-        const detail = await dbClient.detailBatch.findUnique({ where: { id: detailId } });
-        const docCode = detail ? normalizeDocCode(detail.fileType) : null;
-        const fileMeta = detail ? extractFileMetaFromIsi(detail.isi) : { fileUrl: null, originalFileName: null };
-        resolution = {
-          status: failedTarget.code,
-          error: failedTarget.error,
-          docCode,
-          docNumber:
-            detail && docCode
-              ? extractDocNumberFromIsi(detail.isi, docCode, detail.nomorInvoice)
-              : "",
-          attachmentFileName: fileMeta.originalFileName || detail?.fileId || "",
-          ocrFieldName: docCode ? getOcrFieldForDocCode(docCode) : "Identitas_Penjual",
-          ocrFieldValue: detail && docCode ? extractVendorOcrSourceText(detail.isi, docCode) : "",
-          ...(failedTarget.extra || {}),
-        };
+    if (resolveFlag && detailIds.length > 0) {
+      resolutions = {};
+      await Promise.all(
+        detailIds.map(async (id) => {
+          resolutions![id] = await resolveStageVendorTargetSummary({
+            db: dbClient,
+            batchId,
+            detailId: id,
+            manualVendorId,
+          });
+        })
+      );
+      if (!resolution && detailIds[0] && resolutions[detailIds[0]]) {
+        resolution = resolutions[detailIds[0]]!;
       }
     }
 
@@ -104,6 +96,7 @@ export async function GET(
       success: true,
       reports,
       ...(resolution ? { resolution } : {}),
+      ...(resolutions ? { resolutions } : {}),
     });
   } catch (error: unknown) {
     console.error("[GET /api/batches/[id]/vendor-reports] error:", error);

@@ -26,6 +26,8 @@ import ConfirmDialog from "@/app/_components/ui/ConfirmDialog";
 import {
   buildAllDocCandidateItems,
   buildAllDocMismatches,
+  buildStage1ReportDocumentOptions,
+  indexLatestSentReportsByDetailId,
   type VendorReportRecord,
 } from "~/lib/vendorReportUiHelpers";
 import type { ReportedItemInput } from "~/lib/vendorReportTemplates";
@@ -184,6 +186,7 @@ export default function MatchingDetailView({
     docCode: string;
     docLabel: string;
     initialItems: ReportedItemInput[];
+    defaultMode?: "single" | "stage1";
   } | null>(null);
   const [retryingReportId, setRetryingReportId] = useState<string | null>(null);
   const { toast, showToast, dismissToast } = useToastState();
@@ -769,16 +772,42 @@ export default function MatchingDetailView({
 
   const isDetailReadOnly = isBatchApproved || isBatchExported || isBatchPendingLocked;
 
-  const latestReportByDetailId = useMemo<Record<number, VendorReportRecord>>(() => {
-    const map: Record<number, VendorReportRecord> = {};
-    for (const rep of vendorReports) {
-      if (rep.status !== "SENT") continue;
-      if (!map[rep.detailId]) {
-        map[rep.detailId] = rep;
-      }
-    }
-    return map;
-  }, [vendorReports]);
+  const latestReportByDetailId = useMemo<Record<number, VendorReportRecord>>(
+    () => indexLatestSentReportsByDetailId(vendorReports),
+    [vendorReports]
+  );
+
+  const stage1ReportDocuments = useMemo(() => {
+    if (!isStage1Mode || !batchModel) return [];
+    const stageDocs = (batchModel.supporting || [])
+      .map((s) => {
+        const s1Code = normalizeStage1DocCode(s.code);
+        if (!s1Code || s.id <= 0) return null;
+        return {
+          detailId: s.id,
+          docCode: s1Code,
+          fileName: s.fileName || s.name || `${s1Code}.pdf`,
+        };
+      })
+      .filter((x): x is { detailId: number; docCode: Stage1DocCode; fileName: string } => Boolean(x));
+
+    return buildStage1ReportDocumentOptions({
+      stageDocs,
+      stage1Rows,
+      stage1ItemRows,
+      stage1BlSummaryRows,
+      stage1Kuncian,
+      equivalencyGroups,
+    });
+  }, [
+    isStage1Mode,
+    batchModel,
+    stage1Rows,
+    stage1ItemRows,
+    stage1BlSummaryRows,
+    stage1Kuncian,
+    equivalencyGroups,
+  ]);
 
   const handleOpenReportFromViewer = useCallback(
     (detailId: number, docCode: string) => {
@@ -798,6 +827,7 @@ export default function MatchingDetailView({
         docCode: stage1Code,
         docLabel: STAGE1_DOC_LABELS[stage1Code] || docCode,
         initialItems: items,
+        defaultMode: "single",
       });
     },
     [isStage1Mode, stage1Rows, stage1ItemRows, stage1BlSummaryRows, stage1Kuncian, equivalencyGroups]
@@ -1388,13 +1418,14 @@ export default function MatchingDetailView({
               batchChangeLogs={batchChangeLogs}
               vendorReports={vendorReports}
               latestReportByDetailId={latestReportByDetailId}
-              onOpenVendorReport={({ detailId, docCode, items }) => {
+              onOpenVendorReport={({ detailId, docCode, items, defaultMode }) => {
                 const s1 = normalizeStage1DocCode(docCode);
                 setReportModalTarget({
                   detailId,
                   docCode: s1 || docCode,
                   docLabel: (s1 && STAGE1_DOC_LABELS[s1]) || docCode,
                   initialItems: items,
+                  defaultMode: defaultMode || "single",
                 });
               }}
               onRetryVendorReport={handleRetryVendorReportFromLog}
@@ -1697,6 +1728,8 @@ export default function MatchingDetailView({
               })
             : []
         }
+        stageDocuments={stage1ReportDocuments}
+        defaultMode={reportModalTarget?.defaultMode ?? "single"}
         onClose={() => setReportModalTarget(null)}
         onReportSuccess={() => {
           void Promise.all([loadVendorReports(), loadBatch(true)]);
