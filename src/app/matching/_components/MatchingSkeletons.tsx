@@ -150,27 +150,31 @@ export function ThumbnailStripSkeleton({ count = 3 }: { count?: number }) {
 export function DocumentViewerSkeleton({ onBack }: { onBack?: () => void }) {
   return (
     <div className="flex flex-col h-full bg-slate-50/70 rounded-2xl border border-slate-200/90 overflow-hidden shadow-xs">
-      {/* Top Viewer Controls Bar */}
-      <div className="bg-white border-b border-slate-200/80 px-3 py-2 flex items-center justify-between gap-3 shrink-0">
-        {onBack ? (
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200/70 active:bg-slate-200 text-slate-700 hover:text-slate-900 rounded-lg text-xs font-medium transition-colors cursor-pointer select-none"
-            title="Kembali ke daftar file"
-          >
-            <ArrowLeft className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-            <span>Kembali</span>
-          </button>
-        ) : (
-          <div className="h-7 w-20 rounded-lg bg-slate-100 animate-pulse" />
-        )}
+      {/* Top Viewer Controls Bar (matches single-row DocumentViewer header) */}
+      <div className="bg-white border-b border-slate-200/80 px-2.5 sm:px-3 py-2 flex items-center justify-between gap-2 shrink-0 overflow-hidden">
+        <div className="flex items-center gap-1.5 min-w-0">
+          {onBack ? (
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200/70 active:bg-slate-200 text-slate-700 hover:text-slate-900 rounded-lg text-xs font-medium transition-colors cursor-pointer select-none shrink-0"
+              title="Kembali ke daftar file"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span>Kembali</span>
+            </button>
+          ) : (
+            <div className="h-7 w-20 rounded-lg bg-slate-100 animate-pulse shrink-0" />
+          )}
+          <div className="h-7 w-28 rounded-lg bg-slate-100 border border-slate-200/80 animate-pulse shrink-0" />
+          <div className="h-7 w-20 rounded-lg bg-rose-50/70 border border-rose-200/60 animate-pulse shrink-0 hidden sm:block" />
+        </div>
 
         <div className="flex items-center gap-1.5 shrink-0 animate-pulse" aria-hidden="true">
-          <div className="h-7 w-28 rounded-lg bg-slate-100 border border-slate-200/70" />
+          <div className="h-7 w-16 rounded-lg bg-slate-100 border border-slate-200/70" />
           <div className="h-7 w-7 rounded-lg bg-slate-100 border border-slate-200/70" />
           <div className="h-7 w-24 rounded-lg bg-slate-100 border border-slate-200/70" />
-          <div className="h-7 w-24 rounded-lg bg-slate-100 border border-slate-200/70" />
+          <div className="h-7 w-24 rounded-lg bg-slate-100 border border-slate-200/70 hidden xl:block" />
         </div>
       </div>
 
@@ -192,7 +196,8 @@ export function DocumentViewerSkeleton({ onBack }: { onBack?: () => void }) {
 }
 
 /**
- * ComparisonPanel shell skeleton (right 5-column area of MatchingDetailView).
+ * ComparisonPanel shell skeleton (right 6-column 50% area of MatchingDetailView,
+ * matching Stage 1 Header 3-column layout, Bulk Kuncian bar, and Table Stage 1 bottom dock).
  */
 export function ComparisonPanelSkeleton() {
   return (
@@ -200,87 +205,146 @@ export function ComparisonPanelSkeleton() {
       className="flex flex-col h-full bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden"
       aria-hidden="true"
     >
-      {/* 1. Header Row: Title + Search Input + Segmented Tabs */}
+      {/* 1. Top Header Row + Action Pills + Search + Segmented Doc Tabs */}
       <div className="p-3.5 border-b border-slate-200/80 bg-white space-y-2.5 shrink-0 animate-pulse">
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="h-4 w-36 rounded bg-slate-200/80" />
-          <div className="h-5 w-16 rounded-full bg-slate-100 border border-slate-200/70" />
-          <div className="h-3 w-44 rounded bg-slate-100" />
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <div className="h-4 w-36 rounded bg-slate-200/80" />
+            <div className="h-5 w-14 rounded-md bg-blue-50 border border-blue-100" />
+            <div className="h-5 w-24 rounded-full bg-slate-100 border border-slate-200/70" />
+            <div className="h-5 w-16 rounded-full bg-rose-50 border border-rose-200/70" />
+          </div>
+          <div className="flex items-center gap-1.5">
+            <div className="h-7 w-16 rounded-lg bg-rose-50/70 border border-rose-200/60" />
+            <div className="h-7 w-22 rounded-lg bg-slate-100 border border-slate-200/70" />
+            <div className="h-7 w-14 rounded-lg bg-slate-100 border border-slate-200/70 hidden sm:block" />
+            <div className="h-7 w-24 rounded-lg bg-slate-100 border border-slate-200/70 hidden xl:block" />
+          </div>
         </div>
 
         {/* Search Input Skeleton */}
         <div className="h-[34px] w-full rounded-xl bg-slate-50/80 border border-slate-200" />
 
-        {/* Segmented Document Switcher Tabs Skeleton */}
+        {/* Segmented Document Switcher Tabs Skeleton (Semua | Invoice | Packing List | B/L) */}
         <div className="flex items-center gap-1 p-1 bg-slate-100/80 rounded-xl border border-slate-200/70">
-          <div className="h-7 w-20 rounded-lg bg-slate-200/80 border border-slate-300/50" />
-          <div className="h-7 w-20 rounded-lg bg-slate-100/60" />
-          <div className="h-7 w-16 rounded-lg bg-slate-100/60" />
+          <div className="h-7 w-20 rounded-lg bg-white border border-slate-200/80 shadow-2xs" />
+          <div className="h-7 w-20 rounded-lg bg-slate-200/60" />
+          <div className="h-7 w-24 rounded-lg bg-slate-200/60" />
+          <div className="h-7 w-16 rounded-lg bg-slate-200/60" />
         </div>
       </div>
 
-      {/* 2. Scrollable Body: Sticky Sub-Header + Field Cards */}
-      <div className="flex-1 overflow-hidden px-3.5 pb-4 pt-0 space-y-3 bg-slate-50/40">
-        {/* Sub-header */}
-        <div className="bg-white/95 py-2.5 -mx-3.5 px-3.5 border-b border-slate-200/80 shadow-2xs flex items-center justify-between animate-pulse">
+      {/* 2. Accordion Container: Section 1 (Header Open) + Section 2 (Table Docked at Bottom) */}
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-slate-50/50">
+        {/* SECTION 1 BAR: STAGE 1 Header */}
+        <div className="shrink-0 bg-white py-2.5 px-4 border-b border-slate-200/80 flex items-center justify-between gap-2 animate-pulse">
           <div className="flex items-center gap-2">
-            <div className="h-5 w-11 rounded bg-blue-50 border border-blue-100" />
-            <div className="h-3.5 w-24 rounded bg-slate-200/80" />
+            <div className="h-5 w-14 rounded bg-blue-50 border border-blue-100" />
+            <div className="h-4 w-32 rounded bg-slate-200/80" />
           </div>
           <div className="flex items-center gap-1.5">
-            <div className="h-4.5 w-16 rounded-full bg-emerald-50 border border-emerald-200/70" />
-            <div className="h-4.5 w-18 rounded-full bg-rose-50 border border-rose-200/70" />
+            <div className="h-5 w-16 rounded-full bg-emerald-50 border border-emerald-200/70" />
+            <div className="h-5 w-18 rounded-full bg-rose-50 border border-rose-200/70" />
+            <div className="h-5 w-14 rounded-full bg-slate-100 border border-slate-200/70" />
+            <div className="w-5 h-5 rounded bg-slate-100" />
           </div>
         </div>
 
-        {/* Field Card Skeletons */}
-        <div className="space-y-2.5 pt-1 animate-pulse">
-          {[0, 1, 2, 3].map((cardIdx) => (
+        {/* Bulk Patokan Kuncian Bar */}
+        <div className="shrink-0 px-3 py-1.5 bg-white border-b border-slate-200/80 flex items-center justify-between gap-2 flex-wrap animate-pulse">
+          <div className="flex items-center gap-1.5">
+            <div className="w-3.5 h-3.5 rounded bg-slate-200/80" />
+            <div className="h-3 w-24 rounded bg-slate-200/80" />
+            <div className="h-4 w-16 rounded-full bg-amber-50 border border-amber-200/70" />
+          </div>
+          <div className="flex items-center gap-1">
+            <div className="h-5 w-14 rounded-md bg-slate-100 border border-slate-200/80" />
+            <div className="h-5 w-20 rounded-md bg-slate-100 border border-slate-200/80" />
+            <div className="h-5 w-10 rounded-md bg-slate-100 border border-slate-200/80" />
+          </div>
+        </div>
+
+        {/* Scrollable Stage 1 Header Field Cards (3 aligned doc columns: Invoice | PL | B/L) */}
+        <div className="flex-1 min-h-0 overflow-hidden px-3 py-2.5 space-y-2.5 animate-pulse">
+          {[0, 1, 2].map((cardIdx) => (
             <div
               key={cardIdx}
-              className="rounded-xl border border-slate-200/90 border-l-3 border-l-slate-200 bg-white p-3 shadow-2xs"
+              className={`rounded-xl border border-slate-200/90 border-l-3 ${
+                cardIdx === 1
+                  ? "border-l-rose-300"
+                  : cardIdx === 2
+                    ? "border-l-slate-300"
+                    : "border-l-emerald-300"
+              } bg-white p-3.5 shadow-2xs`}
             >
               {/* Card Header */}
               <div className="flex items-center justify-between gap-2">
-                <div className="h-3.5 w-40 rounded bg-slate-200/80" />
+                <div className="h-3.5 w-44 rounded bg-slate-200/80" />
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <div className="h-5 w-14 rounded-full bg-slate-100 border border-slate-200/70" />
-                  <div className="w-7 h-7 rounded-full bg-slate-50 border border-slate-200/80" />
+                  <div className="h-5 w-16 rounded-full bg-slate-100 border border-slate-200/70" />
+                  <div className="w-6 h-6 rounded-full bg-slate-50 border border-slate-200/80" />
                 </div>
               </div>
 
-              {/* Side-by-side Value Boxes */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-2.5">
-                {[0, 1].map((side) => (
+              {/* 3 Aligned Document Columns (Invoice | Packing List | B/L) */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 md:gap-0 md:divide-x md:divide-slate-100 mt-2.5 pt-2.5 border-t border-slate-100">
+                {[0, 1, 2].map((col) => (
                   <div
-                    key={side}
-                    className="border border-slate-200/80 rounded-lg p-2.5 space-y-2"
+                    key={col}
+                    className={`rounded-lg p-2 space-y-1.5 ${
+                      cardIdx === 1 && col === 2
+                        ? "bg-rose-50/40"
+                        : cardIdx === 0
+                          ? "bg-emerald-50/25"
+                          : ""
+                    }`}
                   >
                     <div className="flex items-center justify-between gap-1">
-                      <div className="h-2.5 w-16 rounded bg-slate-100" />
-                      <div className="h-3.5 w-9 rounded bg-blue-50 border border-blue-100/70" />
+                      <div className="h-2.5 w-16 rounded bg-slate-200/75" />
+                      <div className="h-3.5 w-10 rounded bg-slate-100 border border-slate-200/60" />
                     </div>
                     <div className="h-3.5 w-4/5 rounded bg-slate-200/80" />
-                    <div className="pt-1 border-t border-slate-100 flex justify-end">
-                      <div className="w-4 h-4 rounded bg-slate-100" />
+                    <div className="pt-1 flex items-center gap-2">
+                      <div className="h-3 w-12 rounded bg-slate-100" />
+                      <div className="h-3 w-8 rounded bg-slate-100" />
                     </div>
                   </div>
                 ))}
               </div>
 
-              {/* Notes Action Row */}
-              <div className="mt-2 pt-2 border-t border-slate-100">
-                <div className="h-3 w-16 rounded bg-slate-100" />
+              {/* Explanation / Footer Line */}
+              <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+                <div className="h-3 w-52 rounded bg-slate-100" />
+                <div className="h-3 w-20 rounded bg-slate-100" />
               </div>
             </div>
           ))}
         </div>
+
+        {/* SECTION 2 BAR: TABLE STAGE 1 Docked at Bottom */}
+        <div className="shrink-0 border-t border-slate-200/80 bg-white px-4 py-2.5 flex items-center justify-between gap-2 animate-pulse">
+          <div className="flex items-center gap-2">
+            <div className="h-5 w-22 rounded bg-indigo-50 border border-indigo-100" />
+            <div className="h-3.5 w-36 rounded bg-slate-200/80" />
+          </div>
+          <div className="flex items-center gap-1.5">
+            <div className="h-5 w-16 rounded-full bg-emerald-50 border border-emerald-200/70" />
+            <div className="h-5 w-18 rounded-full bg-rose-50 border border-rose-200/70" />
+            <div className="w-5 h-5 rounded bg-slate-100" />
+          </div>
+        </div>
       </div>
 
       {/* 3. Panel Footer Skeleton */}
-      <div className="px-3.5 py-2 border-t border-slate-200/80 bg-white flex items-center justify-end gap-2 shrink-0 animate-pulse">
-        <div className="h-7 w-32 rounded-lg bg-emerald-50 border border-emerald-200/80" />
-        <div className="h-7 w-44 rounded-lg bg-emerald-200/70" />
+      <div className="px-3.5 py-2 border-t border-slate-200/80 bg-white flex items-center justify-between gap-2 shrink-0 animate-pulse">
+        <div className="flex items-center gap-2">
+          <div className="h-4 w-24 rounded bg-amber-50 border border-amber-200/60" />
+          <div className="h-4 w-32 rounded bg-slate-100 hidden sm:block" />
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="h-8 w-28 rounded-lg bg-emerald-50 border border-emerald-200/80" />
+          <div className="h-8 w-44 rounded-lg bg-emerald-200/70" />
+        </div>
       </div>
     </div>
   );

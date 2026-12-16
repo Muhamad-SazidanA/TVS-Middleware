@@ -916,108 +916,132 @@ export default function VendorReportModal({
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <div className="text-[11px] text-slate-500 font-medium">Kirim ke / To</div>
-                    {primaryRes?.contact?.email ? (
-                      <div className="mt-0.5 space-y-0.5">
-                        <div className="font-semibold text-slate-900 inline-flex items-center gap-1.5 break-all">
-                          <Mail className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                          {primaryRes.contact.email}
+                {loadingResolution && !primaryRes ? (
+                  <div className="space-y-3 animate-pulse" aria-hidden="true">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <div className="h-3 w-20 rounded bg-slate-200/80" />
+                        <div className="h-4 w-48 rounded bg-slate-200/80" />
+                        <div className="h-3 w-32 rounded bg-slate-100" />
+                      </div>
+                      <div className="space-y-1.5">
+                        <div className="h-3 w-28 rounded bg-slate-200/80" />
+                        <div className="flex flex-wrap gap-1">
+                          <div className="h-5 w-24 rounded-md bg-white border border-slate-200" />
                         </div>
-                        {resolutionSummary.mergedCc.length > 0 && (
-                          <div className="text-[11px] text-slate-500 break-all">
-                            CC: {resolutionSummary.mergedCc.join(", ")}
+                      </div>
+                    </div>
+                    <div className="pt-2 border-t border-slate-200/80 space-y-1.5">
+                      <div className="h-3.5 w-52 rounded bg-slate-200/80" />
+                      <div className="h-10 w-full rounded-lg bg-white border border-slate-200" />
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <div>
+                        <div className="text-[11px] text-slate-500 font-medium">Kirim ke / To</div>
+                        {primaryRes?.contact?.email ? (
+                          <div className="mt-0.5 space-y-0.5">
+                            <div className="font-semibold text-slate-900 inline-flex items-center gap-1.5 break-all">
+                              <Mail className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                              {primaryRes.contact.email}
+                            </div>
+                            {resolutionSummary.mergedCc.length > 0 && (
+                              <div className="text-[11px] text-slate-500 break-all">
+                                CC: {resolutionSummary.mergedCc.join(", ")}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="mt-0.5 text-rose-600 font-medium text-[11px]">
+                            Belum ada email tujuan valid
                           </div>
                         )}
                       </div>
-                    ) : (
-                      <div className="mt-0.5 text-rose-600 font-medium text-[11px]">
-                        Belum ada email tujuan valid
+
+                      <div>
+                        <div className="text-[11px] text-slate-500 font-medium">
+                          Lampiran / Attachment ({activeTargetDocs.length} file)
+                        </div>
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {activeTargetDocs.length === 0 ? (
+                            <span className="text-[11px] text-slate-400">-</span>
+                          ) : (
+                            activeTargetDocs.map((d) => (
+                              <span
+                                key={d.detailId}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-slate-200 text-[11px] font-semibold text-slate-800"
+                              >
+                                <FileText className="w-3 h-3 text-blue-600 shrink-0" />
+                                {resolutionsByDetailId[d.detailId]?.attachmentFileName || d.fileName}
+                              </span>
+                            ))
+                          )}
+                        </div>
                       </div>
-                    )}
-                  </div>
-
-                  <div>
-                    <div className="text-[11px] text-slate-500 font-medium">
-                      Lampiran / Attachment ({activeTargetDocs.length} file)
                     </div>
-                    <div className="mt-1 flex flex-wrap gap-1">
-                      {activeTargetDocs.length === 0 ? (
-                        <span className="text-[11px] text-slate-400">-</span>
-                      ) : (
-                        activeTargetDocs.map((d) => (
-                          <span
-                            key={d.detailId}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-slate-200 text-[11px] font-semibold text-slate-800"
+
+                    <div className="pt-2 border-t border-slate-200/80 text-xs space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="text-[11px] text-slate-500 font-medium">
+                            Vendor terdeteksi dari:{" "}
+                          </span>
+                          {primaryRes?.vendor?.matchedBy === "ocr" ? (
+                            <span className="font-semibold text-slate-900">
+                              {primaryRes.vendor.name}{" "}
+                              <span className="text-[11px] font-normal text-slate-500">
+                                ({primaryRes.ocrFieldName})
+                              </span>
+                            </span>
+                          ) : primaryRes?.vendor?.matchedBy === "manual" ? (
+                            <span className="font-semibold text-blue-700">
+                              {primaryRes.vendor.name} (Manual)
+                            </span>
+                          ) : (
+                            <span className="font-semibold text-amber-700">
+                              Pilih manual ({primaryRes?.ocrFieldName || "Identitas_Penjual"})
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {primaryRes?.ocrFieldValue && (
+                        <div className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] text-slate-600 font-mono whitespace-pre-wrap max-h-16 overflow-y-auto">
+                          {primaryRes.ocrFieldValue}
+                        </div>
+                      )}
+
+                      {(resolutionSummary.needsManualVendor || manualVendorId) && (
+                        <div className="space-y-1.5">
+                          <label className="text-[11px] font-semibold text-slate-700 block">
+                            Pilih Vendor Manual (Vendor Aktif)
+                          </label>
+                          <select
+                            value={manualVendorId}
+                            onChange={(e) => handleManualVendorChange(e.target.value)}
+                            className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-blue-600"
                           >
-                            <FileText className="w-3 h-3 text-blue-600 shrink-0" />
-                            {resolutionsByDetailId[d.detailId]?.attachmentFileName || d.fileName}
-                          </span>
-                        ))
+                            <option value="">-- Pilih vendor aktif --</option>
+                            {activeVendors.map((v) => (
+                              <option key={v.id} value={v.id}>
+                                {v.name} ({v.contacts.map((c) => c.docCode).join("/") || "tanpa kontak"})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      {resolutionSummary.error && (
+                        <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2">
+                          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                          <span>{resolutionSummary.error}</span>
+                        </div>
                       )}
                     </div>
-                  </div>
-                </div>
-
-                <div className="pt-2 border-t border-slate-200/80 text-xs space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <span className="text-[11px] text-slate-500 font-medium">
-                        Vendor terdeteksi dari:{" "}
-                      </span>
-                      {primaryRes?.vendor?.matchedBy === "ocr" ? (
-                        <span className="font-semibold text-slate-900">
-                          {primaryRes.vendor.name}{" "}
-                          <span className="text-[11px] font-normal text-slate-500">
-                            ({primaryRes.ocrFieldName})
-                          </span>
-                        </span>
-                      ) : primaryRes?.vendor?.matchedBy === "manual" ? (
-                        <span className="font-semibold text-blue-700">
-                          {primaryRes.vendor.name} (Manual)
-                        </span>
-                      ) : (
-                        <span className="font-semibold text-amber-700">
-                          Pilih manual ({primaryRes?.ocrFieldName || "Identitas_Penjual"})
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {primaryRes?.ocrFieldValue && (
-                    <div className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] text-slate-600 font-mono whitespace-pre-wrap max-h-16 overflow-y-auto">
-                      {primaryRes.ocrFieldValue}
-                    </div>
-                  )}
-
-                  {(resolutionSummary.needsManualVendor || manualVendorId) && (
-                    <div className="space-y-1.5">
-                      <label className="text-[11px] font-semibold text-slate-700 block">
-                        Pilih Vendor Manual (Vendor Aktif)
-                      </label>
-                      <select
-                        value={manualVendorId}
-                        onChange={(e) => handleManualVendorChange(e.target.value)}
-                        className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-blue-600"
-                      >
-                        <option value="">-- Pilih vendor aktif --</option>
-                        {activeVendors.map((v) => (
-                          <option key={v.id} value={v.id}>
-                            {v.name} ({v.contacts.map((c) => c.docCode).join("/") || "tanpa kontak"})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  {resolutionSummary.error && (
-                    <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2">
-                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-                      <span>{resolutionSummary.error}</span>
-                    </div>
-                  )}
-                </div>
+                  </>
+                )}
               </div>
             </>
           )}

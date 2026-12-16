@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import ToastNotification, { useToastState } from "@/app/_components/ui/ToastNotification";
 import ConfirmDialog from "@/app/_components/ui/ConfirmDialog";
+import { VendorListSkeleton } from "@/app/_components/ui/AppSkeletons";
 import {
   DOC_CODES,
   DOC_CODE_LABELS,
@@ -374,8 +375,8 @@ export default function VendorManager() {
 
       {/* Vendor List */}
       <div className="flex-1 min-h-0 bg-white rounded-xl border border-slate-200 shadow-2xs overflow-auto p-5">
-        {loading ? (
-          <div className="py-12 text-center text-xs text-slate-500">Memuat data vendor...</div>
+        {loading && vendors.length === 0 ? (
+          <VendorListSkeleton count={3} />
         ) : filteredVendors.length === 0 ? (
           <div className="py-12 text-center">
             <Building2 className="w-8 h-8 text-slate-300 mx-auto mb-2" />

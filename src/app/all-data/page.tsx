@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import ToastNotification, { useToastState } from "@/app/_components/ui/ToastNotification";
 import ConfirmDialog from "@/app/_components/ui/ConfirmDialog";
+import { AllDataTableRowsSkeleton } from "@/app/_components/ui/AppSkeletons";
 import MatchingDetailView from "../matching/_components/MatchingDetailView";
 import type { BatchRollbackTarget } from "~/utils/workflowStatus";
 
@@ -616,17 +617,8 @@ export default function AllDataPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {isLoading ? (
-                <tr>
-                  <td colSpan={9} className="py-16 text-center text-slate-400">
-                    <RefreshCw className="w-6 h-6 animate-spin mx-auto text-slate-700 mb-2" />
-                    <span className="font-medium text-xs">
-                      {archiveView === "exported"
-                        ? "Memuat arsip dokumen Exported..."
-                        : "Memuat data dokumen Approved..."}
-                    </span>
-                  </td>
-                </tr>
+              {isLoading && displayedBatches.length === 0 ? (
+                <AllDataTableRowsSkeleton rows={7} />
               ) : displayedBatches.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-16 text-center text-slate-400">

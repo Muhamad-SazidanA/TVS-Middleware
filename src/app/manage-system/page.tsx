@@ -167,42 +167,57 @@ export default function ManageSystemPage() {
 
               <div className="max-w-xl space-y-1.5">
                 <label className="text-xs font-semibold text-slate-700">Nanonets API Key</label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type={showApiKey ? "text" : "password"}
-                    value={apiKey}
-                    onChange={(e) => setApiKey(e.target.value)}
-                    placeholder="Masukkan API Key Nanonets..."
-                    className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-slate-800 focus:outline-none focus:border-blue-600 focus:bg-white transition-all"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowApiKey(!showApiKey)}
-                    className="px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
-                  >
-                    {showApiKey ? "Sembunyikan" : "Tampilkan"}
-                  </button>
-                </div>
+                {isLoading && !apiKey ? (
+                  <div className="space-y-2.5 animate-pulse" aria-hidden="true">
+                    <div className="flex items-center gap-2">
+                      <div className="flex-1 h-9 rounded-lg bg-slate-100 border border-slate-200/80" />
+                      <div className="w-24 h-9 rounded-lg bg-slate-100" />
+                    </div>
+                    <div className="flex items-center gap-2 pt-1">
+                      <div className="w-28 h-8 rounded-lg bg-slate-100" />
+                      <div className="w-36 h-8 rounded-lg bg-blue-100" />
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type={showApiKey ? "text" : "password"}
+                        value={apiKey}
+                        onChange={(e) => setApiKey(e.target.value)}
+                        placeholder="Masukkan API Key Nanonets..."
+                        className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-slate-800 focus:outline-none focus:border-blue-600 focus:bg-white transition-all"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowApiKey(!showApiKey)}
+                        className="px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+                      >
+                        {showApiKey ? "Sembunyikan" : "Tampilkan"}
+                      </button>
+                    </div>
 
-                <div className="pt-2 flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleTestConnection}
-                    disabled={testingConnection || isLoading}
-                    className="px-3 py-1.5 rounded-lg text-xs font-medium bg-white border border-slate-200 text-slate-600 hover:text-slate-900 hover:border-slate-300 transition-colors disabled:opacity-50 cursor-pointer shadow-2xs"
-                  >
-                    {testingConnection ? "Menguji..." : "Test Koneksi"}
-                  </button>
+                    <div className="pt-2 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleTestConnection}
+                        disabled={testingConnection || isLoading}
+                        className="px-3 py-1.5 rounded-lg text-xs font-medium bg-white border border-slate-200 text-slate-600 hover:text-slate-900 hover:border-slate-300 transition-colors disabled:opacity-50 cursor-pointer shadow-2xs"
+                      >
+                        {testingConnection ? "Menguji..." : "Test Koneksi"}
+                      </button>
 
-                  <button
-                    type="button"
-                    onClick={handleSaveSettings}
-                    disabled={isSaving || isLoading}
-                    className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 transition-colors disabled:opacity-50 cursor-pointer shadow-2xs"
-                  >
-                    {isSaving ? "Menyimpan..." : "Simpan Konfigurasi"}
-                  </button>
-                </div>
+                      <button
+                        type="button"
+                        onClick={handleSaveSettings}
+                        disabled={isSaving || isLoading}
+                        className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 transition-colors disabled:opacity-50 cursor-pointer shadow-2xs"
+                      >
+                        {isSaving ? "Menyimpan..." : "Simpan Konfigurasi"}
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
             </div>
 
@@ -229,7 +244,17 @@ export default function ManageSystemPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {models.map((m, idx) => (
+                    {isLoading && models.length === 0 ? (
+                      Array.from({ length: 7 }, (_, i) => (
+                        <tr key={i} className="animate-pulse" aria-hidden="true">
+                          <td className="py-3 px-3"><div className="h-3.5 w-36 rounded bg-slate-200/80" /></td>
+                          <td className="py-3 px-3"><div className="h-3 w-24 rounded bg-slate-100" /></td>
+                          <td className="py-3 px-3"><div className="h-3 w-48 rounded bg-slate-100" /></td>
+                          <td className="py-3 px-3 text-right"><div className="h-5 w-16 rounded-full bg-emerald-50 ml-auto" /></td>
+                        </tr>
+                      ))
+                    ) : (
+                      models.map((m, idx) => (
                       <tr key={m.key || idx} className="hover:bg-slate-50/80 transition-colors">
                         <td className="py-2.5 px-3 font-medium text-slate-800">{m.name}</td>
                         <td className="py-2.5 px-3 font-mono text-[11px] text-slate-500">{m.key}</td>
@@ -241,7 +266,8 @@ export default function ManageSystemPage() {
                           </span>
                         </td>
                       </tr>
-                    ))}
+                    ))
+                    )}
                   </tbody>
                 </table>
               </div>

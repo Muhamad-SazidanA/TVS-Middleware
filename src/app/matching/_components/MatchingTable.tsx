@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import type { ColumnVisibility } from "./MatchingTabsToolbar";
 import { STAGE1_TOTAL_FIELD_COUNT } from "~/utils/stage1Config";
+import { MatchingTableRowsSkeleton } from "@/app/_components/ui/AppSkeletons";
 
 export interface DocumentStatusCell {
   status: "Match" | "Mismatch" | "Proses" | "-";
@@ -268,15 +269,7 @@ export default function MatchingTable({
           {/* Table Body */}
           <tbody className="divide-y divide-slate-100 text-xs">
             {loading && batches.length === 0 ? (
-              <tr>
-                <td
-                  colSpan={7 + activeDocCols.length}
-                  className="py-16 text-center text-slate-500"
-                >
-                  <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2 text-slate-900" />
-                  <span className="font-medium text-xs">Memuat data dokumen batch...</span>
-                </td>
-              </tr>
+              <MatchingTableRowsSkeleton rows={7} extraDocCols={activeDocCols.length} />
             ) : batches.length === 0 ? (
               <tr>
                 <td

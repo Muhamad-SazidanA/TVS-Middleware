@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo, useCallback } from "react";
 import ToastNotification, {
   useToastState,
 } from "@/app/_components/ui/ToastNotification";
+import { EquivalencyGridSkeleton } from "@/app/_components/ui/AppSkeletons";
 
 export interface EquivalencyValueItem {
   id?: number;
@@ -391,10 +392,8 @@ export default function EquivalencyManager() {
 
       {/* Groups List (Scrollable below fixed cards) */}
       <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 pb-1">
-        {loading ? (
-          <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-xs text-slate-500">
-            Memuat kamus ekuivalensi...
-          </div>
+        {loading && groups.length === 0 ? (
+          <EquivalencyGridSkeleton count={4} />
         ) : filteredGroups.length === 0 ? (
           <div className="bg-white rounded-xl border border-slate-200 p-10 text-center space-y-2.5">
             <p className="text-xs font-medium text-slate-700">

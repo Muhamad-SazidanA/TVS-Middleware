@@ -1193,19 +1193,19 @@ export default function MatchingDetailView({
     }
   };
 
-  // Loading state matching exact post-load split layout (7/5 viewer + comparison skeleton)
+  // Loading state matching exact post-load 50/50 split layout (6/6 viewer + comparison skeleton)
   if (loading || !dataActionsLoaded) {
     return (
       <div className="fixed inset-0 z-50 bg-slate-100 flex flex-col overflow-hidden">
         <main className="flex-1 overflow-hidden p-2 sm:p-3 bg-slate-100/70">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 h-full overflow-y-auto lg:overflow-hidden">
             {/* LEFT AREA: DOCUMENT VIEWER SKELETON */}
-            <div className="lg:col-span-5 xl:col-span-5 h-[500px] lg:h-full flex flex-col min-h-0">
+            <div className="lg:col-span-6 xl:col-span-6 h-[500px] lg:h-full flex flex-col min-h-0">
               <DocumentViewerSkeleton onBack={onClose} />
             </div>
 
             {/* RIGHT AREA: COMPARISON PANEL SKELETON */}
-            <div className="lg:col-span-7 xl:col-span-7 h-[600px] lg:h-full flex flex-col min-h-0">
+            <div className="lg:col-span-6 xl:col-span-6 h-[600px] lg:h-full flex flex-col min-h-0">
               <ComparisonPanelSkeleton />
             </div>
           </div>
