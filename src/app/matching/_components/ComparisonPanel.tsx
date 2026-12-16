@@ -49,10 +49,12 @@ import type {
 import type { FieldMatchStatus } from "~/types/documentComparison";
 import {
   getStage1CellComparisonStatus,
+  getStage1KuncianExplanation,
   isStage1CellValuePresent,
   matchesStage1HeaderSearch,
   matchesStage1StatusKeyword,
 } from "./detailAdapter";
+import type { DbEquivalencyGroup } from "~/utils/valueEquivalency";
 import Stage1LineItemsTables, {
   doesStage1ItemRowBelongToDoc,
   filterStage1BlSummaryRows,
@@ -132,7 +134,12 @@ export interface ComparisonPanelProps {
   isTableFullWidth?: boolean;
   onTableFullWidthChange?: (isFullWidth: boolean) => void;
   stage1Kuncian?: Stage1KuncianResolutionResult;
-  onSelectKuncianSource?: (fieldName: string, sourceDoc: Stage1DocCode) => Promise<void> | void;
+  equivalencyGroups?: DbEquivalencyGroup[];
+  onSelectKuncianSource?: (
+    fieldName: string,
+    sourceDoc?: Stage1DocCode,
+    action?: "set_source" | "reset_source" | "set_all_source" | "reset_all_source"
+  ) => Promise<void> | void;
   updatingKuncianKey?: string | null;
   isStage1Mode?: boolean;
   currentLoadedDoc: BatchDocumentModel;
@@ -184,6 +191,7 @@ export default function ComparisonPanel({
   isTableFullWidth = false,
   onTableFullWidthChange,
   stage1Kuncian,
+  equivalencyGroups = [],
   onSelectKuncianSource,
   updatingKuncianKey = null,
   isStage1Mode = false,
@@ -1233,22 +1241,32 @@ export default function ComparisonPanel({
       isRowActive &&
       (currentLoadedDoc?.code || "").toUpperCase() === cell.docCode.toUpperCase();
     const isMutedVal = !isStage1CellValuePresent(cell.value);
-    const cellStatus = getStage1CellComparisonStatus(row, cell);
-
     const lockKey = row.kuncianKey || row.fieldName;
     const kuncianField = stage1Kuncian?.byFieldName?.[lockKey];
+    const kuncianSourceDoc =
+      row.rowType !== "TABLE" && kuncianField?.sourceDoc ? kuncianField.sourceDoc : null;
+    const cellStatus = getStage1CellComparisonStatus(
+      row,
+      cell,
+      kuncianSourceDoc,
+      equivalencyGroups
+    );
+
     const isKuncianChosen =
-      row.isComparable &&
-      Boolean(kuncianField?.sourceDoc && kuncianField.sourceDoc === cell.docCode) &&
+      row.rowType !== "TABLE" &&
+      Boolean(kuncianSourceDoc && kuncianSourceDoc === cell.docCode) &&
       !isMutedVal;
     const canChooseAsKuncian =
-      row.isComparable &&
+      row.rowType !== "TABLE" &&
       !isReadOnly &&
       cell.docPresent &&
       !isMutedVal &&
       Boolean(onSelectKuncianSource);
     const cellBusyKey = `${lockKey}:${cell.docCode}`;
-    const isUpdatingThisKuncian = updatingKuncianKey === cellBusyKey;
+    const isUpdatingThisKuncian =
+      updatingKuncianKey === cellBusyKey ||
+      updatingKuncianKey === `ALL:${cell.docCode}` ||
+      updatingKuncianKey === "ALL:RESET";
     const isMultilineTable = row.rowType === "TABLE" && !isMutedVal && cell.value.includes("\n");
     const isDisagreeing = cellStatus === "MISMATCH" && !row.isManualConfirmed;
     const isCellMatched = cellStatus === "MATCH";
@@ -1367,14 +1385,14 @@ export default function ComparisonPanel({
           </div>
 
           {(canChooseAsKuncian || (!isReadOnly && cell.docPresent && cell.detailId > 0)) && (
-            <div className="flex items-center gap-2 mt-1.5 pt-0.5 text-[11px]">
+            <div className="flex items-center gap-2 mt-1.5 pt-0.5 text-[11px] flex-wrap">
               {canChooseAsKuncian && !isKuncianChosen && (
                 <button
                   type="button"
                   disabled={Boolean(updatingKuncianKey)}
                   onClick={(e) => {
                     e.stopPropagation();
-                    void onSelectKuncianSource?.(lockKey, cell.docCode);
+                    void onSelectKuncianSource?.(lockKey, cell.docCode, "set_source");
                   }}
                   className="inline-flex items-center gap-0.5 text-slate-500 hover:text-slate-900 transition-colors cursor-pointer disabled:opacity-50"
                   title={`Jadikan nilai ${cell.docLabel} sebagai Data Kuncian Stage 1`}
@@ -1385,6 +1403,25 @@ export default function ComparisonPanel({
                     <KeyRound className="w-2.5 h-2.5" />
                   )}
                   <span>Patokan</span>
+                </button>
+              )}
+              {canChooseAsKuncian && isKuncianChosen && (
+                <button
+                  type="button"
+                  disabled={Boolean(updatingKuncianKey)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void onSelectKuncianSource?.(lockKey, cell.docCode, "reset_source");
+                  }}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 transition-colors cursor-pointer disabled:opacity-50 font-medium"
+                  title="Terpilih sebagai Patokan Kuncian — klik untuk batalkan pilihan"
+                >
+                  {isUpdatingThisKuncian ? (
+                    <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                  ) : (
+                    <KeyRound className="w-2.5 h-2.5" />
+                  )}
+                  <span>Kuncian ✓ • Batal</span>
                 </button>
               )}
               {!isReadOnly && cell.docPresent && cell.detailId > 0 && (
@@ -1513,10 +1550,19 @@ export default function ComparisonPanel({
       STAGE1_DOC_ORDER.map((c) => row.cells[c]).find((c) => c.applicable && c.docPresent);
 
     const kf = stage1Kuncian?.byFieldName?.[lockKey];
+    const effectiveMatchReason = getStage1KuncianExplanation(
+      row,
+      kf?.sourceDoc ?? null,
+      equivalencyGroups
+    );
     const headerTooltip = [
       `Field: ${row.fieldName}`,
-      kf ? `Kuncian S1 (${kf.sourceDocLabel}): ${kf.value.replace(/\n/g, " ")}` : null,
-      row.matchReason || null,
+      kf
+        ? kf.sourceDoc
+          ? `Kuncian S1 (${kf.sourceDocLabel}): ${kf.value.replace(/\n/g, " ")}`
+          : "Kuncian S1: Belum dipilih"
+        : null,
+      effectiveMatchReason || null,
     ]
       .filter(Boolean)
       .join(" • ");
@@ -1586,7 +1632,12 @@ export default function ComparisonPanel({
               </button>
             )}
             {(() => {
-              const cardTargetDoc = pickTargetDocForStage1FieldRow(row, activeStage1DocCode);
+              const cardTargetDoc = pickTargetDocForStage1FieldRow(
+                row,
+                activeStage1DocCode,
+                stage1Kuncian,
+                equivalencyGroups
+              );
               const targetCell = row.cells[cardTargetDoc];
               const cardDetailId =
                 targetCell?.docPresent && targetCell.detailId > 0 ? targetCell.detailId : 0;
@@ -1639,7 +1690,16 @@ export default function ComparisonPanel({
               row.status,
               row.isManualConfirmed,
               "Info",
-              row.matchReason
+              effectiveMatchReason
+            )}
+            {isMismatch && !kf?.sourceDoc && (
+              <span
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200 whitespace-nowrap"
+                title="Wajib klik Patokan pada Invoice, Packing List, atau B/L sebelum Approve Stage 1"
+              >
+                <KeyRound className="w-2.5 h-2.5" />
+                <span>Pilih Kuncian</span>
+              </span>
             )}
             {row.isComparable && renderStage1FlatCheck(row)}
           </div>
@@ -1653,15 +1713,15 @@ export default function ComparisonPanel({
         </div>
 
         {/* Always show match/kamus explanation + collapsible Riwayat Perubahan + manual notes */}
-        {(row.matchReason || (row.changeHistory?.length ?? 0) > 0 || (row.manualNotes?.length ?? 0) > 0) && (
+        {(effectiveMatchReason || (row.changeHistory?.length ?? 0) > 0 || (row.manualNotes?.length ?? 0) > 0) && (
           <div className="mt-2.5 pt-2 border-t border-slate-100 space-y-1">
-            {row.matchReason && (
+            {effectiveMatchReason && (
               <p
                 className={`text-[11.5px] leading-snug ${
                   isMatch ? "text-emerald-700" : isMismatch ? "text-rose-700" : "text-slate-500"
                 }`}
               >
-                <span>{row.matchReason}</span>
+                <span>{effectiveMatchReason}</span>
                 {row.manualConfirmedBy && (
                   <span className="ml-1 text-emerald-600/90">(oleh {row.manualConfirmedBy})</span>
                 )}
@@ -1810,6 +1870,7 @@ export default function ComparisonPanel({
                     stage1ItemRows,
                     stage1BlSummaryRows,
                     stage1Kuncian,
+                    equivalencyGroups,
                   })
                 : [];
 
@@ -2150,6 +2211,84 @@ export default function ComparisonPanel({
                     }`}
                   >
                     <div className="h-full min-h-0 flex flex-col bg-slate-50/50">
+                      {!isReadOnly && onSelectKuncianSource && (() => {
+                        const headerRowsAll = stage1Rows.filter((r) => r.rowType !== "TABLE");
+                        const mismatchTotal = headerRowsAll.filter(
+                          (r) => r.status === "MISMATCH"
+                        ).length;
+                        const mismatchSelected = headerRowsAll.filter((r) => {
+                          if (r.status !== "MISMATCH") return false;
+                          const lk = r.kuncianKey || r.fieldName;
+                          return Boolean(stage1Kuncian?.byFieldName?.[lk]?.sourceDoc);
+                        }).length;
+                        const anySelectedCount = headerRowsAll.filter((r) => {
+                          const lk = r.kuncianKey || r.fieldName;
+                          return Boolean(stage1Kuncian?.byFieldName?.[lk]?.sourceDoc);
+                        }).length;
+                        return (
+                          <div className="shrink-0 px-3 py-1.5 bg-white border-b border-slate-200/80 flex items-center justify-between gap-2 flex-wrap text-[11px]">
+                            <div className="flex items-center gap-1.5 text-slate-600">
+                              <KeyRound className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                              <span className="font-medium">
+                                Patokan Kuncian:
+                              </span>
+                              <span
+                                className={`font-semibold px-1.5 py-0.2 rounded-full border text-[10px] ${
+                                  mismatchTotal > 0 && mismatchSelected < mismatchTotal
+                                    ? "bg-amber-50 text-amber-700 border-amber-200"
+                                    : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                }`}
+                              >
+                                {mismatchTotal > 0
+                                  ? `${mismatchSelected}/${mismatchTotal} Mismatch`
+                                  : `${anySelectedCount}/${headerRowsAll.length} Dipilih`}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-1 flex-wrap">
+                              <span className="text-[10.5px] text-slate-400 mr-0.5">
+                                Patokan Semua:
+                              </span>
+                              {(STAGE1_DOC_ORDER as readonly Stage1DocCode[]).map((docCode) => {
+                                const hasAnyForDoc = headerRowsAll.some(
+                                  (r) =>
+                                    r.cells[docCode]?.applicable &&
+                                    r.cells[docCode].docPresent &&
+                                    isStage1CellValuePresent(r.cells[docCode].value)
+                                );
+                                if (!hasAnyForDoc) return null;
+                                return (
+                                  <button
+                                    key={docCode}
+                                    type="button"
+                                    disabled={Boolean(updatingKuncianKey)}
+                                    onClick={() =>
+                                      void onSelectKuncianSource("__ALL__", docCode, "set_all_source")
+                                    }
+                                    className="px-2 py-0.5 rounded-md border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200 text-slate-700 font-medium transition-colors cursor-pointer disabled:opacity-50"
+                                    title={`Jadikan ${STAGE1_DOC_LABELS[docCode]} sebagai Patokan Kuncian untuk semua field yang tersedia`}
+                                  >
+                                    {STAGE1_DOC_LABELS[docCode]}
+                                  </button>
+                                );
+                              })}
+                              {anySelectedCount > 0 && (
+                                <button
+                                  type="button"
+                                  disabled={Boolean(updatingKuncianKey)}
+                                  onClick={() =>
+                                    void onSelectKuncianSource("__ALL__", undefined, "reset_all_source")
+                                  }
+                                  className="px-2 py-0.5 rounded-md border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-rose-700 font-medium transition-colors cursor-pointer disabled:opacity-50"
+                                  title="Reset seluruh pilihan Patokan Kuncian Stage 1"
+                                >
+                                  Reset
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()}
                       <div
                         ref={stage1HeaderScrollRef}
                         className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden slim-scrollbar px-3 py-2.5 space-y-2.5"

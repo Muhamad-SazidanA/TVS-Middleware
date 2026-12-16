@@ -1022,15 +1022,21 @@ export function isStage1CellValuePresent(val?: string | null): boolean {
  * Determines the comparison status ("MATCH" | "MISMATCH" | "NEUTRAL") for an
  * individual document sub-card (Invoice, PL, or BL) inside a Stage 1 Header field.
  *
- * When 2 of 3 documents agree and 1 disagrees, the matching pair returns "MATCH"
- * while the differing document returns "MISMATCH". When all 3 differ, all 3 return "MISMATCH".
+ * - Before a user picks a Kuncian (`kuncianSourceDoc` unset): when 2 of 3 documents agree
+ *   and 1 disagrees, the matching pair returns "MATCH" (green) while the differing doc returns
+ *   "MISMATCH" (red). When all 3 differ, all 3 return "MISMATCH".
+ * - When a user selects a Kuncian (`kuncianSourceDoc` set, e.g. C) on a MISMATCH field:
+ *   the chosen Kuncian C (and any doc equivalent to C) turns "MATCH" (green), while all other
+ *   docs that differ from C (even if A == B) turn "MISMATCH" (red).
  */
 export function getStage1CellComparisonStatus(
   row: Pick<
     Stage1AlignedRowModel,
-    "isComparable" | "status" | "isManualConfirmed" | "disagreeingDocs" | "optionalDocs"
-  >,
-  cell: Pick<Stage1CellData, "applicable" | "docPresent" | "docCode" | "value">
+    "fieldName" | "isComparable" | "status" | "isManualConfirmed" | "disagreeingDocs" | "optionalDocs"
+  > & { cells?: Stage1AlignedRowModel["cells"] },
+  cell: Pick<Stage1CellData, "applicable" | "docPresent" | "docCode" | "value">,
+  kuncianSourceDoc?: Stage1DocCode | null,
+  equivalencyGroups: DbEquivalencyGroup[] = []
 ): FieldMatchStatus {
   if (!cell.applicable || !row.isComparable || row.status === "NEUTRAL") {
     return "NEUTRAL";
@@ -1044,6 +1050,36 @@ export function getStage1CellComparisonStatus(
     return "MATCH";
   }
 
+  // Kuncian-anchored comparison when user has explicitly chosen a Kuncian document
+  if (kuncianSourceDoc && row.cells) {
+    const kuncianCell = row.cells[kuncianSourceDoc];
+    if (kuncianCell?.applicable && kuncianCell.docPresent && isStage1CellValuePresent(kuncianCell.value)) {
+      if (cell.docCode === kuncianSourceDoc) {
+        return "MATCH";
+      }
+      if (isOptionalEmpty) {
+        return "NEUTRAL";
+      }
+      if (!cell.docPresent || !hasValue) {
+        return "MISMATCH";
+      }
+      const fieldDef: Stage1FieldDef =
+        STAGE1_FIELD_DEFS.find((d) => d.fieldName === row.fieldName) || {
+          fieldName: row.fieldName || "",
+          label: row.fieldName || "",
+          docs: [...STAGE1_DOC_ORDER],
+          aliases: [],
+        };
+      const pairRes = checkStage1FieldMatch(
+        cell.value,
+        kuncianCell.value,
+        fieldDef,
+        equivalencyGroups
+      );
+      return pairRes.status === "MATCH" ? "MATCH" : "MISMATCH";
+    }
+  }
+
   if (row.disagreeingDocs?.includes(cell.docCode)) {
     return "MISMATCH";
   }
@@ -1051,6 +1087,56 @@ export function getStage1CellComparisonStatus(
     return "MATCH";
   }
   return "NEUTRAL";
+}
+
+/**
+ * Returns the explanation text displayed below a Stage 1 Header field card,
+ * reflecting the user-selected Kuncian document when active on a MISMATCH field.
+ */
+export function getStage1KuncianExplanation(
+  row: Pick<
+    Stage1AlignedRowModel,
+    | "fieldName"
+    | "isComparable"
+    | "status"
+    | "isManualConfirmed"
+    | "disagreeingDocs"
+    | "optionalDocs"
+    | "matchReason"
+    | "kamusReason"
+    | "cells"
+  >,
+  kuncianSourceDoc?: Stage1DocCode | null,
+  equivalencyGroups: DbEquivalencyGroup[] = []
+): string | undefined {
+  if (!kuncianSourceDoc || row.status !== "MISMATCH" || row.isManualConfirmed || !row.isComparable) {
+    return row.matchReason;
+  }
+  const kuncianCell = row.cells[kuncianSourceDoc];
+  if (!kuncianCell?.applicable || !kuncianCell.docPresent || !isStage1CellValuePresent(kuncianCell.value)) {
+    return row.matchReason;
+  }
+
+  const differingLabels: string[] = [];
+  const matchingLabels: string[] = [];
+  for (const code of STAGE1_DOC_ORDER) {
+    const c = row.cells[code];
+    if (!c.applicable || !c.docPresent) continue;
+    if (code === kuncianSourceDoc) continue;
+    const st = getStage1CellComparisonStatus(row, c, kuncianSourceDoc, equivalencyGroups);
+    if (st === "MISMATCH") {
+      differingLabels.push(c.docLabel);
+    } else if (st === "MATCH") {
+      matchingLabels.push(c.docLabel);
+    }
+  }
+
+  if (differingLabels.length === 0) {
+    return row.matchReason;
+  }
+  const kLabel = STAGE1_DOC_LABELS[kuncianSourceDoc];
+  const matchSuffix = matchingLabels.length > 0 ? ` (${matchingLabels.join(", ")} sesuai)` : "";
+  return `Patokan Kuncian ${kLabel}: ${differingLabels.join(", ")} berbeda${matchSuffix}`;
 }
 
 function resolveStage1Docs(batchModel: BatchComparisonModel): Partial<Record<Stage1DocCode, BatchDocumentModel>> {

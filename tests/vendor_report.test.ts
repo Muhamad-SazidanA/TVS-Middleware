@@ -21,8 +21,10 @@ import {
 import {
   buildSingleFieldMismatchItem,
   buildSpreadsheetRowMismatchItems,
+  isStage1FieldDocMismatch,
   pickTargetDocForStage1FieldRow,
 } from "../src/lib/vendorReportUiHelpers";
+import { resolveStage1Kuncian } from "../src/utils/stageLocks";
 import type { Stage1AlignedRowModel, Stage1BlSummaryRowModel } from "../src/app/matching/_components/detailTypes";
 import type { Stage1SpreadsheetRow } from "../src/app/matching/_components/Stage1LineItemsTables";
 
@@ -525,13 +527,30 @@ test("UI helpers route exact detailId per docCode and resolve B/L summary expect
     },
   };
 
-  // Without doc filter, targets disagreeing BL doc (detailId 33) and pulls expected from Invoice/PL
+  // Without Kuncian & without doc filter, targets disagreeing BL doc (detailId 33) and pulls expected from Invoice/PL
   const targetDoc = pickTargetDocForStage1FieldRow(row, null);
   assert.equal(targetDoc, "BL");
   assert.equal(row.cells[targetDoc].detailId, 33);
   const item = buildSingleFieldMismatchItem(row, targetDoc);
   assert.equal(item.written, "BUSAN KOREA");
   assert.equal(item.expected, "KWANGYANG, KOREA");
+
+  // When user picks C (BL) as Kuncian: Invoice & PL become red mismatch vs BL, and BL is no longer flagged
+  const blKuncian = resolveStage1Kuncian([row], [
+    {
+      stage: "STAGE_1",
+      status: "DRAFT",
+      lockedData: JSON.stringify({ stage: "STAGE_1", sourceOverrides: { Pelabuhan_Asal: "BL" } }),
+    },
+  ]);
+  assert.equal(isStage1FieldDocMismatch(row, "BL", blKuncian), false);
+  assert.equal(isStage1FieldDocMismatch(row, "Invoice", blKuncian), true);
+  assert.equal(isStage1FieldDocMismatch(row, "PL", blKuncian), true);
+  const kuncianTarget = pickTargetDocForStage1FieldRow(row, null, blKuncian);
+  assert.equal(kuncianTarget, "Invoice");
+  const kuncianItem = buildSingleFieldMismatchItem(row, kuncianTarget, blKuncian);
+  assert.equal(kuncianItem.written, "KWANGYANG, KOREA");
+  assert.equal(kuncianItem.expected, "BUSAN KOREA");
 
   // Table 3 B/L summary row computes aggregated expected values accurately
   const blSummary: Stage1BlSummaryRowModel = {

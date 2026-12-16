@@ -149,13 +149,11 @@ export function parseStage1SnapshotRecord(
 }
 
 /**
- * Resolves the canonical Stage 1 "Data Kuncian" for each field:
- * 1. Explicit operator source override (`sourceOverrides[fieldName]`)
- * 2. Manual edits (`isManual === true`, ordered Invoice -> PL -> BL)
- * 3. Default priority (`Invoice` -> `Packing List (PL)` -> `B/L (BL)`)
+ * Resolves Stage 1 "Data Kuncian" strictly from user selection (`sourceOverrides[fieldName]`).
+ * No automatic default from Invoice/PL/BL is assumed: until the operator selects a source document
+ * ("Patokan"), unlocked fields remain `EMPTY` ("Belum Dipilih").
  *
- * When a LOCKED StageSnapshot exists and field was captured in it, preserves locked metadata
- * while respecting live fallback if snapshot lacks an entry.
+ * When a LOCKED StageSnapshot exists and field was captured in it, preserves locked metadata.
  */
 export function resolveStage1Kuncian(
   stage1Rows: Stage1AlignedRowModel[],
@@ -176,10 +174,6 @@ export function resolveStage1Kuncian(
       : undefined;
     const overrideDoc = overrides[lockKey];
 
-    const availableCells: Stage1CellData[] = STAGE1_DOC_ORDER.map(
-      (code) => row.cells[code]
-    ).filter((c) => c.applicable && c.docPresent && isRealValue(c.value));
-
     let chosenCell: Stage1CellData | null = null;
     let resolutionMode: KuncianResolutionMode = "EMPTY";
     let isOverride = false;
@@ -193,34 +187,13 @@ export function resolveStage1Kuncian(
       }
     }
 
-    if (!chosenCell) {
-      const manualCell = availableCells.find((c) => Boolean(c.isManual));
-      if (manualCell) {
-        chosenCell = manualCell;
-        resolutionMode = "AUTO_MANUAL_EDIT";
-      } else if (availableCells.length > 0) {
-        chosenCell = availableCells[0]!;
-        if (!row.isComparable || row.applicableDocs.length === 1) {
-          resolutionMode = "AUTO_SINGLE_DOC";
-        } else if (row.status === "MATCH") {
-          resolutionMode = "AUTO_MATCHED";
-        } else {
-          resolutionMode = "AUTO_PRIORITY";
-        }
-      }
-    }
-
     const resolutionLabelMap: Record<KuncianResolutionMode, string> = {
       USER_OVERRIDE: "Patokan Dipilih",
       AUTO_MANUAL_EDIT: "Edit Manual",
-      AUTO_MATCHED: row.kamusReason
-        ? "Setara Kamus"
-        : row.isManualConfirmed
-        ? "Dikonfirmasi"
-        : "Cocok Otomatis",
+      AUTO_MATCHED: "Cocok Otomatis",
       AUTO_PRIORITY: "Prioritas Default",
       AUTO_SINGLE_DOC: "Info 1 Dokumen",
-      EMPTY: "Belum Terisi",
+      EMPTY: "Belum Dipilih",
     };
 
     if (persistedField && isRealValue(persistedField.value)) {
@@ -339,4 +312,47 @@ export function buildPersistedStage1LockPayload(
       overrideCount: resolved.summary.overrideCount,
     },
   };
+}
+
+/**
+ * Returns Stage 1 Header Mismatch fields that do not yet have a user-selected Kuncian ("Patokan").
+ * Approval of Stage 1 requires every Header Mismatch field to have an explicit Kuncian sourceDoc.
+ */
+export function getMissingMismatchKuncianFields(
+  stage1Rows: Stage1AlignedRowModel[],
+  kuncian?: Stage1KuncianResolutionResult
+): Stage1AlignedRowModel[] {
+  return stage1Rows.filter((row) => {
+    if (row.rowType === "TABLE") return false;
+    if (row.status !== "MISMATCH") return false;
+    const lockKey = row.kuncianKey || row.fieldName;
+    const kf = kuncian?.byFieldName?.[lockKey];
+    return !kf?.sourceDoc;
+  });
+}
+
+/**
+ * Builds bulk Stage 1 Header source overrides pointing every applicable, populated field
+ * to the chosen document (`Invoice`, `PL`, or `BL`).
+ */
+export function buildBulkHeaderSourceOverrides(
+  stage1Rows: Stage1AlignedRowModel[],
+  sourceDoc: Stage1DocCode,
+  existingOverrides: Record<string, Stage1DocCode> = {}
+): { nextOverrides: Record<string, Stage1DocCode>; appliedCount: number } {
+  const nextOverrides: Record<string, Stage1DocCode> = { ...existingOverrides };
+  let appliedCount = 0;
+
+  for (const row of stage1Rows) {
+    if (row.rowType === "TABLE") continue;
+    const cell = row.cells[sourceDoc];
+    if (!cell?.applicable || !cell.docPresent || !isRealValue(cell.value)) {
+      continue;
+    }
+    const lockKey = row.kuncianKey || row.fieldName;
+    nextOverrides[lockKey] = sourceDoc;
+    appliedCount++;
+  }
+
+  return { nextOverrides, appliedCount };
 }

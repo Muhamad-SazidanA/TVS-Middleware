@@ -6,6 +6,7 @@ import {
   buildStage1ComparisonRows,
   evaluateBatchComparison,
   getStage1CellComparisonStatus,
+  getStage1KuncianExplanation,
   matchesStage1HeaderSearch,
   matchesStage1StatusKeyword,
 } from "../src/app/matching/_components/detailAdapter";
@@ -15,7 +16,9 @@ import {
 } from "../src/utils/nanonetsFilter";
 import { STAGE1_FIELD_DEFS, STAGE1_TABLE_DEFS, getStage1TableColsForDoc } from "../src/utils/stage1Config";
 import {
+  buildBulkHeaderSourceOverrides,
   buildPersistedStage1LockPayload,
+  getMissingMismatchKuncianFields,
   resolveStage1Kuncian,
 } from "../src/utils/stageLocks";
 import { STAGE3_CROSSWALK_PREVIEW } from "../src/utils/stagePipelineConfig";
@@ -400,21 +403,19 @@ test("Stage 1 Data Kuncian respects Edit Manual > Invoice > PL > BL priority, su
     ],
   };
 
-  // 1. Default priority & manual edit precedence
+  // 1. Default state: no automatic Invoice priority; fields start unselected until operator chooses Kuncian
   const evalDefault = evaluateBatchComparison(rawBatch);
-  assert.equal(evalDefault.stage1Kuncian?.byFieldName.Net_Weight?.sourceDoc, "Invoice");
-  assert.equal(evalDefault.stage1Kuncian?.byFieldName.Net_Weight?.value, "1045.140");
-  // Gross_Weight was manually edited on PL -> Edit Manual takes priority over Invoice
-  assert.equal(evalDefault.stage1Kuncian?.byFieldName.Gross_Weight?.sourceDoc, "PL");
-  assert.equal(evalDefault.stage1Kuncian?.byFieldName.Gross_Weight?.value, "1054.200");
-  assert.equal(
-    evalDefault.stage1Kuncian?.byFieldName.Gross_Weight?.resolutionMode,
-    "AUTO_MANUAL_EDIT"
-  );
+  assert.equal(evalDefault.stage1Kuncian?.byFieldName.Net_Weight?.sourceDoc, null);
+  assert.equal(evalDefault.stage1Kuncian?.byFieldName.Net_Weight?.value, "-");
+  assert.equal(evalDefault.stage1Kuncian?.byFieldName.Net_Weight?.resolutionMode, "EMPTY");
+  assert.equal(evalDefault.stage1Kuncian?.byFieldName.Gross_Weight?.sourceDoc, null);
+  assert.equal(evalDefault.stage1Kuncian?.byFieldName.Gross_Weight?.resolutionMode, "EMPTY");
+  assert.equal(evalDefault.stage1Kuncian?.summary.filledFields, 0);
 
-  // 2. User override selects B/L for Net_Weight & persists cleanly into LOCKED StageSnapshot
+  // 2. User explicitly selects B/L for Net_Weight & PL for Gross_Weight -> persists cleanly into LOCKED StageSnapshot
   const overridePayload = buildPersistedStage1LockPayload(evalDefault.stage1Rows || [], {
     Net_Weight: "BL",
+    Gross_Weight: "PL",
   });
   const resolvedLocked = resolveStage1Kuncian(evalDefault.stage1Rows || [], [
     {
@@ -432,7 +433,9 @@ test("Stage 1 Data Kuncian respects Edit Manual > Invoice > PL > BL priority, su
   assert.equal(resolvedLocked.byFieldName.Net_Weight?.value, "1046.000");
   assert.equal(resolvedLocked.byFieldName.Net_Weight?.isOverride, true);
   assert.equal(resolvedLocked.byFieldName.Net_Weight?.isPersistedLocked, true);
-  assert.equal(resolvedLocked.summary.overrideCount, 1);
+  assert.equal(resolvedLocked.byFieldName.Gross_Weight?.sourceDoc, "PL");
+  assert.equal(resolvedLocked.byFieldName.Gross_Weight?.value, "1054.200");
+  assert.equal(resolvedLocked.summary.overrideCount, 2);
 });
 
 test("Real Nanonets BL/PL/Invoice JSONs preserve raw OCR without silent normalization or fallbacks until UI Data Actions/Kamus apply", () => {
@@ -965,12 +968,12 @@ test("Stage 1 SUPPLIER TERTENTU optional rules & per-doc Table scoping work accu
   assert.equal(rows.Syarat_Pembayaran, undefined);
   // Optional No_Invoice omitted on B/L still MATCHes Inv vs PL
   assert.equal(rows.No_Invoice?.status, "MATCH");
-  // Supplier-optional header fields populated in 1 doc stay NEUTRAL & populate Kuncian
+  // Supplier-optional header fields populated in 1 doc stay NEUTRAL & remain unselected until operator picks Patokan
   assert.equal(rows.Negara_Asal?.status, "NEUTRAL");
   assert.equal(rows.Negara_Tujuan?.status, "NEUTRAL");
   assert.equal(rows.Section_Code?.status, "NEUTRAL");
-  assert.equal(evalSup.stage1Kuncian?.byFieldName.Negara_Asal?.value, "KOREA");
-  assert.equal(evalSup.stage1Kuncian?.byFieldName.Section_Code?.value, "BJV2");
+  assert.equal(evalSup.stage1Kuncian?.byFieldName.Negara_Asal?.sourceDoc, null);
+  assert.equal(evalSup.stage1Kuncian?.byFieldName.Section_Code?.sourceDoc, null);
 
   // Stage 1 Table strictly scopes per doc, passes supplier-optional Net/Gross weight rules, and populates 10 canonical Table cards
   assert.equal(evalSup.stage1TableRows?.length, 10);
@@ -985,10 +988,8 @@ test("Stage 1 SUPPLIER TERTENTU optional rules & per-doc Table scoping work accu
   assert.equal(supTableByField.Nilai_Barang?.status, "NEUTRAL");
   assert.equal(supTableByField.Nilai_Barang?.cells.PL.applicable, false);
   assert.equal(supTableByField.Spesifikasi?.cells.BL.applicable, false);
-  assert.equal(evalSup.stage1Kuncian?.byFieldName.Table_Gross_Weight?.value, "18.504");
-  assert.equal(evalSup.stage1Kuncian?.byFieldName.Table_Gross_Weight?.sourceDoc, "PL");
-  assert.equal(evalSup.stage1Kuncian?.byFieldName.Table_Net_Weight?.value, "18.360");
-  assert.equal(evalSup.stage1Kuncian?.byFieldName.Table_Net_Weight?.sourceDoc, "Invoice");
+  assert.equal(evalSup.stage1Kuncian?.byFieldName.Table_Gross_Weight?.sourceDoc, null);
+  assert.equal(evalSup.stage1Kuncian?.byFieldName.Table_Net_Weight?.sourceDoc, null);
 
   const item0 = evalSup.stage1ItemRows?.[0];
   assert.ok(item0);
@@ -1154,8 +1155,8 @@ test("Stage 1 B/L summary & commodity-grouped table comparison aggregates multip
   assert.equal(isoHdrGw?.status, "MISMATCH");
   assert.equal(isoTblGw?.status, "MATCH");
   assert.equal(isoTblGw?.isManualConfirmed, true);
-  assert.equal(evalIso.stage1Kuncian?.byFieldName.Gross_Weight?.value, "100.000");
-  assert.equal(evalIso.stage1Kuncian?.byFieldName.Table_Gross_Weight?.value, "18.504\n21.961\n19.772");
+  assert.equal(evalIso.stage1Kuncian?.byFieldName.Gross_Weight?.sourceDoc, null);
+  assert.equal(evalIso.stage1Kuncian?.byFieldName.Table_Gross_Weight?.sourceDoc, null);
   assert.equal(evalIso.stage1Kuncian?.fields.length, 39);
 });
 
@@ -1220,11 +1221,35 @@ test("Stage 1 Field sub-card status highlights 2 matching green + 1 differing re
   assert.equal(getStage1CellComparisonStatus(byField.Vessel_Name!, byField.Vessel_Name!.cells.PL), "MATCH");
   assert.equal(getStage1CellComparisonStatus(byField.Vessel_Name!, byField.Vessel_Name!.cells.BL), "MATCH");
 
-  // 2. 2 match (Invoice & PL) + 1 differs (BL) -> 2 green + 1 red + specific matchReason
+  // 2. 2 match (Invoice & PL) + 1 differs (BL) before Kuncian chosen -> 2 green + 1 red + specific matchReason
   assert.equal(getStage1CellComparisonStatus(byField.Pelabuhan_Asal!, byField.Pelabuhan_Asal!.cells.Invoice), "MATCH");
   assert.equal(getStage1CellComparisonStatus(byField.Pelabuhan_Asal!, byField.Pelabuhan_Asal!.cells.PL), "MATCH");
   assert.equal(getStage1CellComparisonStatus(byField.Pelabuhan_Asal!, byField.Pelabuhan_Asal!.cells.BL), "MISMATCH");
   assert.equal(byField.Pelabuhan_Asal!.matchReason, "B/L berbeda (Invoice & Packing List sesuai)");
+
+  // 2b. When user picks C (BL) as Kuncian on Pelabuhan_Asal (A==B!=C):
+  //     C (BL) turns green (MATCH), A & B turn red (MISMATCH), while overall card status stays MISMATCH
+  assert.equal(getStage1CellComparisonStatus(byField.Pelabuhan_Asal!, byField.Pelabuhan_Asal!.cells.Invoice, "BL"), "MISMATCH");
+  assert.equal(getStage1CellComparisonStatus(byField.Pelabuhan_Asal!, byField.Pelabuhan_Asal!.cells.PL, "BL"), "MISMATCH");
+  assert.equal(getStage1CellComparisonStatus(byField.Pelabuhan_Asal!, byField.Pelabuhan_Asal!.cells.BL, "BL"), "MATCH");
+  assert.equal(byField.Pelabuhan_Asal!.status, "MISMATCH");
+  assert.equal(
+    getStage1KuncianExplanation(byField.Pelabuhan_Asal!, "BL"),
+    "Patokan Kuncian B/L: Invoice, Packing List berbeda"
+  );
+
+  // 2c. Approve guard: missing Kuncian on Mismatch fields blocks Approve, and clearing them unlocks Approve
+  const missingInitial = getMissingMismatchKuncianFields(evalRes.stage1Rows || [], evalRes.stage1Kuncian);
+  assert.ok(missingInitial.some((r) => r.fieldName === "Pelabuhan_Asal"));
+  const { nextOverrides: allBlOverrides } = buildBulkHeaderSourceOverrides(evalRes.stage1Rows || [], "BL");
+  const snapWithOverrides = {
+    stage: "STAGE_1",
+    status: "DRAFT",
+    lockedData: JSON.stringify({ stage: "STAGE_1", sourceOverrides: allBlOverrides }),
+  };
+  const resolvedWithBl = resolveStage1Kuncian(evalRes.stage1Rows || [], [snapWithOverrides]);
+  const missingAfterBl = getMissingMismatchKuncianFields(evalRes.stage1Rows || [], resolvedWithBl);
+  assert.equal(missingAfterBl.length, 0);
 
   // 3. All 3 differ -> all 3 red
   assert.equal(getStage1CellComparisonStatus(byField.Pelabuhan_Tujuan!, byField.Pelabuhan_Tujuan!.cells.Invoice), "MISMATCH");

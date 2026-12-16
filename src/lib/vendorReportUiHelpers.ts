@@ -7,6 +7,8 @@ import type { Stage1SpreadsheetRow } from "~/app/matching/_components/Stage1Line
 import type { ReportedItemInput } from "./vendorReportTemplates";
 import type { Stage1KuncianResolutionResult } from "~/utils/stageLocks";
 import { STAGE1_DOC_ORDER, type Stage1DocCode } from "~/utils/stage1Config";
+import { getStage1CellComparisonStatus } from "~/app/matching/_components/detailAdapter";
+import type { DbEquivalencyGroup } from "~/utils/valueEquivalency";
 
 export interface VendorReportRecord {
   id: string;
@@ -49,7 +51,10 @@ export function getExpectedValueForStage1Field(
 ): string {
   const lockKey = row.kuncianKey || row.fieldName;
   const kuncian = stage1Kuncian?.byFieldName?.[lockKey];
-  if (kuncian && kuncian.sourceDoc !== targetDocCode && kuncian.value) {
+  if (kuncian?.sourceDoc && kuncian.value) {
+    if (kuncian.sourceDoc !== targetDocCode) {
+      return kuncian.value;
+    }
     return kuncian.value;
   }
 
@@ -81,17 +86,66 @@ export function buildSingleFieldMismatchItem(
   };
 }
 
+export function isStage1FieldDocMismatch(
+  row: Stage1AlignedRowModel,
+  docCode: Stage1DocCode,
+  stage1Kuncian?: Stage1KuncianResolutionResult,
+  equivalencyGroups: DbEquivalencyGroup[] = []
+): boolean {
+  if (row.rowType === "TABLE" || row.status !== "MISMATCH" || row.isManualConfirmed) {
+    return false;
+  }
+  const cell = row.cells[docCode];
+  if (!cell?.docPresent) return false;
+  const lockKey = row.kuncianKey || row.fieldName;
+  const kuncianDoc = stage1Kuncian?.byFieldName?.[lockKey]?.sourceDoc ?? null;
+  if (kuncianDoc) {
+    return (
+      getStage1CellComparisonStatus(row, cell, kuncianDoc, equivalencyGroups) === "MISMATCH"
+    );
+  }
+  return Boolean(
+    !row.disagreeingDocs || row.disagreeingDocs.length === 0 || row.disagreeingDocs.includes(docCode)
+  );
+}
+
 export function pickTargetDocForStage1FieldRow(
   row: Stage1AlignedRowModel,
-  preferredDocCode?: Stage1DocCode | null
+  preferredDocCode?: Stage1DocCode | null,
+  stage1Kuncian?: Stage1KuncianResolutionResult,
+  equivalencyGroups: DbEquivalencyGroup[] = []
 ): Stage1DocCode {
+  const lockKey = row.kuncianKey || row.fieldName;
+  const kuncianDoc = stage1Kuncian?.byFieldName?.[lockKey]?.sourceDoc ?? null;
+
   if (
     preferredDocCode &&
     row.cells[preferredDocCode]?.docPresent &&
     row.cells[preferredDocCode].detailId > 0
   ) {
-    return preferredDocCode;
+    if (!kuncianDoc || kuncianDoc !== preferredDocCode) {
+      return preferredDocCode;
+    }
+    const otherRedDoc = STAGE1_DOC_ORDER.find(
+      (code) =>
+        code !== kuncianDoc &&
+        row.cells[code]?.docPresent &&
+        row.cells[code].detailId > 0 &&
+        getStage1CellComparisonStatus(row, row.cells[code], kuncianDoc, equivalencyGroups) === "MISMATCH"
+    );
+    return otherRedDoc || preferredDocCode;
   }
+
+  if (kuncianDoc) {
+    const redDoc = STAGE1_DOC_ORDER.find(
+      (code) =>
+        row.cells[code]?.docPresent &&
+        row.cells[code].detailId > 0 &&
+        getStage1CellComparisonStatus(row, row.cells[code], kuncianDoc, equivalencyGroups) === "MISMATCH"
+    );
+    if (redDoc) return redDoc;
+  }
+
   const disagreeing = (row.disagreeingDocs || []).find(
     (code) => row.cells[code]?.docPresent && row.cells[code].detailId > 0
   );
@@ -217,13 +271,21 @@ export function buildAllDocMismatches(params: {
   stage1ItemRows: Stage1AlignedItemRowModel[];
   stage1BlSummaryRows: Stage1BlSummaryRowModel[];
   stage1Kuncian?: Stage1KuncianResolutionResult;
+  equivalencyGroups?: DbEquivalencyGroup[];
 }): ReportedItemInput[] {
-  const { docCode, stage1Rows, stage1ItemRows, stage1BlSummaryRows, stage1Kuncian } = params;
+  const {
+    docCode,
+    stage1Rows,
+    stage1ItemRows,
+    stage1BlSummaryRows,
+    stage1Kuncian,
+    equivalencyGroups = [],
+  } = params;
   const items: ReportedItemInput[] = [];
 
   for (const row of stage1Rows) {
     if (row.rowType === "TABLE") continue;
-    if (row.status === "MISMATCH" && !row.isManualConfirmed && row.cells[docCode]?.docPresent) {
+    if (isStage1FieldDocMismatch(row, docCode, stage1Kuncian, equivalencyGroups)) {
       items.push(buildSingleFieldMismatchItem(row, docCode, stage1Kuncian));
     }
   }

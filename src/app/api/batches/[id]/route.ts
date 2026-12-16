@@ -10,7 +10,9 @@ import { rollbackBatchesInDb } from "~/server/batchRollback";
 import { hasIncompleteBatchDetails, type BatchRollbackTarget } from "~/utils/workflowStatus";
 import {
   buildPersistedStage1LockPayload,
+  getMissingMismatchKuncianFields,
   parseStage1SnapshotRecord,
+  resolveStage1Kuncian,
 } from "~/utils/stageLocks";
 
 export const dynamic = "force-dynamic";
@@ -237,6 +239,24 @@ export async function PUT(
           ...evalResult.stage1Rows,
           ...(evalResult.stage1TableRows || []),
         ];
+        const liveKuncian = resolveStage1Kuncian(combinedStage1Rows, prevBatch.stageSnapshots);
+        const missingKuncian = getMissingMismatchKuncianFields(evalResult.stage1Rows, liveKuncian);
+        if (missingKuncian.length > 0) {
+          const sampleNames = missingKuncian
+            .slice(0, 3)
+            .map((r) => `${r.number}. ${r.label}`)
+            .join(", ");
+          const extraCount =
+            missingKuncian.length > 3 ? ` (+${missingKuncian.length - 3} lainnya)` : "";
+          return NextResponse.json(
+            {
+              error: `Approve ditolak: masih ada ${missingKuncian.length} field Mismatch yang belum dipilih patokan Kunciannya (${sampleNames}${extraCount}).`,
+              code: "MISSING_STAGE1_KUNCIAN",
+            },
+            { status: 400 }
+          );
+        }
+
         const lockPayload = buildPersistedStage1LockPayload(
           combinedStage1Rows,
           prevSnapPayload.sourceOverrides

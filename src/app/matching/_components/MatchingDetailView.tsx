@@ -29,7 +29,10 @@ import {
   type VendorReportRecord,
 } from "~/lib/vendorReportUiHelpers";
 import type { ReportedItemInput } from "~/lib/vendorReportTemplates";
-import { resolveStage1Kuncian } from "~/utils/stageLocks";
+import {
+  getMissingMismatchKuncianFields,
+  resolveStage1Kuncian,
+} from "~/utils/stageLocks";
 import {
   ComparisonPanelSkeleton,
   DocumentViewerSkeleton,
@@ -549,10 +552,16 @@ export default function MatchingDetailView({
 
   const handleSelectKuncianSource = async (
     fieldName: string,
-    sourceDoc: Stage1DocCode
+    sourceDoc?: Stage1DocCode,
+    action: "set_source" | "reset_source" | "set_all_source" | "reset_all_source" = "set_source"
   ) => {
     if (updatingKuncianKey) return;
-    const busyKey = `${fieldName}:${sourceDoc}`;
+    const busyKey =
+      action === "set_all_source" && sourceDoc
+        ? `ALL:${sourceDoc}`
+        : action === "reset_all_source"
+        ? "ALL:RESET"
+        : `${fieldName}:${sourceDoc || "RESET"}`;
     setUpdatingKuncianKey(busyKey);
     try {
       const res = await fetch(`/api/batches/${batchId}/stage-lock`, {
@@ -560,9 +569,9 @@ export default function MatchingDetailView({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           stage: "STAGE_1",
-          action: "set_source",
-          fieldName,
-          sourceDoc,
+          action,
+          ...(action === "set_source" || action === "reset_source" ? { fieldName } : {}),
+          ...(sourceDoc ? { sourceDoc } : {}),
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -575,7 +584,12 @@ export default function MatchingDetailView({
           prev ? { ...prev, stageSnapshots: data.stageSnapshots } : prev
         );
       }
-      showToast(data.message || `Patokan Kuncian diatur ke ${STAGE1_DOC_LABELS[sourceDoc]}.`);
+      showToast(
+        data.message ||
+          (sourceDoc
+            ? `Patokan Kuncian diatur ke ${STAGE1_DOC_LABELS[sourceDoc]}.`
+            : "Patokan Kuncian di-reset.")
+      );
       await loadBatch(true);
     } catch (err) {
       showToast(
@@ -776,6 +790,7 @@ export default function MatchingDetailView({
             stage1ItemRows,
             stage1BlSummaryRows,
             stage1Kuncian,
+            equivalencyGroups,
           })
         : [];
       setReportModalTarget({
@@ -785,7 +800,7 @@ export default function MatchingDetailView({
         initialItems: items,
       });
     },
-    [isStage1Mode, stage1Rows, stage1ItemRows, stage1BlSummaryRows, stage1Kuncian]
+    [isStage1Mode, stage1Rows, stage1ItemRows, stage1BlSummaryRows, stage1Kuncian, equivalencyGroups]
   );
 
   const handleRetryVendorReportFromLog = useCallback(
@@ -845,11 +860,19 @@ export default function MatchingDetailView({
     return allFields.filter((f) => f.status === "MISMATCH" && !f.isManualConfirmed)
       .length;
   }, [isStage1Mode, stage1Rows, stage1ItemRows, stage1BlSummaryRows, allFields]);
-  const canApproveBatch = canApproveBatchEvaluation({
-    totalFields: totalBatchFields,
-    mismatchedFields: totalBatchMismatchRemaining,
-    workflowStatus,
-  });
+  const missingMismatchKuncianFields = useMemo(() => {
+    if (!isStage1Mode) return [];
+    return getMissingMismatchKuncianFields(stage1Rows, stage1Kuncian);
+  }, [isStage1Mode, stage1Rows, stage1Kuncian]);
+
+  const missingMismatchKuncianCount = missingMismatchKuncianFields.length;
+
+  const canApproveBatch =
+    canApproveBatchEvaluation({
+      totalFields: totalBatchFields,
+      mismatchedFields: totalBatchMismatchRemaining,
+      workflowStatus,
+    }) && missingMismatchKuncianCount === 0;
 
   // Keep activeFieldId unselected (null) on initial open so the PDF starts in 100% container-fit mode;
   // only clear a stale activeFieldId if the selected field disappears after refresh/reload.
@@ -1336,6 +1359,7 @@ export default function MatchingDetailView({
               isTableFullWidth={isTableFullWidth}
               onTableFullWidthChange={setIsTableFullWidth}
               stage1Kuncian={stage1Kuncian}
+              equivalencyGroups={equivalencyGroups}
               onSelectKuncianSource={handleSelectKuncianSource}
               updatingKuncianKey={updatingKuncianKey}
               isStage1Mode={isStage1Mode}
@@ -1398,10 +1422,20 @@ export default function MatchingDetailView({
                         </span>
                       </span>
                     ) : totalBatchMismatchRemaining > 0 ? (
-                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-700">
-                        <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
-                        <span>{totalBatchMismatchRemaining} mismatch</span>
-                      </span>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-700">
+                          <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                          <span>{totalBatchMismatchRemaining} mismatch</span>
+                        </span>
+                        {isStage1Mode && missingMismatchKuncianCount > 0 && (
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200"
+                            title={`Pilih Patokan Kuncian pada ${missingMismatchKuncianCount} field Header yang Mismatch sebelum Approve`}
+                          >
+                            {missingMismatchKuncianCount} Kuncian Mismatch belum dipilih
+                          </span>
+                        )}
+                      </div>
                     ) : totalBatchFields > 0 ? (
                       <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
                         <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[2.5]" />
@@ -1519,7 +1553,9 @@ export default function MatchingDetailView({
                             : "bg-slate-200 text-slate-400 border border-slate-200 cursor-not-allowed"
                         }`}
                         title={
-                          !canApproveBatch
+                          isStage1Mode && missingMismatchKuncianCount > 0
+                            ? `Pilih Patokan Kuncian pada ${missingMismatchKuncianCount} field Mismatch terlebih dahulu sebelum Approve`
+                            : !canApproveBatch
                             ? "Belum ada komponen pencocokan yang siap di-Approve"
                             : totalBatchMismatchRemaining > 0
                             ? `Approve dokumen (${totalBatchMismatchRemaining} field mismatch akan tetap tercatat apa adanya)`
