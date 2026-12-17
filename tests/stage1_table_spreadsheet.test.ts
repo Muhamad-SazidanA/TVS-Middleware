@@ -140,6 +140,39 @@ test("Stage 1 per-row spreadsheet tables stack Table 1 (Invoice) -> Table 2 (PL)
 });
 
 test("Table 3 (B/L) renders when summary B/L rows exist, and single-cell _manual edit + per-row manualMatches stay isolated from Header", () => {
+  const fullInvPlHdr = {
+    Identitas_Penjual: "MARUBENI",
+    Identitas_Pembeli: "PT. USC",
+    Pelabuhan_Asal: "KWANGYANG",
+    Pelabuhan_Tujuan: "JAKARTA",
+    Nama_Komoditi: "COLD ROLLED COIL",
+    Marks_Number: "USC-01",
+    Gross_Weight: "100.000",
+    Net_Weight: "90.000",
+    Jumlah_Coil: "2",
+    No_Invoice: "INV-7002",
+    Tanggal_Invoice: "2025-03-18",
+    No_SC_Order_No: "SC-7002",
+    Vessel_Name: "ASL TRINITY",
+  };
+  const fullBlHdr = {
+    Shipper: "MARUBENI",
+    Consignee: "PT. USC",
+    Pelabuhan_Asal: "KWANGYANG",
+    Pelabuhan_Tujuan: "JAKARTA",
+    Nama_Komoditi: "COLD ROLLED COIL",
+    Marks_Number: "USC-01",
+    Gross_Weight: "100.000",
+    Net_Weight: "90.000",
+    Jumlah_Coil: "2",
+    Freight_Term: "PREPAID",
+    No_BL: "BL-7002",
+    Notify_Party: "PT. USC",
+    Original_or_Surrendered: "SURRENDERED",
+    Tanggal_BL: "2025-03-20",
+    Vessel_Name: "ASL TRINITY",
+    Voyage_Number: "V.1",
+  };
   const editedBatch = {
     id: "7002",
     totalFile: 3,
@@ -149,7 +182,12 @@ test("Table 3 (B/L) renders when summary B/L rows exist, and single-cell _manual
         fileType: "Invoice",
         isi: JSON.stringify({
           ocrPending: false,
-          fields: { Gross_Weight: "100.000" },
+          fields: {
+            ...fullInvPlHdr,
+            Incoterms_Lokasi: "CIF",
+            Mata_Uang: "USD",
+            Nilai_Total_Invoice: "18000",
+          },
           table: [
             {
               Spesifikasi: "JSC270C",
@@ -157,8 +195,10 @@ test("Table 3 (B/L) renders when summary B/L rows exist, and single-cell _manual
               Gross_Weight: "21.0000",
               Gross_Weight_manual: "21.476",
               Ukuran_Barang: "1.0MM X 821MM X C",
+              Harga_Satuan: "900",
               Net_Weight: "20.000",
               Nama_Komoditi: "COLD ROLLED COIL",
+              Nilai_Barang: "18000",
             },
           ],
           manualEdits: {
@@ -174,7 +214,7 @@ test("Table 3 (B/L) renders when summary B/L rows exist, and single-cell _manual
         fileType: "Packing List",
         isi: JSON.stringify({
           ocrPending: false,
-          fields: { Gross_Weight: "100.000" },
+          fields: { ...fullInvPlHdr },
           table: [
             {
               Spesifikasi: "JSC270C",
@@ -195,7 +235,7 @@ test("Table 3 (B/L) renders when summary B/L rows exist, and single-cell _manual
         fileType: "Bill of Lading",
         isi: JSON.stringify({
           ocrPending: false,
-          fields: { Gross_Weight: "100.000" },
+          fields: { ...fullBlHdr },
           table: [
             {
               Jumlah_Coil_Table: "2",
@@ -242,10 +282,16 @@ test("Table 3 (B/L) renders when summary B/L rows exist, and single-cell _manual
         fileType: "Invoice",
         isi: JSON.stringify({
           ocrPending: false,
-          fields: { Gross_Weight: "40.000" },
+          fields: {
+            ...fullInvPlHdr,
+            Gross_Weight: "40.000",
+            Incoterms_Lokasi: "CIF",
+            Mata_Uang: "USD",
+            Nilai_Total_Invoice: "35000",
+          },
           table: [
-            { Spesifikasi: "JSC270C", Jumlah_Coil_Item: "2", Gross_Weight: "20.000", Ukuran_Barang: "1.0x800", Net_Weight: "19.500", Nama_Komoditi: "COIL A" },
-            { Spesifikasi: "JSC270D", Jumlah_Coil_Item: "3", Gross_Weight: "20.000", Ukuran_Barang: "1.2x900", Net_Weight: "19.500", Nama_Komoditi: "COIL A" },
+            { Spesifikasi: "JSC270C", Jumlah_Coil_Item: "2", Gross_Weight: "20.000", Ukuran_Barang: "1.0x800", Harga_Satuan: "900", Net_Weight: "19.500", Nama_Komoditi: "COIL A", Nilai_Barang: "17550" },
+            { Spesifikasi: "JSC270D", Jumlah_Coil_Item: "3", Gross_Weight: "20.000", Ukuran_Barang: "1.2x900", Harga_Satuan: "900", Net_Weight: "19.500", Nama_Komoditi: "COIL A", Nilai_Barang: "17550" },
           ],
           manualMatches: {
             stage1_item_1: { confirmed: true, confirmedBy: "Tester" },
@@ -257,7 +303,7 @@ test("Table 3 (B/L) renders when summary B/L rows exist, and single-cell _manual
         fileType: "Packing List",
         isi: JSON.stringify({
           ocrPending: false,
-          fields: { Gross_Weight: "40.000" },
+          fields: { ...fullInvPlHdr, Gross_Weight: "40.000" },
           table: [
             { Spesifikasi: "JSC270C", Jumlah_Coil_Item: "2", Gross_Weight: "21.000", Ukuran_Barang: "1.0x800", Net_Weight: "19.500", Nama_Komoditi: "COIL A" },
             { Spesifikasi: "JSC270D", Jumlah_Coil_Item: "3", Gross_Weight: "20.000", Ukuran_Barang: "1.2x900", Net_Weight: "19.500", Nama_Komoditi: "COIL A" },
@@ -269,7 +315,7 @@ test("Table 3 (B/L) renders when summary B/L rows exist, and single-cell _manual
         fileType: "Bill of Lading",
         isi: JSON.stringify({
           ocrPending: false,
-          fields: { Gross_Weight: "40.000" },
+          fields: { ...fullBlHdr, Gross_Weight: "40.000" },
           table: [
             { Jumlah_Coil_Table: "5", Gross_Weight: "99.999", Nama_Komoditi: "COIL A" },
           ],

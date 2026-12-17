@@ -143,6 +143,18 @@ test("Stage 1 aligns Invoice | Packing List | B/L side-by-side without PIB and m
             Incoterms_Lokasi: "CIF JAKARTA",
             Syarat_Pembayaran: "L/C AT SIGHT",
           },
+          table: [
+            {
+              Spesifikasi: "JSC270C",
+              Ukuran_Barang: "1.0MM X 821MM X C",
+              Harga_Satuan: "885.61",
+              Jumlah_Coil_Item: "118",
+              Gross_Weight: "1053.689",
+              Net_Weight: "1045.140",
+              Nama_Komoditi: "COLD ROLLED COIL",
+              Nilai_Barang: "950000",
+            },
+          ],
         }),
       },
       {
@@ -172,6 +184,16 @@ test("Stage 1 aligns Invoice | Packing List | B/L side-by-side without PIB and m
             Total_Jumlah_Berat: "1053.689",
             Tanda_Tangan: "SIGNED",
           },
+          table: [
+            {
+              Spesifikasi: "JSC270C",
+              Ukuran_Barang: "1.0MM X 821MM X C",
+              Jumlah_Coil_Item: "118",
+              Gross_Weight: "1053.689",
+              Net_Weight: "1045.140",
+              Nama_Komoditi: "COLD ROLLED COIL",
+            },
+          ],
         }),
       },
       {
@@ -202,6 +224,14 @@ test("Stage 1 aligns Invoice | Packing List | B/L side-by-side without PIB and m
             Measurement: "25.4 CBM",
             Original_or_Surrendered: "SURRENDERED",
           },
+          table: [
+            {
+              Jumlah_Coil_Table: "118",
+              Gross_Weight: "1053.689",
+              Net_Weight: "1045.140",
+              Nama_Komoditi: "COLD ROLLED COIL",
+            },
+          ],
         }),
       },
     ],
@@ -258,28 +288,28 @@ test("Stage 1 aligns Invoice | Packing List | B/L side-by-side without PIB and m
   assert.equal(sellerRow?.cells.BL.applicable, false);
   assert.equal(sellerRow?.cells.BL.value, "-");
 
-  // Single-doc B/L fields must NEVER be marked MISMATCH (must stay Info/NEUTRAL)
+  // Single-doc populated B/L & Invoice fields auto-MATCH (no comparator, never Info)
   const freightRow = rows.find((r) => r.fieldName === "Freight_Term");
   assert.equal(freightRow?.isComparable, false);
-  assert.equal(freightRow?.status, "NEUTRAL");
+  assert.equal(freightRow?.status, "MATCH");
   assert.equal(freightRow?.cells.Invoice.value, "-");
   assert.equal(freightRow?.cells.PL.value, "-");
   assert.equal(freightRow?.cells.BL.value, "FREIGHT PREPAID");
 
-  // Single-doc Invoice fields stay NEUTRAL
+  // Single-doc Invoice fields auto-MATCH when populated
   const mataUangRow = rows.find((r) => r.fieldName === "Mata_Uang");
   assert.equal(mataUangRow?.isComparable, false);
-  assert.equal(mataUangRow?.status, "NEUTRAL");
+  assert.equal(mataUangRow?.status, "MATCH");
   assert.equal(mataUangRow?.cells.Invoice.value, "USD");
   assert.equal(mataUangRow?.cells.PL.value, "-");
   assert.equal(mataUangRow?.cells.BL.value, "-");
 
-  // Single outlier mismatch in BL for Net_Weight
+  // Single outlier mismatch in BL for Net_Weight across all 37 Stage 1 Header + Table items
   const evalResult = evaluateBatchComparison(rawBatch, equivalencyGroups);
   assert.equal(evalResult.isStage1Mode, true);
   assert.equal(evalResult.status, "Mismatching");
   assert.equal(evalResult.mismatchedFields, 1);
-  assert.equal(evalResult.matchedFields, 15);
+  assert.equal(evalResult.matchedFields, 36);
   assert.equal(evalResult.docStatuses.Invoice?.status, "Match");
   assert.equal(evalResult.docStatuses.Packing_List?.status, "Match");
   assert.equal(evalResult.docStatuses.Bill_of_Lading?.status, "Mismatch");
@@ -752,6 +782,21 @@ test("Strict raw OCR preservation & whitelist enforcement: keeps untrimmed text,
   assert.equal(customFiltered.table[0]?.Nama_Komoditi, " COIL A ");
 
   // Empty BL table keeps B/L column visible in Stage 1 Tabel Item (blApplicable === true)
+  const baseHeaderInvPl = {
+    Identitas_Penjual: "SELLER A",
+    Identitas_Pembeli: "BUYER A",
+    Pelabuhan_Asal: "KWANGYANG",
+    Pelabuhan_Tujuan: "JAKARTA",
+    Nama_Komoditi: "COIL A",
+    Marks_Number: "MK-1",
+    Gross_Weight: "10.500",
+    Net_Weight: "10.000",
+    Jumlah_Coil: "1",
+    No_Invoice: "INV-1",
+    Tanggal_Invoice: "2025-03-18",
+    No_SC_Order_No: "SC-1",
+    Vessel_Name: "VESSEL A",
+  };
   const batchWithoutBlTable = {
     id: "2002",
     totalFile: 3,
@@ -761,8 +806,24 @@ test("Strict raw OCR preservation & whitelist enforcement: keeps untrimmed text,
         fileType: "Invoice",
         isi: JSON.stringify({
           ocrPending: false,
-          fields: { No_Invoice: "INV-1" },
-          table: [{ Nama_Komoditi: "COIL A", Net_Weight: "10.000", Gross_Weight: "10.500", Jumlah_Coil_Item: "1" }],
+          fields: {
+            ...baseHeaderInvPl,
+            Incoterms_Lokasi: "CIF",
+            Mata_Uang: "USD",
+            Nilai_Total_Invoice: "1000",
+          },
+          table: [
+            {
+              Spesifikasi: "JSC270C",
+              Ukuran_Barang: "1.0x800",
+              Harga_Satuan: "900",
+              Nama_Komoditi: "COIL A",
+              Net_Weight: "10.000",
+              Gross_Weight: "10.500",
+              Jumlah_Coil_Item: "1",
+              Nilai_Barang: "900",
+            },
+          ],
         }),
       },
       {
@@ -770,8 +831,17 @@ test("Strict raw OCR preservation & whitelist enforcement: keeps untrimmed text,
         fileType: "Packing List",
         isi: JSON.stringify({
           ocrPending: false,
-          fields: { No_Invoice: "INV-1" },
-          table: [{ Nama_Komoditi: "COIL A", Net_Weight: "10.000", Gross_Weight: "10.500", Jumlah_Coil_Item: "1" }],
+          fields: { ...baseHeaderInvPl },
+          table: [
+            {
+              Spesifikasi: "JSC270C",
+              Ukuran_Barang: "1.0x800",
+              Nama_Komoditi: "COIL A",
+              Net_Weight: "10.000",
+              Gross_Weight: "10.500",
+              Jumlah_Coil_Item: "1",
+            },
+          ],
         }),
       },
       {
@@ -779,7 +849,25 @@ test("Strict raw OCR preservation & whitelist enforcement: keeps untrimmed text,
         fileType: "Bill of Lading",
         isi: JSON.stringify({
           ocrPending: false,
-          fields: { No_BL: "BL-1", No_Invoice: "INV-1" },
+          fields: {
+            Shipper: "SHIPPER A",
+            Consignee: "BUYER A",
+            Pelabuhan_Asal: "KWANGYANG",
+            Pelabuhan_Tujuan: "JAKARTA",
+            Nama_Komoditi: "COIL A",
+            Marks_Number: "MK-1",
+            Gross_Weight: "10.500",
+            Net_Weight: "10.000",
+            Jumlah_Coil: "1",
+            No_Invoice: "INV-1",
+            Freight_Term: "PREPAID",
+            No_BL: "BL-1",
+            Notify_Party: "BUYER A",
+            Original_or_Surrendered: "SURRENDERED",
+            Tanggal_BL: "2025-03-20",
+            Vessel_Name: "VESSEL A",
+            Voyage_Number: "V.1",
+          },
           table: [],
         }),
       },
@@ -796,6 +884,8 @@ test("Strict raw OCR preservation & whitelist enforcement: keeps untrimmed text,
   assert.equal(noBlTableByField.Gross_Weight?.status, "MISMATCH");
   assert.equal(noBlTableByField.Nama_Komoditi?.status, "MISMATCH");
   assert.equal(noBlTableByField.Net_Weight?.status, "MATCH");
+  assert.equal(noBlTableByField.Harga_Satuan?.status, "MATCH");
+  assert.equal(noBlTableByField.Nilai_Barang?.status, "MATCH");
   assert.equal(noBlTableEval.docStatuses.Invoice?.status, "Match");
   assert.equal(noBlTableEval.docStatuses.Packing_List?.status, "Match");
   assert.equal(noBlTableEval.docStatuses.Bill_of_Lading?.status, "Mismatch");
@@ -869,8 +959,24 @@ test("Strict raw OCR preservation & whitelist enforcement: keeps untrimmed text,
 test("Stage 1 SUPPLIER TERTENTU optional rules & per-doc Table scoping work accurately across Field and Table", () => {
   // Supplier batch where:
   // - No_Invoice omitted on B/L (`SUPPLIER TERTENTU`)
-  // - Negara_Asal, Negara_Tujuan, Section_Code only printed on Invoice (omitted on PL)
+  // - Negara_Asal, Negara_Tujuan, Section_Code omitted on BOTH Inv & PL (auto-MATCH)
+  // - Container_Number, Measurement, Seal_Number omitted on B/L (optional 1-doc B/L -> auto-MATCH)
   // - Table: Invoice omits Gross_Weight; B/L omits Net_Weight; raw PL includes Harga_Satuan & raw BL includes Spesifikasi (must NOT be pulled)
+  const sharedSupHeader = {
+    Identitas_Penjual: "MARUBENI",
+    Identitas_Pembeli: "PT. USC",
+    Pelabuhan_Asal: "KWANGYANG",
+    Pelabuhan_Tujuan: "JAKARTA",
+    Nama_Komoditi: "COLD ROLLED COIL",
+    Marks_Number: "USC-01",
+    Gross_Weight: "18.504",
+    Net_Weight: "18.360",
+    Jumlah_Coil: "2",
+    No_Invoice: "INV-SUP-01",
+    Tanggal_Invoice: "2025-03-18",
+    No_SC_Order_No: "SC-01",
+    Vessel_Name: "ASL TRINITY",
+  };
   const supplierBatch = {
     id: "4001",
     totalFile: 3,
@@ -881,11 +987,10 @@ test("Stage 1 SUPPLIER TERTENTU optional rules & per-doc Table scoping work accu
         isi: JSON.stringify({
           ocrPending: false,
           fields: {
-            No_Invoice: "INV-SUP-01",
-            Vessel_Name: "ASL TRINITY",
-            Negara_Asal: "KOREA",
-            Negara_Tujuan: "INDONESIA",
-            Section_Code: "BJV2",
+            ...sharedSupHeader,
+            Incoterms_Lokasi: "CIF",
+            Mata_Uang: "USD",
+            Nilai_Total_Invoice: "16,259.80",
             Moda: "SEA",
             Syarat_Pembayaran: "T/T",
           },
@@ -908,8 +1013,7 @@ test("Stage 1 SUPPLIER TERTENTU optional rules & per-doc Table scoping work accu
         isi: JSON.stringify({
           ocrPending: false,
           fields: {
-            No_Invoice: "INV-SUP-01",
-            Vessel_Name: "ASL TRINITY",
+            ...sharedSupHeader,
             Moda: "SEA",
           },
           table: [
@@ -934,8 +1038,22 @@ test("Stage 1 SUPPLIER TERTENTU optional rules & per-doc Table scoping work accu
         isi: JSON.stringify({
           ocrPending: false,
           fields: {
+            Shipper: "MARUBENI",
+            Consignee: "PT. USC",
+            Pelabuhan_Asal: "KWANGYANG",
+            Pelabuhan_Tujuan: "JAKARTA",
+            Nama_Komoditi: "COLD ROLLED COIL",
+            Marks_Number: "USC-01",
+            Gross_Weight: "18.504",
+            Net_Weight: "18.360",
+            Jumlah_Coil: "2",
+            Freight_Term: "FREIGHT PREPAID",
             No_BL: "BL-SUP-01",
+            Notify_Party: "PT. USC",
+            Original_or_Surrendered: "SURRENDERED",
+            Tanggal_BL: "2025-03-20",
             Vessel_Name: "ASL TRINITY",
+            Voyage_Number: "V.01",
           },
           table: [
             {
@@ -958,6 +1076,7 @@ test("Stage 1 SUPPLIER TERTENTU optional rules & per-doc Table scoping work accu
   const evalSup = evaluateBatchComparison(supplierBatch);
   assert.equal(evalSup.status, "Matching");
   assert.equal(evalSup.mismatchedFields, 0);
+  assert.equal(evalSup.matchedFields, 37);
   assert.equal(evalSup.docStatuses.Invoice?.status, "Match");
   assert.equal(evalSup.docStatuses.Packing_List?.status, "Match");
   assert.equal(evalSup.docStatuses.Bill_of_Lading?.status, "Match");
@@ -968,14 +1087,22 @@ test("Stage 1 SUPPLIER TERTENTU optional rules & per-doc Table scoping work accu
   assert.equal(rows.Syarat_Pembayaran, undefined);
   // Optional No_Invoice omitted on B/L still MATCHes Inv vs PL
   assert.equal(rows.No_Invoice?.status, "MATCH");
-  // Supplier-optional header fields populated in 1 doc stay NEUTRAL & remain unselected until operator picks Patokan
-  assert.equal(rows.Negara_Asal?.status, "NEUTRAL");
-  assert.equal(rows.Negara_Tujuan?.status, "NEUTRAL");
-  assert.equal(rows.Section_Code?.status, "NEUTRAL");
+  // Empty optional 2-doc header fields (Negara_Asal/Tujuan/Section_Code) & empty optional B/L fields (Container/Measurement/Seal) auto-MATCH
+  assert.equal(rows.Negara_Asal?.status, "MATCH");
+  assert.equal(rows.Negara_Tujuan?.status, "MATCH");
+  assert.equal(rows.Section_Code?.status, "MATCH");
+  assert.equal(rows.Container_Number?.status, "MATCH");
+  assert.equal(rows.Measurement?.status, "MATCH");
+  assert.equal(rows.Seal_Number?.status, "MATCH");
+  // Mandatory single-doc populated fields auto-MATCH (no Info pill anywhere)
+  assert.equal(rows.Shipper?.status, "MATCH");
+  assert.equal(rows.Incoterms_Lokasi?.status, "MATCH");
+  assert.equal(getStage1CellComparisonStatus(rows.Shipper!, rows.Shipper!.cells.BL), "MATCH");
+  assert.equal(getStage1CellComparisonStatus(rows.Shipper!, rows.Shipper!.cells.Invoice), "NEUTRAL");
   assert.equal(evalSup.stage1Kuncian?.byFieldName.Negara_Asal?.sourceDoc, null);
   assert.equal(evalSup.stage1Kuncian?.byFieldName.Section_Code?.sourceDoc, null);
 
-  // Stage 1 Table strictly scopes per doc, passes supplier-optional Net/Gross weight rules, and populates 8 canonical Table cards
+  // Stage 1 Table strictly scopes per doc, passes supplier-optional Net/Gross weight rules, and single-doc Invoice columns auto-MATCH
   assert.equal(evalSup.stage1TableRows?.length, 8);
   const supTableByField = Object.fromEntries((evalSup.stage1TableRows || []).map((r) => [r.fieldName, r]));
   assert.equal(supTableByField.Spesifikasi?.status, "MATCH");
@@ -983,9 +1110,9 @@ test("Stage 1 SUPPLIER TERTENTU optional rules & per-doc Table scoping work accu
   assert.equal(supTableByField.Gross_Weight?.kuncianKey, "Table_Gross_Weight");
   assert.equal(supTableByField.Net_Weight?.status, "MATCH");
   assert.equal(supTableByField.Net_Weight?.kuncianKey, "Table_Net_Weight");
-  assert.equal(supTableByField.Harga_Satuan?.status, "NEUTRAL");
+  assert.equal(supTableByField.Harga_Satuan?.status, "MATCH");
   assert.equal(supTableByField.Harga_Satuan?.cells.PL.applicable, false);
-  assert.equal(supTableByField.Nilai_Barang?.status, "NEUTRAL");
+  assert.equal(supTableByField.Nilai_Barang?.status, "MATCH");
   assert.equal(supTableByField.Nilai_Barang?.cells.PL.applicable, false);
   assert.equal(supTableByField.Spesifikasi?.cells.BL.applicable, false);
   assert.equal(evalSup.stage1Kuncian?.byFieldName.Table_Gross_Weight?.sourceDoc, null);
@@ -1003,11 +1130,13 @@ test("Stage 1 SUPPLIER TERTENTU optional rules & per-doc Table scoping work accu
   assert.equal(item0.bl.values.hargaSatuan, undefined);
   assert.equal(item0.bl.values.nilaiBarang, undefined);
 
-  // Contrast 1: When optional fields/columns ARE present with wrong values, they must MISMATCH
+  // Contrast 1: When optional fields (Negara_Asal present in 1 doc, empty '-' in PL) or mandatory 1-doc field (No_BL) is missing, they MISMATCH
   const conflictBatch = structuredClone(supplierBatch);
+  const baseBlConflict = JSON.parse(conflictBatch.details[2]!.isi);
+  delete baseBlConflict.fields.No_BL; // mandatory 1-doc B/L field missing -> MISMATCH
   conflictBatch.details[2]!.isi = JSON.stringify({
-    ocrPending: false,
-    fields: { No_BL: "BL-SUP-01", Vessel_Name: "ASL TRINITY", No_Invoice: "INV-DIFF" },
+    ...baseBlConflict,
+    fields: { ...baseBlConflict.fields, No_Invoice: "INV-DIFF" },
     table: [
       {
         Jumlah_Coil_Table: "2",
@@ -1017,9 +1146,15 @@ test("Stage 1 SUPPLIER TERTENTU optional rules & per-doc Table scoping work accu
       },
     ],
   });
+  const baseInvConflict = JSON.parse(conflictBatch.details[0]!.isi);
+  conflictBatch.details[0]!.isi = JSON.stringify({
+    ...baseInvConflict,
+    fields: { ...baseInvConflict.fields, Section_Code: "BJV2" }, // present in Inv, missing in PL -> MISMATCH
+  });
+  const basePlConflict = JSON.parse(conflictBatch.details[1]!.isi);
   conflictBatch.details[1]!.isi = JSON.stringify({
-    ...JSON.parse(conflictBatch.details[1]!.isi),
-    fields: { No_Invoice: "INV-SUP-01", Vessel_Name: "ASL TRINITY", Negara_Asal: "JAPAN" },
+    ...basePlConflict,
+    fields: { ...basePlConflict.fields, Negara_Asal: "JAPAN" }, // present in PL, missing in Inv -> MISMATCH
   });
   const evalConflict = evaluateBatchComparison(conflictBatch);
   assert.equal(evalConflict.status, "Mismatching");
@@ -1027,6 +1162,12 @@ test("Stage 1 SUPPLIER TERTENTU optional rules & per-doc Table scoping work accu
   const conflictTableRows = Object.fromEntries((evalConflict.stage1TableRows || []).map((r) => [r.fieldName, r]));
   assert.equal(conflictRows.No_Invoice?.status, "MISMATCH");
   assert.equal(conflictRows.Negara_Asal?.status, "MISMATCH");
+  assert.deepEqual(conflictRows.Negara_Asal?.disagreeingDocs, ["Invoice"]);
+  assert.equal(conflictRows.Section_Code?.status, "MISMATCH");
+  assert.deepEqual(conflictRows.Section_Code?.disagreeingDocs, ["PL"]);
+  assert.equal(conflictRows.No_BL?.status, "MISMATCH");
+  assert.deepEqual(conflictRows.No_BL?.disagreeingDocs, ["BL"]);
+  assert.equal(getStage1CellComparisonStatus(conflictRows.No_BL!, conflictRows.No_BL!.cells.BL), "MISMATCH");
   assert.equal(conflictTableRows.Net_Weight?.status, "MISMATCH");
 
   // Contrast 2: Mandatory BL Table columns (Gross_Weight / Jumlah_Coil_Table / Nama_Komoditi) missing -> MISMATCH
@@ -1043,29 +1184,62 @@ test("Stage 1 SUPPLIER TERTENTU optional rules & per-doc Table scoping work accu
 
 test("Stage 1 B/L summary & commodity-grouped table comparison aggregates multiple Invoice/PL rows accurately", () => {
   const invRows = [
-    { Spesifikasi: "JSC270C", Ukuran_Barang: "1.0x821", Jumlah_Coil_Item: "2", Net_Weight: "18.360", Nama_Komoditi: "COLD ROLLED COIL" },
-    { Spesifikasi: "JSC270D", Ukuran_Barang: "0.7x1455", Jumlah_Coil_Item: "3", Net_Weight: "21.730", Nama_Komoditi: "COLD ROLLED COIL" },
-    { Spesifikasi: "JAC270C", Ukuran_Barang: "0.8x725", Jumlah_Coil_Item: "2", Net_Weight: "19.620", Nama_Komoditi: "GALVANNEALED COIL" },
+    { Spesifikasi: "JSC270C", Ukuran_Barang: "1.0x821", Harga_Satuan: "885", Jumlah_Coil_Item: "2", Net_Weight: "18.360", Nama_Komoditi: "COLD ROLLED COIL", Nilai_Barang: "16248" },
+    { Spesifikasi: "JSC270D", Ukuran_Barang: "0.7x1455", Harga_Satuan: "919", Jumlah_Coil_Item: "3", Net_Weight: "21.730", Nama_Komoditi: "COLD ROLLED COIL", Nilai_Barang: "19969" },
+    { Spesifikasi: "JAC270C", Ukuran_Barang: "0.8x725", Harga_Satuan: "900", Jumlah_Coil_Item: "2", Net_Weight: "19.620", Nama_Komoditi: "GALVANNEALED COIL", Nilai_Barang: "17658" },
   ];
   const plRows = [
     { Spesifikasi: "JSC270C", Ukuran_Barang: "1.0x821", Jumlah_Coil_Item: "2", Gross_Weight: "18.504", Net_Weight: "18.360", Nama_Komoditi: "COLD ROLLED COIL" },
     { Spesifikasi: "JSC270D", Ukuran_Barang: "0.7x1455", Jumlah_Coil_Item: "3", Gross_Weight: "21.961", Net_Weight: "21.730", Nama_Komoditi: "COLD ROLLED COIL" },
     { Spesifikasi: "JAC270C", Ukuran_Barang: "0.8x725", Jumlah_Coil_Item: "2", Gross_Weight: "19.772", Net_Weight: "19.620", Nama_Komoditi: "GALVANNEALED COIL" },
   ];
+  const totalBaseHdr = {
+    Identitas_Penjual: "MARUBENI",
+    Identitas_Pembeli: "PT. USC",
+    Pelabuhan_Asal: "KWANGYANG",
+    Pelabuhan_Tujuan: "JAKARTA",
+    Nama_Komoditi: "COLD ROLLED COIL\nGALVANNEALED COIL",
+    Marks_Number: "USC-5001",
+    Gross_Weight: "60.237",
+    Net_Weight: "59.710",
+    Jumlah_Coil: "7",
+    No_Invoice: "INV-5001",
+    Tanggal_Invoice: "2025-03-18",
+    No_SC_Order_No: "SC-5001",
+    Vessel_Name: "ASL TRINITY",
+  };
 
   // 1. TOTAL summary (3 Inv/PL rows vs 1 B/L summary row, Invoice omits Gross_Weight, B/L omits Net_Weight)
   const batchBlTotal = {
     id: "5001",
     totalFile: 3,
     details: [
-      { id: 51, fileType: "Invoice", isi: JSON.stringify({ ocrPending: false, fields: { No_Invoice: "INV-5001" }, table: invRows }) },
-      { id: 52, fileType: "Packing List", isi: JSON.stringify({ ocrPending: false, fields: { No_Invoice: "INV-5001" }, table: plRows }) },
+      { id: 51, fileType: "Invoice", isi: JSON.stringify({ ocrPending: false, fields: { ...totalBaseHdr, Incoterms_Lokasi: "CIF", Mata_Uang: "USD", Nilai_Total_Invoice: "53875" }, table: invRows }) },
+      { id: 52, fileType: "Packing List", isi: JSON.stringify({ ocrPending: false, fields: { ...totalBaseHdr }, table: plRows }) },
       {
         id: 53,
         fileType: "Bill of Lading",
         isi: JSON.stringify({
           ocrPending: false,
-          fields: { No_BL: "BL-5001" },
+          fields: {
+            Shipper: "MARUBENI",
+            Consignee: "PT. USC",
+            Pelabuhan_Asal: "KWANGYANG",
+            Pelabuhan_Tujuan: "JAKARTA",
+            Nama_Komoditi: "COLD ROLLED COIL\nGALVANNEALED COIL",
+            Marks_Number: "USC-5001",
+            Gross_Weight: "60.237",
+            Net_Weight: "59.710",
+            Jumlah_Coil: "7",
+            No_Invoice: "INV-5001",
+            Freight_Term: "FREIGHT PREPAID",
+            No_BL: "BL-5001",
+            Notify_Party: "PT. USC",
+            Original_or_Surrendered: "SURRENDERED",
+            Tanggal_BL: "2025-03-20",
+            Vessel_Name: "ASL TRINITY",
+            Voyage_Number: "V.50",
+          },
           table: [
             {
               Jumlah_Coil_Table: "7",
@@ -1089,7 +1263,7 @@ test("Stage 1 B/L summary & commodity-grouped table comparison aggregates multip
   assert.equal(totalTableByField.Gross_Weight?.status, "MATCH");
   assert.equal(totalTableByField.Net_Weight?.status, "MATCH");
   assert.equal(totalTableByField.Nama_Komoditi?.status, "MATCH");
-  assert.equal(totalTableByField.Harga_Satuan?.status, "NEUTRAL");
+  assert.equal(totalTableByField.Harga_Satuan?.status, "MATCH");
   assert.equal(evalTotal.docStatuses.Bill_of_Lading?.status, "Match");
 
   // Uncleaned OCR noise ("18. 504") is rejected honestly (requires UI Data Action) rather than silently summed
@@ -1105,9 +1279,10 @@ test("Stage 1 B/L summary & commodity-grouped table comparison aggregates multip
 
   // 2. BY_COMMODITY summary (3 Inv/PL rows across 2 commodities vs 2 B/L commodity summary rows WITH Net_Weight)
   const batchBlByCommodity = structuredClone(batchBlTotal);
+  const blTotalParsed = JSON.parse(batchBlByCommodity.details[2]!.isi);
   batchBlByCommodity.details[2]!.isi = JSON.stringify({
     ocrPending: false,
-    fields: { No_BL: "BL-5001" },
+    fields: blTotalParsed.fields,
     table: [
       {
         Nama_Komoditi: "COLD ROLLED COIL",
@@ -1255,9 +1430,12 @@ test("Stage 1 Field sub-card status highlights 2 matching green + 1 differing re
   assert.equal(getStage1CellComparisonStatus(byField.Pelabuhan_Tujuan!, byField.Pelabuhan_Tujuan!.cells.BL), "MISMATCH");
   assert.equal(byField.Pelabuhan_Tujuan!.matchReason, "Nilai berbeda antara Invoice, Packing List, B/L");
 
-  // 4. Single-doc Info field (Mata_Uang) & skipped optional empty doc (No_Invoice on BL) stay NEUTRAL
-  assert.equal(getStage1CellComparisonStatus(byField.Mata_Uang!, byField.Mata_Uang!.cells.Invoice), "NEUTRAL");
+  // 4. Single-doc populated field (Mata_Uang) auto-MATCHes on Invoice while '-' cells stay NEUTRAL;
+  //    optional empty B/L (No_Invoice, Container_Number) stay NEUTRAL on B/L sub-card
+  assert.equal(getStage1CellComparisonStatus(byField.Mata_Uang!, byField.Mata_Uang!.cells.Invoice), "MATCH");
   assert.equal(getStage1CellComparisonStatus(byField.Mata_Uang!, byField.Mata_Uang!.cells.PL), "NEUTRAL");
+  assert.equal(getStage1CellComparisonStatus(byField.Container_Number!, byField.Container_Number!.cells.BL), "NEUTRAL");
+  assert.equal(byField.Container_Number!.status, "MATCH");
   assert.equal(getStage1CellComparisonStatus(byField.No_Invoice!, byField.No_Invoice!.cells.Invoice), "MATCH");
   assert.equal(getStage1CellComparisonStatus(byField.No_Invoice!, byField.No_Invoice!.cells.PL), "MATCH");
   assert.equal(getStage1CellComparisonStatus(byField.No_Invoice!, byField.No_Invoice!.cells.BL), "NEUTRAL");
@@ -1359,14 +1537,14 @@ test("Stage 1 search matches status keywords without match/mismatch collision an
   assert.ok(rowPort && rowGw && rowBl);
   assert.equal(rowPort.status, "MISMATCH");
   assert.equal(rowGw.status, "MATCH");
-  assert.equal(rowBl.status, "NEUTRAL");
+  assert.equal(rowBl.status, "MATCH");
 
   // Status keyword isolation
   assert.equal(matchesStage1HeaderSearch(rowGw, "match"), true);
   assert.equal(matchesStage1HeaderSearch(rowPort, "match"), false);
   assert.equal(matchesStage1HeaderSearch(rowPort, "mismatch"), true);
   assert.equal(matchesStage1HeaderSearch(rowGw, "mismatch"), false);
-  assert.equal(matchesStage1HeaderSearch(rowBl, "info"), true);
+  assert.equal(matchesStage1HeaderSearch(rowBl, "match"), true);
   assert.equal(matchesStage1HeaderSearch(rowGw, "info"), false);
 
   // Metadata search: original OCR value, edit manual badge, data action badge, note text/author, kuncian value

@@ -539,18 +539,15 @@ export default function ComparisonPanel({
   const stage1SummaryCounts = useMemo(() => {
     const headerMatched = stage1Rows.filter((r) => r.status === "MATCH").length;
     const headerMismatched = stage1Rows.filter((r) => r.status === "MISMATCH").length;
-    const headerInfo = stage1Rows.filter((r) => r.status === "NEUTRAL").length;
     const itemMatched = stage1ItemRows.filter((r) => r.status === "MATCH").length;
     const itemMismatched = stage1ItemRows.filter((r) => r.status === "MISMATCH").length;
     const blSumMatched = stage1BlSummaryRows.filter((r) => r.status === "MATCH").length;
     const blSumMismatched = stage1BlSummaryRows.filter((r) => r.status === "MISMATCH").length;
     const matched = headerMatched + itemMatched + blSumMatched;
     const mismatched = headerMismatched + itemMismatched + blSumMismatched;
-    const info = headerInfo;
     return {
       matched,
       mismatched,
-      info,
       comparableTotal: matched + mismatched,
       total: stage1Rows.length + stage1ItemRows.length + stage1BlSummaryRows.length,
     };
@@ -1462,12 +1459,12 @@ export default function ComparisonPanel({
     const isMatch = row.status === "MATCH";
     const lockKey = row.kuncianKey || row.fieldName;
 
-    if (!row.isComparable) {
+    if (row.status === "NEUTRAL") {
       return (
         <span
           className="w-5 h-5 rounded-full border border-slate-200 text-slate-300 inline-flex items-center justify-center shrink-0"
-          title={row.matchReason || "Hanya ada di 1 dokumen"}
-          aria-label="Info"
+          title={row.matchReason || "Menunggu dokumen diunggah"}
+          aria-label="Menunggu"
         >
           <Check className="w-3 h-3 stroke-[2]" />
         </span>
@@ -1597,7 +1594,7 @@ export default function ComparisonPanel({
         }}
         className={`group/row scroll-mt-4 rounded-xl border px-3.5 py-3 transition-all cursor-pointer ${cardStatusClass}`}
       >
-        {/* Card Header: Title on left, Catatan + Status Badge (Match / Mismatch / Info) + Check toggle on right */}
+        {/* Card Header: Title on left, Catatan + Status Badge (Match / Mismatch) + Check toggle on right */}
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0 flex items-center gap-2">
             <h4
@@ -1689,19 +1686,21 @@ export default function ComparisonPanel({
             {renderFieldStatusBadge(
               row.status,
               row.isManualConfirmed,
-              "Info",
+              "-",
               effectiveMatchReason
             )}
-            {isMismatch && !kf?.sourceDoc && (
-              <span
-                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200 whitespace-nowrap"
-                title="Wajib klik Patokan pada Invoice, Packing List, atau B/L sebelum Approve Stage 1"
-              >
-                <KeyRound className="w-2.5 h-2.5" />
-                <span>Pilih Kuncian</span>
-              </span>
-            )}
-            {row.isComparable && renderStage1FlatCheck(row)}
+            {isMismatch &&
+              !kf?.sourceDoc &&
+              STAGE1_DOC_ORDER.some((c) => isStage1CellValuePresent(row.cells[c].value)) && (
+                <span
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200 whitespace-nowrap"
+                  title="Wajib klik Patokan pada Invoice, Packing List, atau B/L sebelum Approve Stage 1"
+                >
+                  <KeyRound className="w-2.5 h-2.5" />
+                  <span>Pilih Kuncian</span>
+                </span>
+              )}
+            {renderStage1FlatCheck(row)}
           </div>
         </div>
 
@@ -2068,7 +2067,6 @@ export default function ComparisonPanel({
           ) : (() => {
             const visibleMatchCount = filteredStage1Rows.filter((r) => r.status === "MATCH").length;
             const visibleMismatchCount = filteredStage1Rows.filter((r) => r.status === "MISMATCH").length;
-            const visibleInfoCount = filteredStage1Rows.filter((r) => r.status === "NEUTRAL").length;
             const hasHeaderSection = filteredStage1Rows.length > 0;
             const hasTableSection =
               filteredStage1ItemRows.length > 0 || filteredStage1BlSummaryRows.length > 0;
@@ -2082,7 +2080,6 @@ export default function ComparisonPanel({
               filteredStage1BlSummaryRows.filter((r) => r.status === "MISMATCH").length;
             const headerMatchTargets = buildVisibleTargetsByStatus("MATCH", "header");
             const headerMismatchTargets = buildVisibleTargetsByStatus("MISMATCH", "header");
-            const headerInfoTargets = buildVisibleTargetsByStatus("NEUTRAL", "header");
             const tableMatchTargets = buildVisibleTargetsByStatus("MATCH", "table");
             const tableMismatchTargets = buildVisibleTargetsByStatus("MISMATCH", "table");
 
@@ -2171,23 +2168,6 @@ export default function ComparisonPanel({
                           title="Klik untuk melompati field Mismatch secara berurutan (awal → akhir → awal)"
                         >
                           {visibleMismatchCount} Mismatch
-                        </button>
-                      )}
-                      {visibleInfoCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleCycleTargets(headerInfoTargets, "header-NEUTRAL")
-                          }
-                          disabled={headerInfoTargets.length === 0}
-                          className={`text-[11px] font-medium text-slate-600 bg-slate-100 border border-slate-200/80 px-2 py-0.5 rounded-full transition-all ${
-                            headerInfoTargets.length > 0
-                              ? "cursor-pointer hover:bg-slate-200/80 active:scale-95"
-                              : "opacity-60 cursor-default"
-                          }`}
-                          title="Klik untuk melompati field Info secara berurutan (awal → akhir → awal)"
-                        >
-                          {visibleInfoCount} Info
                         </button>
                       )}
                       <button

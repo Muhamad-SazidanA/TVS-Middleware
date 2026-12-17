@@ -325,6 +325,11 @@ export function getMissingMismatchKuncianFields(
   return stage1Rows.filter((row) => {
     if (row.rowType === "TABLE") return false;
     if (row.status !== "MISMATCH") return false;
+    const hasSelectableCell = STAGE1_DOC_ORDER.some((c) => {
+      const cell = row.cells[c];
+      return cell?.applicable && cell.docPresent && isRealValue(cell.value);
+    });
+    if (!hasSelectableCell) return false;
     const lockKey = row.kuncianKey || row.fieldName;
     const kf = kuncian?.byFieldName?.[lockKey];
     return !kf?.sourceDoc;

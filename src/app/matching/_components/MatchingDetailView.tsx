@@ -698,7 +698,7 @@ export default function MatchingDetailView({
           ? stage1Rows
           : stage1Rows.filter((r) => r.cells[activeStage1DocCode].applicable);
       const headerApprove = headerPool
-        .filter((r) => r.isComparable && r.status === "MISMATCH" && !r.isManualConfirmed)
+        .filter((r) => r.status === "MISMATCH" && !r.isManualConfirmed)
         .map((r) => ({
           id: r.id,
           fieldName: r.kuncianKey || r.fieldName,
@@ -877,7 +877,7 @@ export default function MatchingDetailView({
   const totalBatchMismatchRemaining = useMemo(() => {
     if (isStage1Mode) {
       const headerMis = stage1Rows.filter(
-        (r) => r.isComparable && r.status === "MISMATCH" && !r.isManualConfirmed
+        (r) => r.status === "MISMATCH" && !r.isManualConfirmed
       ).length;
       const itemMis = stage1ItemRows.filter(
         (r) => r.status === "MISMATCH" && !r.isManualConfirmed

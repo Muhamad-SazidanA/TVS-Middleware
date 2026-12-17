@@ -221,6 +221,7 @@ export const STAGE1_FIELD_DEFS: readonly Stage1FieldDef[] = [
     fieldName: "Container_Number",
     label: "Container Number",
     docs: ["BL"],
+    optionalDocs: ["BL"],
     aliases: ["Container_Number"],
   },
   {
@@ -233,6 +234,7 @@ export const STAGE1_FIELD_DEFS: readonly Stage1FieldDef[] = [
     fieldName: "Measurement",
     label: "Measurement",
     docs: ["BL"],
+    optionalDocs: ["BL"],
     aliases: ["Measurement"],
   },
   {
@@ -257,6 +259,7 @@ export const STAGE1_FIELD_DEFS: readonly Stage1FieldDef[] = [
     fieldName: "Seal_Number",
     label: "Seal Number",
     docs: ["BL"],
+    optionalDocs: ["BL"],
     aliases: ["Seal_Number"],
   },
   {

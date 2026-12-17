@@ -1074,22 +1074,41 @@ export function isStage1CellValuePresent(val?: string | null): boolean {
 export function getStage1CellComparisonStatus(
   row: Pick<
     Stage1AlignedRowModel,
-    "fieldName" | "isComparable" | "status" | "isManualConfirmed" | "disagreeingDocs" | "optionalDocs"
-  > & { cells?: Stage1AlignedRowModel["cells"] },
+    | "fieldName"
+    | "isComparable"
+    | "status"
+    | "isManualConfirmed"
+    | "disagreeingDocs"
+    | "optionalDocs"
+  > & {
+    cells?: Stage1AlignedRowModel["cells"];
+    applicableDocs?: Stage1AlignedRowModel["applicableDocs"];
+  },
   cell: Pick<Stage1CellData, "applicable" | "docPresent" | "docCode" | "value">,
   kuncianSourceDoc?: Stage1DocCode | null,
   equivalencyGroups: DbEquivalencyGroup[] = []
 ): FieldMatchStatus {
-  if (!cell.applicable || !row.isComparable || row.status === "NEUTRAL") {
+  if (!cell.applicable || row.status === "NEUTRAL") {
     return "NEUTRAL";
   }
 
   const hasValue = isStage1CellValuePresent(cell.value);
   const isOptionalEmpty = Boolean(row.optionalDocs?.includes(cell.docCode)) && !hasValue;
+  const isAllDocsOptional = Boolean(
+    row.optionalDocs &&
+      row.applicableDocs &&
+      row.applicableDocs.length > 0 &&
+      row.optionalDocs.length === row.applicableDocs.length
+  );
 
   if (row.isManualConfirmed || row.status === "MATCH") {
     if (isOptionalEmpty || !cell.docPresent) return "NEUTRAL";
     return "MATCH";
+  }
+
+  if (!row.isComparable) {
+    if (row.disagreeingDocs?.includes(cell.docCode)) return "MISMATCH";
+    return cell.docPresent && hasValue ? "MATCH" : "NEUTRAL";
   }
 
   // Kuncian-anchored comparison when user has explicitly chosen a Kuncian document
@@ -1099,7 +1118,7 @@ export function getStage1CellComparisonStatus(
       if (cell.docCode === kuncianSourceDoc) {
         return "MATCH";
       }
-      if (isOptionalEmpty) {
+      if (isOptionalEmpty && !isAllDocsOptional) {
         return "NEUTRAL";
       }
       if (!cell.docPresent || !hasValue) {
@@ -1147,7 +1166,9 @@ export function getStage1KuncianExplanation(
     | "matchReason"
     | "kamusReason"
     | "cells"
-  >,
+  > & {
+    applicableDocs?: Stage1AlignedRowModel["applicableDocs"];
+  },
   kuncianSourceDoc?: Stage1DocCode | null,
   equivalencyGroups: DbEquivalencyGroup[] = []
 ): string | undefined {
@@ -1298,15 +1319,40 @@ function findDisagreeingStage1Docs(
   equivalencyGroups: DbEquivalencyGroup[]
 ): Set<Stage1DocCode> {
   const result = new Set<Stage1DocCode>();
-  if (!row.isComparable || row.status !== "MISMATCH") return result;
+  if (row.status !== "MISMATCH") return result;
 
+  if (!row.isComparable) {
+    for (const c of def.docs) {
+      const cell = row.cells[c];
+      if (cell.applicable && cell.docPresent && !isStage1CellValuePresent(cell.value)) {
+        result.add(c);
+      }
+    }
+    return result;
+  }
+
+  const isAllDocsOptional =
+    def.docs.length > 1 && def.docs.every((d) => isStage1DocOptional(def, d));
   const pCells = STAGE1_DOC_ORDER.map((c) => row.cells[c]).filter(
     (c) =>
       c.applicable &&
       c.docPresent &&
-      (isStage1CellValuePresent(c.value) || !isStage1DocOptional(def, c.docCode))
+      (isAllDocsOptional ||
+        isStage1CellValuePresent(c.value) ||
+        !isStage1DocOptional(def, c.docCode))
   );
   if (pCells.length < 2) return result;
+
+  const populatedCount = pCells.filter((c) => isStage1CellValuePresent(c.value)).length;
+  if (populatedCount === 1) {
+    // When only 1 doc has a value and another is missing ("-"), highlight the missing doc(s) as red
+    for (const c of pCells) {
+      if (!isStage1CellValuePresent(c.value)) {
+        result.add(c.docCode);
+      }
+    }
+    return result;
+  }
 
   for (let i = 0; i < pCells.length; i++) {
     const ci = pCells[i]!;
@@ -1373,15 +1419,21 @@ export function buildStage1ComparisonRows(
       BL: buildStage1Cell("BL", docByCode.BL, def.docs.includes("BL"), def.fieldName, rowId, blAliases),
     };
 
+    const allDocsOptional =
+      def.docs.length > 1 && def.docs.every((d) => isStage1DocOptional(def, d));
     const participatingCells = STAGE1_DOC_ORDER.map((c) => cells[c]).filter(
       (c) => c.applicable && c.docPresent
     );
-    const activeCompareCells = participatingCells.filter(
-      (c) => isStage1CellValuePresent(c.value) || !isStage1DocOptional(def, c.docCode)
-    );
-    const skippedOptionalLabels = participatingCells
-      .filter((c) => isStage1DocOptional(def, c.docCode) && !isStage1CellValuePresent(c.value))
-      .map((c) => c.docLabel);
+    const activeCompareCells = allDocsOptional
+      ? participatingCells
+      : participatingCells.filter(
+          (c) => isStage1CellValuePresent(c.value) || !isStage1DocOptional(def, c.docCode)
+        );
+    const skippedOptionalLabels = allDocsOptional
+      ? []
+      : participatingCells
+          .filter((c) => isStage1DocOptional(def, c.docCode) && !isStage1CellValuePresent(c.value))
+          .map((c) => c.docLabel);
 
     const seenNoteIds = new Set<string>();
     const allFieldNotes: ManualNote[] = [];
@@ -1418,10 +1470,30 @@ export function buildStage1ComparisonRows(
     let matchReason: string | undefined;
     let kamusReason: string | undefined;
 
-    if (!isComparable) {
+    if (def.docs.length === 1) {
+      const singleDoc = def.docs[0]!;
+      const singleCell = cells[singleDoc];
+      const isOptSingle = isStage1DocOptional(def, singleDoc);
+      if (!singleCell.docPresent) {
+        status = "NEUTRAL";
+        matchReason = `Menunggu dokumen ${STAGE1_DOC_LABELS[singleDoc]} diunggah`;
+      } else if (isStage1CellValuePresent(singleCell.value)) {
+        status = "MATCH";
+        matchReason = `Sesuai — hanya ada di ${STAGE1_DOC_LABELS[singleDoc]} (tanpa pembanding)`;
+      } else if (isManualConfirmed) {
+        status = "MATCH";
+        matchReason = "Dikonfirmasi manual (Batch ini)";
+      } else if (isOptSingle) {
+        status = "MATCH";
+        matchReason = `Opsional ${STAGE1_DOC_LABELS[singleDoc]} (kosong — tanpa pembanding)`;
+      } else {
+        status = "MISMATCH";
+        matchReason = `Nilai tidak ditemukan di ${STAGE1_DOC_LABELS[singleDoc]}`;
+      }
+    } else if (!isComparable) {
       status = "NEUTRAL";
-      if (def.docs.length === 1) {
-        matchReason = `Field khusus ${STAGE1_DOC_LABELS[def.docs[0]!]} (Info)`;
+      if (participatingCells.length === 0) {
+        matchReason = "Dokumen belum diunggah";
       } else if (skippedOptionalLabels.length > 0) {
         const populatedCount = activeCompareCells.filter((c) => isStage1CellValuePresent(c.value)).length;
         matchReason =
@@ -1429,7 +1501,7 @@ export function buildStage1ComparisonRows(
             ? "Field belum terisi di dokumen yang dibandingkan"
             : `Opsional supplier tertentu (${skippedOptionalLabels.join(", ")} tidak mencantumkan)`;
       } else {
-        matchReason = "Hanya 1 dokumen tersedia untuk dibandingkan";
+        matchReason = "Menunggu dokumen pembanding diunggah";
       }
     } else {
       const presentCells = activeCompareCells.filter((c) => isStage1CellValuePresent(c.value));
@@ -1457,8 +1529,13 @@ export function buildStage1ComparisonRows(
       }
 
       if (presentCells.length === 0) {
-        status = "NEUTRAL";
-        matchReason = "Field belum terisi di dokumen yang dibandingkan";
+        if (allDocsOptional) {
+          status = "MATCH";
+          matchReason = "Opsional kosong di seluruh dokumen (tanpa pembanding)";
+        } else {
+          status = "MISMATCH";
+          matchReason = `Nilai wajib tidak ditemukan di ${activeCompareCells.map((c) => c.docLabel).join(", ")}`;
+        }
       } else if (missingCells.length > 0) {
         status = "MISMATCH";
         const missingNames = missingCells.map((c) => c.docLabel).join(", ");
@@ -1555,7 +1632,7 @@ export function buildStage1ComparisonRows(
     };
 
     const disagreeingDocs =
-      isComparable && status === "MISMATCH"
+      status === "MISMATCH"
         ? Array.from(findDisagreeingStage1Docs(preliminaryRow, def, equivalencyGroups))
         : undefined;
 
@@ -2711,6 +2788,11 @@ export function buildStage1ItemComparison(
 
     if (colDef.docs.length === 1) {
       const filledCount = invVals.filter((v) => !isItemCellEmpty(v)).length;
+      const colStatusSingle: FieldMatchStatus = !invDocReady
+        ? "NEUTRAL"
+        : filledCount > 0
+        ? "MATCH"
+        : "MISMATCH";
       return {
         id: `stage1_tbl_col_${colName}`,
         number: String(idx + 1),
@@ -2718,15 +2800,16 @@ export function buildStage1ItemComparison(
         label: colDef.label,
         applicableDocs: [...colDef.docs],
         optionalDocs: [...(colDef.optionalDocs || [])],
-        status: "NEUTRAL",
+        status: colStatusSingle,
         totalRows: pairs.length,
-        matchedCount: 0,
-        mismatchedCount: 0,
+        matchedCount: filledCount,
+        mismatchedCount: colStatusSingle === "MISMATCH" ? 1 : 0,
         sampleValues,
-        matchReason:
-          filledCount > 0
-            ? `Field khusus Invoice (${filledCount} baris terisi)`
-            : "Belum terisi di tabel Invoice",
+        matchReason: !invDocReady
+          ? "Menunggu dokumen Invoice diunggah"
+          : filledCount > 0
+          ? `Sesuai — field khusus Invoice (${filledCount} baris terisi, tanpa pembanding)`
+          : "Nilai tidak ditemukan di tabel Invoice",
       };
     }
 
@@ -3004,15 +3087,27 @@ export function buildStage1ItemComparison(
     let kamusReason: string | undefined;
     const disagreeingDocs = new Set<Stage1DocCode>();
 
-    if (!isComparable) {
+    if (colDef.docs.length === 1) {
+      const singleCode = colDef.docs[0]!;
+      const singleCell = cells[singleCode];
+      if (!singleCell.docPresent) {
+        status = "NEUTRAL";
+        matchReason = `Menunggu dokumen ${STAGE1_DOC_LABELS[singleCode]} diunggah`;
+      } else if (isStage1CellValuePresent(singleCell.value)) {
+        status = "MATCH";
+        matchReason = `Sesuai — field khusus ${STAGE1_DOC_LABELS[singleCode]} (${singleCell.rowCount || 1} baris, tanpa pembanding)`;
+      } else if (isManualConfirmed) {
+        status = "MATCH";
+        matchReason = "Dikonfirmasi manual (Batch ini)";
+      } else {
+        status = "MISMATCH";
+        disagreeingDocs.add(singleCode);
+        matchReason = `Nilai tidak ditemukan di tabel ${STAGE1_DOC_LABELS[singleCode]}`;
+      }
+    } else if (!isComparable) {
       status = "NEUTRAL";
-      if (colDef.docs.length === 1) {
-        const singleCode = colDef.docs[0]!;
-        const singleCell = cells[singleCode];
-        matchReason =
-          singleCell.docPresent && isStage1CellValuePresent(singleCell.value)
-            ? `Field khusus ${STAGE1_DOC_LABELS[singleCode]} (${singleCell.rowCount || 1} baris)`
-            : `Belum terisi di tabel ${STAGE1_DOC_LABELS[singleCode]}`;
+      if (participatingDocs.length === 0) {
+        matchReason = "Dokumen belum diunggah";
       } else if (skippedOptionalLabels.length > 0) {
         const populatedCount = activeCompareDocs.filter((c) =>
           isStage1CellValuePresent(cells[c].value)
@@ -3022,7 +3117,7 @@ export function buildStage1ItemComparison(
             ? "Field belum terisi di tabel dokumen yang dibandingkan"
             : `Opsional supplier tertentu (${skippedOptionalLabels.join(", ")} tidak mencantumkan)`;
       } else {
-        matchReason = "Hanya 1 dokumen tersedia untuk dibandingkan";
+        matchReason = "Menunggu dokumen pembanding diunggah";
       }
     } else {
       const presentActiveDocs = activeCompareDocs.filter((c) =>
@@ -3033,8 +3128,18 @@ export function buildStage1ItemComparison(
       );
 
       if (presentActiveDocs.length === 0) {
-        status = "NEUTRAL";
-        matchReason = "Field belum terisi di tabel dokumen yang dibandingkan";
+        if (isManualConfirmed) {
+          status = "MATCH";
+          matchReason = "Dikonfirmasi manual (Batch ini)";
+        } else {
+          status = "MISMATCH";
+          for (const ac of activeCompareDocs) {
+            disagreeingDocs.add(ac);
+          }
+          matchReason = `Nilai wajib tidak ditemukan di tabel ${activeCompareDocs
+            .map((c) => STAGE1_DOC_LABELS[c])
+            .join(", ")}`;
+        }
       } else {
         const discrepancyMsgs: string[] = [];
         let invPlPairMismatch = 0;
@@ -3426,8 +3531,11 @@ export function evaluateBatchComparison(
     const allStage1Rows = [...stage1Rows, ...stage1TableRows];
 
     for (const row of allStage1Rows) {
-      if (row.isComparable && row.status === "MISMATCH") {
-        const disagreeing = row.disagreeingDocs || [];
+      if (row.status === "MISMATCH") {
+        const disagreeing =
+          row.disagreeingDocs && row.disagreeingDocs.length > 0
+            ? row.disagreeingDocs
+            : row.applicableDocs;
         for (const docCode of disagreeing) {
           mismatchCountByDoc[docCode] += 1;
         }
@@ -3477,7 +3585,6 @@ export function evaluateBatchComparison(
 
       const comparableForDoc = allStage1Rows.filter((r) => {
         if (
-          !r.isComparable ||
           !r.cells[docCode].applicable ||
           !r.cells[docCode].docPresent ||
           (r.status !== "MATCH" && r.status !== "MISMATCH")
@@ -3485,7 +3592,7 @@ export function evaluateBatchComparison(
           return false;
         }
         const isOpt = r.optionalDocs?.includes(docCode);
-        if (isOpt && !isStage1CellValuePresent(r.cells[docCode].value)) {
+        if (isOpt && !isStage1CellValuePresent(r.cells[docCode].value) && r.status !== "MISMATCH") {
           return false;
         }
         return true;
