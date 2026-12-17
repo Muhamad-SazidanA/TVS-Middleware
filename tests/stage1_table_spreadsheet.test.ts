@@ -36,24 +36,20 @@ test("Stage 1 per-row spreadsheet tables stack Table 1 (Invoice) -> Table 2 (PL)
           table: [
             {
               Spesifikasi: "JSC270C",
-              Jumlah_Coil_Table: "2",
+              Jumlah_Coil_Item: "2",
               Gross_Weight: "18.504",
               Ukuran_Barang: "1.0MM X 821MM X C",
               Net_Weight: "18.360",
-              No_SC: "BK089112",
-              PO_Number: "PO-1",
               Nama_Komoditi: "COLD ROLLED COIL",
               Harga_Satuan: "850",
               Nilai_Barang: "15606",
             },
             {
               Spesifikasi: "JSC270D",
-              Jumlah_Coil_Table: "3",
+              Jumlah_Coil_Item: "3",
               Gross_Weight: "21.0000",
               Ukuran_Barang: "1.4MM X 945MM X C",
               Net_Weight: "21.280",
-              No_SC: "BK089122",
-              PO_Number: "PO-2",
               Nama_Komoditi: "COLD ROLLED COIL",
               Harga_Satuan: "890",
               Nilai_Barang: "18939",
@@ -70,22 +66,18 @@ test("Stage 1 per-row spreadsheet tables stack Table 1 (Invoice) -> Table 2 (PL)
           table: [
             {
               Spesifikasi: "JSC270C",
-              Jumlah_Coil_Table: "2",
+              Jumlah_Coil_Item: "2",
               Gross_Weight: "18.504",
               Ukuran_Barang: "1.0MM X 821MM X C",
               Net_Weight: "18.360",
-              No_SC: "BK089112",
-              PO_Number: "PO-1",
               Nama_Komoditi: "COLD ROLLED COIL",
             },
             {
               Spesifikasi: "JSC270D",
-              Jumlah_Coil_Table: "3",
+              Jumlah_Coil_Item: "3",
               Gross_Weight: "21.476",
               Ukuran_Barang: "1.4MM X 945MM X C",
               Net_Weight: "21.280",
-              No_SC: "BK089122",
-              PO_Number: "PO-2",
               Nama_Komoditi: "COLD ROLLED COIL",
             },
           ],
@@ -125,11 +117,11 @@ test("Stage 1 per-row spreadsheet tables stack Table 1 (Invoice) -> Table 2 (PL)
   assert.ok(built.emptyBlSummaryRow);
   assert.equal(built.emptyBlSummaryRow?.status, "MISMATCH");
 
-  // Column scoping: Invoice has Harga_Satuan & Nilai_Barang (10 cols); Packing List omits them (8 cols)
-  assert.equal(built.sections[0]?.columns.length, 10);
+  // Column scoping: Invoice has Harga_Satuan & Nilai_Barang (8 cols); Packing List omits them (6 cols)
+  assert.equal(built.sections[0]?.columns.length, 8);
   assert.ok(built.sections[0]?.columns.some((c) => c.fieldName === "Harga_Satuan"));
   assert.ok(built.sections[0]?.columns.some((c) => c.fieldName === "Nilai_Barang"));
-  assert.equal(built.sections[1]?.columns.length, 8);
+  assert.equal(built.sections[1]?.columns.length, 6);
   assert.ok(!built.sections[1]?.columns.some((c) => c.fieldName === "Harga_Satuan"));
   assert.ok(!built.sections[1]?.columns.some((c) => c.fieldName === "Nilai_Barang"));
 
@@ -161,7 +153,7 @@ test("Table 3 (B/L) renders when summary B/L rows exist, and single-cell _manual
           table: [
             {
               Spesifikasi: "JSC270C",
-              Jumlah_Coil_Table: "2",
+              Jumlah_Coil_Item: "2",
               Gross_Weight: "21.0000",
               Gross_Weight_manual: "21.476",
               Ukuran_Barang: "1.0MM X 821MM X C",
@@ -186,7 +178,7 @@ test("Table 3 (B/L) renders when summary B/L rows exist, and single-cell _manual
           table: [
             {
               Spesifikasi: "JSC270C",
-              Jumlah_Coil_Table: "2",
+              Jumlah_Coil_Item: "2",
               Gross_Weight: "21.476",
               Ukuran_Barang: "1.0MM X 821MM X C",
               Net_Weight: "20.000",
@@ -252,8 +244,8 @@ test("Table 3 (B/L) renders when summary B/L rows exist, and single-cell _manual
           ocrPending: false,
           fields: { Gross_Weight: "40.000" },
           table: [
-            { Spesifikasi: "JSC270C", Jumlah_Coil_Table: "2", Gross_Weight: "20.000", Ukuran_Barang: "1.0x800", Net_Weight: "19.500", Nama_Komoditi: "COIL A" },
-            { Spesifikasi: "JSC270D", Jumlah_Coil_Table: "3", Gross_Weight: "20.000", Ukuran_Barang: "1.2x900", Net_Weight: "19.500", Nama_Komoditi: "COIL A" },
+            { Spesifikasi: "JSC270C", Jumlah_Coil_Item: "2", Gross_Weight: "20.000", Ukuran_Barang: "1.0x800", Net_Weight: "19.500", Nama_Komoditi: "COIL A" },
+            { Spesifikasi: "JSC270D", Jumlah_Coil_Item: "3", Gross_Weight: "20.000", Ukuran_Barang: "1.2x900", Net_Weight: "19.500", Nama_Komoditi: "COIL A" },
           ],
           manualMatches: {
             stage1_item_1: { confirmed: true, confirmedBy: "Tester" },
@@ -267,8 +259,8 @@ test("Table 3 (B/L) renders when summary B/L rows exist, and single-cell _manual
           ocrPending: false,
           fields: { Gross_Weight: "40.000" },
           table: [
-            { Spesifikasi: "JSC270C", Jumlah_Coil_Table: "2", Gross_Weight: "21.000", Ukuran_Barang: "1.0x800", Net_Weight: "19.500", Nama_Komoditi: "COIL A" },
-            { Spesifikasi: "JSC270D", Jumlah_Coil_Table: "3", Gross_Weight: "20.000", Ukuran_Barang: "1.2x900", Net_Weight: "19.500", Nama_Komoditi: "COIL A" },
+            { Spesifikasi: "JSC270C", Jumlah_Coil_Item: "2", Gross_Weight: "21.000", Ukuran_Barang: "1.0x800", Net_Weight: "19.500", Nama_Komoditi: "COIL A" },
+            { Spesifikasi: "JSC270D", Jumlah_Coil_Item: "3", Gross_Weight: "20.000", Ukuran_Barang: "1.2x900", Net_Weight: "19.500", Nama_Komoditi: "COIL A" },
           ],
         }),
       },
@@ -351,7 +343,7 @@ test("Stage 1 table search and column filter support match/mismatch and row meta
           table: [
             {
               Spesifikasi: "JSC270C",
-              Jumlah_Coil_Table: "2",
+              Jumlah_Coil_Item: "2",
               Gross_Weight: "21.0000",
               Gross_Weight_manual: "21.476",
               Ukuran_Barang: "1.0MM X 821MM X C",
@@ -360,7 +352,7 @@ test("Stage 1 table search and column filter support match/mismatch and row meta
             },
             {
               Spesifikasi: "JSC270D",
-              Jumlah_Coil_Table: "3",
+              Jumlah_Coil_Item: "3",
               Gross_Weight: "25.000",
               Ukuran_Barang: "1.2MM X 900MM X C",
               Net_Weight: "24.500",
@@ -391,7 +383,7 @@ test("Stage 1 table search and column filter support match/mismatch and row meta
           table: [
             {
               Spesifikasi: "JSC270C",
-              Jumlah_Coil_Table: "2",
+              Jumlah_Coil_Item: "2",
               Gross_Weight: "21.476",
               Ukuran_Barang: "1.0MM X 821MM X C",
               Net_Weight: "20.000",
@@ -399,7 +391,7 @@ test("Stage 1 table search and column filter support match/mismatch and row meta
             },
             {
               Spesifikasi: "JSC270D",
-              Jumlah_Coil_Table: "3",
+              Jumlah_Coil_Item: "3",
               Gross_Weight: "26.000",
               Ukuran_Barang: "1.2MM X 900MM X C",
               Net_Weight: "24.500",
@@ -493,7 +485,7 @@ test("Table rows omit PDF bounding boxes, stay excluded from Tampilkan grid, and
           table: [
             {
               Spesifikasi: "JSC270C",
-              Jumlah_Coil_Table: "2",
+              Jumlah_Coil_Item: "2",
               Gross_Weight: "18.504",
               Ukuran_Barang: "1.0MM X 821MM X C",
               Net_Weight: "18.360",
@@ -501,7 +493,7 @@ test("Table rows omit PDF bounding boxes, stay excluded from Tampilkan grid, and
             },
             {
               Spesifikasi: "JSC270D",
-              Jumlah_Coil_Table: "3",
+              Jumlah_Coil_Item: "3",
               Gross_Weight: "21.961",
               Ukuran_Barang: "0.7MM X 1455MM X C",
               Net_Weight: "21.730",
@@ -526,7 +518,7 @@ test("Table rows omit PDF bounding boxes, stay excluded from Tampilkan grid, and
           table: [
             {
               Spesifikasi: "JSC270C",
-              Jumlah_Coil_Table: "2",
+              Jumlah_Coil_Item: "2",
               Gross_Weight: "18.504",
               Ukuran_Barang: "1.0MM X 821MM X C",
               Net_Weight: "18.360",
@@ -534,7 +526,7 @@ test("Table rows omit PDF bounding boxes, stay excluded from Tampilkan grid, and
             },
             {
               Spesifikasi: "JSC270D",
-              Jumlah_Coil_Table: "3",
+              Jumlah_Coil_Item: "3",
               Gross_Weight: "21.961",
               Ukuran_Barang: "0.7MM X 1455MM X C",
               Net_Weight: "21.730",
@@ -675,7 +667,7 @@ test("Stage 1 Table propagates Kamus Ekuivalensi metadata for 1:1 items and B/L 
           table: [
             {
               Spesifikasi: "JSC270C",
-              Jumlah_Coil_Table: "2",
+              Jumlah_Coil_Item: "2",
               Gross_Weight: "18.504",
               Ukuran_Barang: "1.0MM X 821MM X C",
               Net_Weight: "18.360",
@@ -683,7 +675,7 @@ test("Stage 1 Table propagates Kamus Ekuivalensi metadata for 1:1 items and B/L 
             },
             {
               Spesifikasi: "JSC270D",
-              Jumlah_Coil_Table: "3",
+              Jumlah_Coil_Item: "3",
               Gross_Weight: "21.961",
               Ukuran_Barang: "0.7MM X 1455MM X C",
               Net_Weight: "21.730",
@@ -701,7 +693,7 @@ test("Stage 1 Table propagates Kamus Ekuivalensi metadata for 1:1 items and B/L 
           table: [
             {
               Spesifikasi: "JSC 270C CRC",
-              Jumlah_Coil_Table: "2",
+              Jumlah_Coil_Item: "2",
               Gross_Weight: "18.504",
               Ukuran_Barang: "1.0MM X 821MM X C",
               Net_Weight: "18.360",
@@ -709,7 +701,7 @@ test("Stage 1 Table propagates Kamus Ekuivalensi metadata for 1:1 items and B/L 
             },
             {
               Spesifikasi: "JSC270D",
-              Jumlah_Coil_Table: "3",
+              Jumlah_Coil_Item: "3",
               Gross_Weight: "21.961",
               Ukuran_Barang: "0.7MM X 1455MM X C",
               Net_Weight: "21.730",

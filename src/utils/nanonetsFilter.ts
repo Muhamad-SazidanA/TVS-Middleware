@@ -1,4 +1,10 @@
 // Pure Nanonets payload extraction, filtering, and coordinate normalization (no server env coupling)
+import {
+  getStage1AllowedFieldKeysForDoc,
+  getStage1AllowedTableKeysForDoc,
+  normalizeStage1DocCode,
+  resolveWhitelistedStage1Key,
+} from "./stage1Config";
 
 /**
  * Extracts request_file_id from Nanonets webhook or response body.
@@ -420,6 +426,13 @@ export function filterCategoryData(webhookBody: any, categoryTitle?: string): {
   }
 
   const predictions = extractPredictions(webhookBody);
+  const stage1DocCode = normalizeStage1DocCode(categoryTitle);
+  const allowedStage1Fields = stage1DocCode
+    ? getStage1AllowedFieldKeysForDoc(stage1DocCode)
+    : null;
+  const allowedStage1TableCols = stage1DocCode
+    ? getStage1AllowedTableKeysForDoc(stage1DocCode)
+    : null;
 
   const fields: Record<string, string> = {};
   const coordinates: Record<string, { xmin: number; ymin: number; xmax: number; ymax: number; page?: number }> = {};
@@ -455,12 +468,16 @@ export function filterCategoryData(webhookBody: any, categoryTitle?: string): {
 
     if (type === "field") {
       if (!label.trim()) continue;
+      const canonicalLabel = allowedStage1Fields
+        ? resolveWhitelistedStage1Key(label, allowedStage1Fields)
+        : label;
+      if (!canonicalLabel) continue;
       const textVal = (pred.ocr_text ?? pred.text ?? "").toString();
-      const existing = fields[label];
+      const existing = fields[canonicalLabel];
       if (!existing) {
-        fields[label] = textVal;
+        fields[canonicalLabel] = textVal;
       } else if (textVal.trim() !== "" && existing !== textVal && !existing.split("\n").includes(textVal)) {
-        fields[label] = `${existing}\n${textVal}`;
+        fields[canonicalLabel] = `${existing}\n${textVal}`;
       }
       if (
         pred.xmin !== undefined &&
@@ -477,13 +494,13 @@ export function filterCategoryData(webhookBody: any, categoryTitle?: string): {
           page: predPage ?? 0,
         });
         if (!(coord.xmin === 0 && coord.ymin === 0 && coord.xmax === 0 && coord.ymax === 0)) {
-          const existingCoord = coordinates[label];
+          const existingCoord = coordinates[canonicalLabel];
           if (
             !existingCoord ||
             coord.page < Number(existingCoord.page ?? 0) ||
             (coord.page === Number(existingCoord.page ?? 0) && coord.ymin < existingCoord.ymin)
           ) {
-            coordinates[label] = coord;
+            coordinates[canonicalLabel] = coord;
           }
         }
       }
@@ -500,8 +517,12 @@ export function filterCategoryData(webhookBody: any, categoryTitle?: string): {
 
       for (const cell of pred.cells) {
         if (!cell) continue;
-        const cellLabel = (cell.label ?? cell.name ?? "").toString();
-        if (!cellLabel.trim()) continue;
+        const rawCellLabel = (cell.label ?? cell.name ?? "").toString();
+        if (!rawCellLabel.trim()) continue;
+        const cellLabel = allowedStage1TableCols
+          ? resolveWhitelistedStage1Key(rawCellLabel, allowedStage1TableCols)
+          : rawCellLabel;
+        if (!cellLabel) continue;
         const parsedRow = Number(cell.row);
         const rowIdx = Number.isFinite(parsedRow) ? parsedRow : 0;
         const explicitCellPage = parsePageIndex(cell);

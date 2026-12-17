@@ -38,8 +38,13 @@ import {
   STAGE1_DOC_STATUS_KEYS,
   STAGE1_FIELD_DEFS,
   STAGE1_TABLE_DEFS,
+  filterStage1ObjectByWhitelist,
   getStage1AliasesForDoc,
+  getStage1AllowedFieldKeysForDoc,
+  getStage1AllowedTableKeysForDoc,
+  getStage1TableRawKeyForDoc,
   isStage1DocOptional,
+  normalizeStage1DocCode,
   type Stage1DocCode,
   type Stage1FieldDef,
 } from "~/utils/stage1Config";
@@ -149,7 +154,8 @@ interface ParsedIsi {
 export function parseDocumentIsi(
   isi?: unknown,
   docCode?: string,
-  dataActions?: WorkflowStep[]
+  dataActions?: WorkflowStep[],
+  options?: { applyStage1Whitelist?: boolean }
 ): ParsedIsi {
   if (!isi) {
     return {
@@ -168,6 +174,27 @@ export function parseDocumentIsi(
     const p = typeof isi === "string" ? JSON.parse(isi) : isi;
     let fields = { ...(p.fields || {}) };
     let table = Array.isArray(p.table) ? p.table.map((r: Record<string, unknown>) => ({ ...r })) : [];
+
+    const stage1Doc = options?.applyStage1Whitelist
+      ? normalizeStage1DocCode(docCode)
+      : null;
+    const allowedStage1Fields = stage1Doc
+      ? getStage1AllowedFieldKeysForDoc(stage1Doc)
+      : null;
+    const allowedStage1TableCols = stage1Doc
+      ? getStage1AllowedTableKeysForDoc(stage1Doc)
+      : null;
+
+    if (stage1Doc && allowedStage1Fields && allowedStage1TableCols) {
+      fields = filterStage1ObjectByWhitelist(fields, allowedStage1Fields, {
+        extraDerivedKeys: ["Deskripsi_Barang", "Identitas_Pembeli"],
+      });
+      table = table.map((row: Record<string, unknown>) =>
+        filterStage1ObjectByWhitelist(row, allowedStage1TableCols, {
+          extraDerivedKeys: ["Jumlah_Coil_Table", "Jumlah_Coil_Item"],
+        })
+      );
+    }
 
     // Apply ONLY explicitly provided live Data Actions from /api/data-actions or server config.
     // Strip stale non-manual *_action keys first so deleted/disabled rules take effect immediately.
@@ -202,13 +229,23 @@ export function parseDocumentIsi(
     }
 
     const rawCoords = (p.coordinates || {}) as Record<string, NormalizedBoxCoord>;
+    const filteredRawCoords =
+      stage1Doc && allowedStage1Fields
+        ? filterStage1ObjectByWhitelist(rawCoords, allowedStage1Fields)
+        : rawCoords;
     const rawTableCoords = Array.isArray(p.tableCoordinates)
       ? (p.tableCoordinates as Array<Record<string, NormalizedBoxCoord>>)
       : [];
+    const filteredRawTableCoords =
+      stage1Doc && allowedStage1TableCols
+        ? rawTableCoords.map((rc) =>
+            filterStage1ObjectByWhitelist(rc, allowedStage1TableCols)
+          )
+        : rawTableCoords;
     const inferredPages =
-      rawTableCoords.length > 0
-        ? inferMultiPageCoordinates(rawCoords, rawTableCoords)
-        : { coordinates: rawCoords, tableCoordinates: rawTableCoords };
+      filteredRawTableCoords.length > 0
+        ? inferMultiPageCoordinates(filteredRawCoords, filteredRawTableCoords)
+        : { coordinates: filteredRawCoords, tableCoordinates: filteredRawTableCoords };
 
     return {
       fields,
@@ -636,6 +673,9 @@ export function adaptBatchToModel(
     rawActionLogs: Array.isArray(rawBatch?.actionLogs) ? rawBatch.actionLogs : [],
   };
 
+  const hasPlDoc = details.some((d) => normalizeDocMeta(d.fileType).code === "PL");
+  const isStage1Batch = !rawPib || hasPlDoc;
+
   // Identify Supporting Documents for Stage 1 (Invoice, Packing List / PL, Bill of Lading / BL)
   const supportingDocs: BatchDocumentModel[] = [];
 
@@ -648,7 +688,9 @@ export function adaptBatchToModel(
     if (meta.code !== "Invoice" && meta.code !== "PL" && meta.code !== "BL") {
       continue;
     }
-    const parsedIsi = parseDocumentIsi(d.isi, meta.code, dataActions);
+    const parsedIsi = parseDocumentIsi(d.isi, meta.code, dataActions, {
+      applyStage1Whitelist: isStage1Batch,
+    });
     const supDisplay = resolveDocumentDisplayMeta(
       d,
       parsedIsi,
@@ -1182,7 +1224,20 @@ function buildStage1Cell(
   }
 
   const docIsi = doc.rawIsi as ParsedIsi;
-  const extracted = extractFieldValue(docIsi, aliases, 1, docCode);
+  const extractedRaw = extractFieldValue(docIsi, aliases, 1, docCode);
+  const manualEditEntry = docIsi.manualEdits?.[defFieldName];
+  const extracted =
+    !extractedRaw.isManual && manualEditEntry?.newValue !== undefined
+      ? {
+          ...extractedRaw,
+          value: String(manualEditEntry.newValue),
+          originalValue:
+            manualEditEntry.oldValue !== undefined
+              ? String(manualEditEntry.oldValue)
+              : extractedRaw.originalValue,
+          isManual: true,
+        }
+      : extractedRaw;
   const rawVal = extractRawWebhookValue(docIsi, aliases);
   const cellVal = extracted.value && extracted.value !== "-" ? extracted.value : "Tidak ada di dokumen ini";
   const cellNotes = (docIsi.manualNotes || []).filter(
@@ -1537,7 +1592,8 @@ export function buildStage1ComparisonRows(
 
 function pickRowCellVal(
   row: Record<string, unknown> | undefined,
-  keys: string[]
+  keys: string[],
+  manualAliasKeys?: string[]
 ): { val: string; raw: string; isManual: boolean; isDataAction: boolean } {
   if (!row) return { val: "-", raw: "-", isManual: false, isDataAction: false };
   const normKey = (k: string) => k.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -1593,8 +1649,9 @@ function pickRowCellVal(
     }
   }
 
+  const manLookupKeys = manualAliasKeys && manualAliasKeys.length > 0 ? manualAliasKeys : keys;
   let manFound = "";
-  for (const k of keys) {
+  for (const k of manLookupKeys) {
     const v = row[`${k}_manual`];
     if (v !== undefined && v !== null && String(v).trim() !== "") {
       manFound = String(v);
@@ -1608,7 +1665,7 @@ function pickRowCellVal(
       const nk = normKey(rk.replace(/_manual$/i, "").replace(/ manual$/i, ""));
       if (manMap[nk] === undefined) manMap[nk] = String(rv);
     }
-    for (const k of keys) {
+    for (const k of manLookupKeys) {
       const m = manMap[normKey(k)];
       if (m) {
         manFound = m;
@@ -1640,8 +1697,6 @@ function buildTightItemRowBbox(
     "Jumlah_Coil_Item",
     "Gross_Weight",
     "Net_Weight",
-    "No_SC",
-    "PO_Number",
     "Harga_Satuan",
     "Nilai_Barang",
     "Spesifikasi",
@@ -1705,11 +1760,13 @@ function extractStage1DocItemSides(
     const kom = pickRowCellVal(row, ["Nama_Komoditi"]);
     const spec = docCode !== "BL" ? pickRowCellVal(row, ["Spesifikasi"]) : emptyCell;
     const size = docCode !== "BL" ? pickRowCellVal(row, ["Ukuran_Barang"]) : emptyCell;
-    const coil = pickRowCellVal(row, ["Jumlah_Coil_Table", "Jumlah_Coil_Item"]);
+    // Strict per-doc key mapping: Invoice & Packing List read Jumlah_Coil_Item; B/L reads Jumlah_Coil_Table
+    const coil =
+      docCode === "BL"
+        ? pickRowCellVal(row, ["Jumlah_Coil_Table"])
+        : pickRowCellVal(row, ["Jumlah_Coil_Item"], ["Jumlah_Coil_Table", "Jumlah_Coil_Item"]);
     const nw = pickRowCellVal(row, ["Net_Weight"]);
     const gw = pickRowCellVal(row, ["Gross_Weight"]);
-    const noSc = docCode !== "BL" ? pickRowCellVal(row, ["No_SC"]) : emptyCell;
-    const poNum = docCode !== "BL" ? pickRowCellVal(row, ["PO_Number"]) : emptyCell;
     const unitPrice = docCode === "Invoice" ? pickRowCellVal(row, ["Harga_Satuan"]) : emptyCell;
     const amount = docCode === "Invoice" ? pickRowCellVal(row, ["Nilai_Barang"]) : emptyCell;
     const loc = buildTightItemRowBbox(coordsList[idx], docCode);
@@ -1721,8 +1778,6 @@ function extractStage1DocItemSides(
       jumlahCoil: coil.val,
       netWeight: nw.val,
       grossWeight: gw.val,
-      ...(noSc.val !== "-" ? { noSc: noSc.val } : {}),
-      ...(poNum.val !== "-" ? { poNumber: poNum.val } : {}),
       ...(unitPrice.val !== "-" ? { hargaSatuan: unitPrice.val } : {}),
       ...(amount.val !== "-" ? { nilaiBarang: amount.val } : {}),
     };
@@ -1733,8 +1788,6 @@ function extractStage1DocItemSides(
       jumlahCoil: coil.raw,
       netWeight: nw.raw,
       grossWeight: gw.raw,
-      ...(noSc.raw !== "-" ? { noSc: noSc.raw } : {}),
-      ...(poNum.raw !== "-" ? { poNumber: poNum.raw } : {}),
       ...(unitPrice.raw !== "-" ? { hargaSatuan: unitPrice.raw } : {}),
       ...(amount.raw !== "-" ? { nilaiBarang: amount.raw } : {}),
     };
@@ -1747,8 +1800,6 @@ function extractStage1DocItemSides(
       ["Jumlah_Coil_Table", coil],
       ["Net_Weight", nw],
       ["Gross_Weight", gw],
-      ["No_SC", noSc],
-      ["PO_Number", poNum],
       ["Harga_Satuan", unitPrice],
       ["Nilai_Barang", amount],
     ];
@@ -1993,8 +2044,6 @@ export function buildStage1ItemComparison(
       let score = 0;
       if (!isItemCellEmpty(iv.ukuranBarang) && !isItemCellEmpty(pv.ukuranBarang) && isEquivalentMatch(iv.ukuranBarang, pv.ukuranBarang, "Ukuran_Barang", equivalencyGroups).isMatch) score += 100;
       if (!isItemCellEmpty(iv.spesifikasi) && !isItemCellEmpty(pv.spesifikasi) && isEquivalentMatch(iv.spesifikasi, pv.spesifikasi, "Spesifikasi", equivalencyGroups).isMatch) score += 40;
-      if (!isItemCellEmpty(iv.noSc) && !isItemCellEmpty(pv.noSc) && isEquivalentMatch(iv.noSc, pv.noSc, "No_SC", equivalencyGroups).isMatch) score += 25;
-      if (!isItemCellEmpty(iv.poNumber) && !isItemCellEmpty(pv.poNumber) && isEquivalentMatch(iv.poNumber, pv.poNumber, "PO_Number", equivalencyGroups).isMatch) score += 25;
       if (!isItemCellEmpty(iv.netWeight) && !isItemCellEmpty(pv.netWeight) && isEquivalentMatch(iv.netWeight, pv.netWeight, "Net_Weight", equivalencyGroups).isMatch) score += 30;
       if (!isItemCellEmpty(iv.jumlahCoil) && !isItemCellEmpty(pv.jumlahCoil) && isEquivalentMatch(iv.jumlahCoil, pv.jumlahCoil, "Jumlah_Coil_Table", equivalencyGroups).isMatch) score += 20;
       if (!isItemCellEmpty(iv.grossWeight) && !isItemCellEmpty(pv.grossWeight) && isEquivalentMatch(iv.grossWeight, pv.grossWeight, "Gross_Weight", equivalencyGroups).isMatch) score += 10;
@@ -2168,8 +2217,6 @@ export function buildStage1ItemComparison(
         { fieldName: "Jumlah_Coil_Table", label: "Qty Coil", a: iv.jumlahCoil, b: pv.jumlahCoil, enabled: true },
         { fieldName: "Gross_Weight", label: "Gross Weight", a: iv.grossWeight, b: pv.grossWeight, enabled: invHasGrossWeightCol },
         { fieldName: "Net_Weight", label: "Net Weight", a: iv.netWeight, b: pv.netWeight, enabled: true },
-        { fieldName: "No_SC", label: "No SC", a: iv.noSc, b: pv.noSc, enabled: true, fallbackEmpty: true },
-        { fieldName: "PO_Number", label: "PO Number", a: iv.poNumber, b: pv.poNumber, enabled: true, fallbackEmpty: true },
         { fieldName: "Nama_Komoditi", label: "Komoditi", a: iv.namaKomoditi, b: pv.namaKomoditi, enabled: true },
       ];
 
@@ -2613,7 +2660,7 @@ export function buildStage1ItemComparison(
     }
   }
 
-  // 4. Build the canonical 10-column Table summary matrix (`STAGE1_TABLE_DEFS`)
+  // 4. Build the canonical 8-column Table summary matrix (`STAGE1_TABLE_DEFS`)
   const colSampleForDoc = (vals: string[], docReady: boolean, applicable: boolean): string => {
     if (!applicable) return "-";
     if (!docReady) return "Dokumen belum diunggah";
@@ -2638,10 +2685,6 @@ export function buildStage1ItemComparison(
         return vals.grossWeight;
       case "Net_Weight":
         return vals.netWeight;
-      case "No_SC":
-        return vals.noSc || "-";
-      case "PO_Number":
-        return vals.poNumber || "-";
       case "Nama_Komoditi":
         return vals.namaKomoditi;
       case "Nilai_Barang":
@@ -2857,7 +2900,12 @@ export function buildStage1ItemComparison(
       const docIsi = doc.rawIsi as ParsedIsi;
       const docTableRows = Array.isArray(docIsi?.table) ? docIsi.table : [];
       const docCoords = Array.isArray(docIsi?.tableCoordinates) ? docIsi.tableCoordinates : [];
-      const entries = docTableRows.map((tr) => pickRowCellVal(tr, [colName]));
+      const rawDocKey = getStage1TableRawKeyForDoc(colDef, docCode);
+      const entries = docTableRows.map((tr) =>
+        rawDocKey !== colName
+          ? pickRowCellVal(tr, [rawDocKey], [colName, rawDocKey])
+          : pickRowCellVal(tr, [colName])
+      );
       const anyPopulated = entries.some((e) => !isItemCellEmpty(e.val));
       const manualMeta =
         docIsi?.manualEdits?.[lockKey] || docIsi?.manualEdits?.[rowId];
@@ -2888,7 +2936,7 @@ export function buildStage1ItemComparison(
       const isManual = Boolean(manualMeta?.newValue !== undefined);
       const isDataAction =
         !isManual && entries.some((e) => !isItemCellEmpty(e.raw) && e.val !== e.raw);
-      const loc = buildStage1TableColumnBbox(docCoords, colName, docCode);
+      const loc = buildStage1TableColumnBbox(docCoords, rawDocKey, docCode);
 
       return {
         docCode,

@@ -262,8 +262,6 @@ export function buildLineItemMismatchItems(
       Jumlah_Coil_Table: "jumlahCoil",
       Net_Weight: "netWeight",
       Gross_Weight: "grossWeight",
-      No_SC: "noSc",
-      PO_Number: "poNumber",
       Harga_Satuan: "hargaSatuan",
       Nilai_Barang: "nilaiBarang",
     };

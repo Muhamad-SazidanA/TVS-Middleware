@@ -79,38 +79,32 @@ export interface Stage1TableSectionModel {
 
 const CORE_SPREADSHEET_ORDER = [
   "Spesifikasi",
+  "Ukuran_Barang",
+  "Harga_Satuan",
   "Jumlah_Coil_Table",
   "Gross_Weight",
-  "Ukuran_Barang",
   "Net_Weight",
-  "No_SC",
-  "PO_Number",
   "Nama_Komoditi",
-  "Harga_Satuan",
   "Nilai_Barang",
 ] as const;
 
 const COLUMN_COLOR_MAP: Record<string, string> = {
   Spesifikasi: "#8b5cf6",
+  Ukuran_Barang: "#f59e0b",
+  Harga_Satuan: "#84cc16",
   Jumlah_Coil_Table: "#ef4444",
   Gross_Weight: "#10b981",
-  Ukuran_Barang: "#f59e0b",
   Net_Weight: "#0ea5e9",
-  No_SC: "#14b8a6",
-  PO_Number: "#ec4899",
   Nama_Komoditi: "#6366f1",
-  Harga_Satuan: "#84cc16",
   Nilai_Barang: "#f97316",
 };
 
 const COMPARE_VERIFIABLE_COLS = new Set<string>([
   "Spesifikasi",
+  "Ukuran_Barang",
   "Jumlah_Coil_Table",
   "Gross_Weight",
-  "Ukuran_Barang",
   "Net_Weight",
-  "No_SC",
-  "PO_Number",
   "Nama_Komoditi",
 ]);
 
@@ -129,9 +123,6 @@ function getColumnWidthClass(fieldName: string, isExpanded: boolean): string {
       return "w-[136px] min-w-[136px] max-w-[136px]";
     case "Spesifikasi":
       return "w-[136px] min-w-[136px] max-w-[136px]";
-    case "No_SC":
-    case "PO_Number":
-      return "w-[128px] min-w-[128px] max-w-[128px]";
     case "Ukuran_Barang":
     case "Nama_Komoditi":
       return "w-[178px] min-w-[178px] max-w-[178px]";
@@ -192,10 +183,6 @@ export function readStage1CellByFieldName(
       return values.grossWeight || "-";
     case "Net_Weight":
       return values.netWeight || "-";
-    case "No_SC":
-      return values.noSc || "-";
-    case "PO_Number":
-      return values.poNumber || "-";
     case "Nama_Komoditi":
       return values.namaKomoditi || "-";
     case "Nilai_Barang":
@@ -307,8 +294,6 @@ function rowMatchesQuery(
       side.values.jumlahCoil,
       side.values.grossWeight,
       side.values.netWeight,
-      side.values.noSc,
-      side.values.poNumber,
       side.values.namaKomoditi,
       side.values.hargaSatuan,
       side.values.nilaiBarang,
@@ -317,8 +302,6 @@ function rowMatchesQuery(
       side.rawValues.jumlahCoil,
       side.rawValues.grossWeight,
       side.rawValues.netWeight,
-      side.rawValues.noSc,
-      side.rawValues.poNumber,
       side.rawValues.namaKomoditi,
       side.rawValues.hargaSatuan,
       side.rawValues.nilaiBarang,

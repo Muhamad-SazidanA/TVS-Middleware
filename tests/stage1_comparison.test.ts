@@ -25,7 +25,7 @@ import { STAGE3_CROSSWALK_PREVIEW } from "../src/utils/stagePipelineConfig";
 import { hasIncompleteBatchDetails } from "../src/utils/workflowStatus";
 import type { DbEquivalencyGroup } from "../src/utils/valueEquivalency";
 
-test("STAGE1_FIELD_DEFS & STAGE1_TABLE_DEFS follow exact canonical specification (Invoice=19, PL=16, B/L=20, Total=29; Table=10)", () => {
+test("STAGE1_FIELD_DEFS & STAGE1_TABLE_DEFS follow exact canonical specification (Invoice=19, PL=16, B/L=20, Total=29; Table=8)", () => {
   const invCount = STAGE1_FIELD_DEFS.filter((d) => d.docs.includes("Invoice")).length;
   const plCount = STAGE1_FIELD_DEFS.filter((d) => d.docs.includes("PL")).length;
   const blCount = STAGE1_FIELD_DEFS.filter((d) => d.docs.includes("BL")).length;
@@ -70,8 +70,8 @@ test("STAGE1_FIELD_DEFS & STAGE1_TABLE_DEFS follow exact canonical specification
     ]
   );
 
-  // Table columns strictly scoped per Stage 1 document
-  assert.equal(STAGE1_TABLE_DEFS.length, 10);
+  // Table columns strictly scoped per Stage 1 document (No_SC & PO_Number removed -> 8 columns total)
+  assert.equal(STAGE1_TABLE_DEFS.length, 8);
   assert.deepEqual(getStage1TableColsForDoc("Invoice"), [
     "Spesifikasi",
     "Ukuran_Barang",
@@ -79,8 +79,6 @@ test("STAGE1_FIELD_DEFS & STAGE1_TABLE_DEFS follow exact canonical specification
     "Jumlah_Coil_Table",
     "Gross_Weight",
     "Net_Weight",
-    "No_SC",
-    "PO_Number",
     "Nama_Komoditi",
     "Nilai_Barang",
   ]);
@@ -90,8 +88,6 @@ test("STAGE1_FIELD_DEFS & STAGE1_TABLE_DEFS follow exact canonical specification
     "Jumlah_Coil_Table",
     "Gross_Weight",
     "Net_Weight",
-    "No_SC",
-    "PO_Number",
     "Nama_Komoditi",
   ]);
   assert.deepEqual(getStage1TableColsForDoc("BL"), [
@@ -125,7 +121,7 @@ test("Stage 1 aligns Invoice | Packing List | B/L side-by-side without PIB and m
         isi: JSON.stringify({
           ocrPending: false,
           fields: {
-            Deskripsi_Barang: "COLD ROLLED COIL",
+            Nama_Komoditi: "COLD ROLLED COIL",
             Jumlah_Coil: "118",
             Net_Weight: "1045.140",
             Gross_Weight: "1053.689",
@@ -156,7 +152,7 @@ test("Stage 1 aligns Invoice | Packing List | B/L side-by-side without PIB and m
         isi: JSON.stringify({
           ocrPending: false,
           fields: {
-            Deskripsi_Barang: "COLD ROLLED COIL",
+            Nama_Komoditi: "COLD ROLLED COIL",
             Jumlah_Coil: "118",
             Net_Weight: "1045.140",
             Gross_Weight: "1053.689",
@@ -185,7 +181,7 @@ test("Stage 1 aligns Invoice | Packing List | B/L side-by-side without PIB and m
         isi: JSON.stringify({
           ocrPending: false,
           fields: {
-            Deskripsi_Barang: "COLD ROLLED COIL",
+            Nama_Komoditi: "COLD ROLLED COIL",
             Jumlah_Coil: "118",
             Net_Weight: "999.000", // intentional mismatch on BL only
             Gross_Weight: "1053.689",
@@ -502,7 +498,7 @@ test("Real Nanonets BL/PL/Invoice JSONs preserve raw OCR without silent normaliz
       ymax: 3161,
       cells: [
         { row: 1, col: 1, label: "Spesifikasi", text: "JSC270C", xmin: 205, ymin: 483, xmax: 338, ymax: 520 },
-        { row: 1, col: 2, label: "Jumlah_Coil_Table", text: "2", xmin: 563, ymin: 558, xmax: 577, ymax: 584 },
+        { row: 1, col: 2, label: "Jumlah_Coil_Item", text: "2", xmin: 563, ymin: 558, xmax: 577, ymax: 584 },
         { row: 1, col: 3, label: "Gross_Weight", text: "18. 504", xmin: 800, ymin: 557, xmax: 907, ymax: 584 },
         { row: 1, col: 4, label: "Ukuran_Barang", text: "1.0MM X 821MM X C", xmin: 1122, ymin: 510, xmax: 1429, ymax: 549 },
         { row: 1, col: 5, label: "Net_Weight", text: "18. 360", xmin: 1772, ymin: 553, xmax: 1880, ymax: 585 },
@@ -561,7 +557,7 @@ test("Real Nanonets BL/PL/Invoice JSONs preserve raw OCR without silent normaliz
       ymax: 3254,
       cells: [
         { row: 1, col: 1, label: "Spesifikasi", text: "JSC270C", xmin: 169, ymin: 486, xmax: 315, ymax: 518 },
-        { row: 1, col: 2, label: "Jumlah_Coil_Table", text: "2", xmin: 540, ymin: 563, xmax: 558, ymax: 587 },
+        { row: 1, col: 2, label: "Jumlah_Coil_Item", text: "2", xmin: 540, ymin: 563, xmax: 558, ymax: 587 },
         { row: 1, col: 3, label: "Gross_Weight", text: "18. 504", xmin: 787, ymin: 562, xmax: 897, ymax: 589 },
         { row: 1, col: 4, label: "Ukuran_Barang", text: "1. 0MM X 821MM X C", xmin: 1123, ymin: 524, xmax: 1442, ymax: 554 },
         { row: 1, col: 5, label: "Net_Weight", text: "18. 360", xmin: 1797, ymin: 555, xmax: 1909, ymax: 590 },
@@ -594,22 +590,24 @@ test("Real Nanonets BL/PL/Invoice JSONs preserve raw OCR without silent normaliz
   assert.ok(plFiltered.fields.No_SC_Order_No?.includes("BK089112"));
   assert.ok(plFiltered.fields.No_SC_Order_No?.includes("BK092124"));
 
-  // 2. Both PL table #1 (page 0) and table #2 (page 1) captured with all columns & glitch corner box skipped
+  // 2. Both PL table #1 (page 0) and table #2 (page 1) captured with whitelisted PL columns; removed No_SC & PO_Number dropped
   assert.equal(plFiltered.table.length, 2);
-  assert.equal(plFiltered.table[0]?.Jumlah_Coil_Table, "2");
-  assert.equal(plFiltered.table[0]?.No_SC, "BK089112");
-  assert.equal(plFiltered.table[0]?.PO_Number, "S2502PTAKFCR002");
+  assert.equal(plFiltered.table[0]?.Jumlah_Coil_Item, "2");
+  assert.equal(plFiltered.table[0]?.No_SC, undefined);
+  assert.equal(plFiltered.table[0]?.PO_Number, undefined);
   assert.equal(plFiltered.table[0]?.Gross_Weight, "18. 504");
-  // Non-Stage1/raw column names like Jumlah_Coil_Item are preserved raw without dropping or aliasing
   assert.equal(plFiltered.table[1]?.Jumlah_Coil_Item, "2");
   assert.equal(plFiltered.tableCoordinates?.[0]?.Ukuran_Barang?.page, 0);
   assert.equal(plFiltered.tableCoordinates?.[1]?.Ukuran_Barang?.page, 1);
   assert.equal(plFiltered.tableCoordinates?.[1]?.Nama_Komoditi, undefined);
 
-  // 3. Invoice & BL table columns preserved (Harga_Satuan, Nilai_Barang, Jumlah_Coil_Table, No_SC, PO_Number)
+  // 3. Invoice & BL table columns whitelisted cleanly (Harga_Satuan, Nilai_Barang, Jumlah_Coil_Item for Inv; Jumlah_Coil_Table for BL)
   assert.equal(invFiltered.table.length, 2);
   assert.equal(invFiltered.table[0]?.Harga_Satuan, "885. 61");
   assert.equal(invFiltered.table[0]?.Nilai_Barang, "16 , 259. 80");
+  assert.equal(invFiltered.table[0]?.Jumlah_Coil_Item, "2");
+  assert.equal(invFiltered.table[0]?.No_SC, undefined);
+  assert.equal(invFiltered.table[0]?.PO_Number, undefined);
   assert.equal(invFiltered.table[1]?.Jumlah_Coil_Item, "2");
   assert.equal(blFiltered.table.length, 2);
   assert.equal(blFiltered.table[0]?.Jumlah_Coil_Table, "2");
@@ -659,13 +657,11 @@ test("Real Nanonets BL/PL/Invoice JSONs preserve raw OCR without silent normaliz
   assert.equal(strictByField.Identitas_Penjual?.status, "MISMATCH");
   assert.equal(strictByField.Marks_Number?.status, "MISMATCH");
 
-  // Stage 1 Item rows preserve exact OCR formatting ("18. 504" vs "18.504") and map Jumlah_Coil_Item fallback to Jumlah_Coil_Table
+  // Stage 1 Item rows preserve exact OCR formatting ("18. 504" vs "18.504") and map Invoice/PL Jumlah_Coil_Item -> Jumlah_Coil_Table
   assert.equal(evalStrict.stage1ItemRows?.length, 2);
   assert.equal(evalStrict.stage1ItemRows?.[0]?.status, "MISMATCH");
   assert.equal(evalStrict.stage1ItemRows?.[0]?.blApplicable, true);
   assert.equal(evalStrict.stage1ItemRows?.[0]?.bl.present, true);
-  assert.equal(evalStrict.stage1ItemRows?.[0]?.invoice.values.noSc, "BK089112");
-  assert.equal(evalStrict.stage1ItemRows?.[0]?.invoice.values.poNumber, "S2502PTAKFCR002");
   assert.equal(evalStrict.stage1ItemRows?.[0]?.invoice.values.grossWeight, "18. 504");
   assert.equal(evalStrict.stage1ItemRows?.[1]?.invoice.values.jumlahCoil, "2");
   assert.equal(evalStrict.stage1ItemRows?.[1]?.pl.values.jumlahCoil, "2");
@@ -724,10 +720,11 @@ test("Real Nanonets BL/PL/Invoice JSONs preserve raw OCR without silent normaliz
   assert.equal(evalUiResolved.stage1ItemRows?.[0]?.status, "MATCH");
 });
 
-test("Strict raw OCR preservation: keeps untrimmed text, non-whitelisted table columns, Stage 1 B/L column visible, and no Legacy/PIB synthesis", () => {
+test("Strict raw OCR preservation & whitelist enforcement: keeps untrimmed text, strips non-whitelisted columns, keeps Stage 1 B/L column visible, and no Legacy/PIB synthesis", () => {
   const customFiltered = filterCategoryData(
     [
       { label: "No_BL", ocr_text: "  BL-RAW-01  ", xmin: 1, xmax: 2, ymin: 3, ymax: 4, type: "field" },
+      { label: "Moda", ocr_text: "SHOULD_DROP", xmin: 1, xmax: 2, ymin: 3, ymax: 4, type: "field" },
       {
         label: "table",
         type: "table",
@@ -737,16 +734,21 @@ test("Strict raw OCR preservation: keeps untrimmed text, non-whitelisted table c
         ymax: 300,
         cells: [
           { row: 1, col: 1, label: "Custom_Column", text: " RAW CELL ", xmin: 11, xmax: 50, ymin: 110, ymax: 130 },
-          { row: 1, col: 2, label: "Nama_Komoditi", text: " COIL A ", xmin: 60, xmax: 120, ymin: 110, ymax: 130 },
+          { row: 1, col: 2, label: "Jumlah_Coil_Item", text: "SHOULD_DROP_ON_BL", xmin: 52, xmax: 58, ymin: 110, ymax: 130 },
+          { row: 1, col: 3, label: "Jumlah_Coil_Table", text: " 5 ", xmin: 60, xmax: 80, ymin: 110, ymax: 130 },
+          { row: 1, col: 4, label: "Nama_Komoditi", text: " COIL A ", xmin: 85, xmax: 140, ymin: 110, ymax: 130 },
         ],
       },
     ],
     "Bill of Lading"
   );
 
-  // Leading/trailing whitespace & unwhitelisted table columns are preserved verbatim
+  // Leading/trailing whitespace is preserved verbatim while non-whitelisted Stage 1 labels are stripped
   assert.equal(customFiltered.fields.No_BL, "  BL-RAW-01  ");
-  assert.equal(customFiltered.table[0]?.Custom_Column, " RAW CELL ");
+  assert.equal(customFiltered.fields.Moda, undefined);
+  assert.equal(customFiltered.table[0]?.Custom_Column, undefined);
+  assert.equal(customFiltered.table[0]?.Jumlah_Coil_Item, undefined);
+  assert.equal(customFiltered.table[0]?.Jumlah_Coil_Table, " 5 ");
   assert.equal(customFiltered.table[0]?.Nama_Komoditi, " COIL A ");
 
   // Empty BL table keeps B/L column visible in Stage 1 Tabel Item (blApplicable === true)
@@ -760,7 +762,7 @@ test("Strict raw OCR preservation: keeps untrimmed text, non-whitelisted table c
         isi: JSON.stringify({
           ocrPending: false,
           fields: { No_Invoice: "INV-1" },
-          table: [{ Nama_Komoditi: "COIL A", Net_Weight: "10.000", Gross_Weight: "10.500", Jumlah_Coil_Table: "1" }],
+          table: [{ Nama_Komoditi: "COIL A", Net_Weight: "10.000", Gross_Weight: "10.500", Jumlah_Coil_Item: "1" }],
         }),
       },
       {
@@ -769,7 +771,7 @@ test("Strict raw OCR preservation: keeps untrimmed text, non-whitelisted table c
         isi: JSON.stringify({
           ocrPending: false,
           fields: { No_Invoice: "INV-1" },
-          table: [{ Nama_Komoditi: "COIL A", Net_Weight: "10.000", Gross_Weight: "10.500", Jumlah_Coil_Table: "1" }],
+          table: [{ Nama_Komoditi: "COIL A", Net_Weight: "10.000", Gross_Weight: "10.500", Jumlah_Coil_Item: "1" }],
         }),
       },
       {
@@ -786,7 +788,7 @@ test("Strict raw OCR preservation: keeps untrimmed text, non-whitelisted table c
 
   // Empty BL table keeps B/L honest: mandatory B/L table fields MISMATCH while Inv vs PL still MATCH and Net_Weight (BL optional) stays MATCH
   const noBlTableEval = evaluateBatchComparison(batchWithoutBlTable);
-  assert.equal(noBlTableEval.stage1TableRows?.length, 10);
+  assert.equal(noBlTableEval.stage1TableRows?.length, 8);
   const noBlTableByField = Object.fromEntries((noBlTableEval.stage1TableRows || []).map((r) => [r.fieldName, r]));
   assert.equal(noBlTableByField.Jumlah_Coil_Table?.status, "MISMATCH");
   assert.equal(noBlTableByField.Jumlah_Coil_Table?.cells.BL.value, "Tidak ada di tabel ini");
@@ -892,10 +894,8 @@ test("Stage 1 SUPPLIER TERTENTU optional rules & per-doc Table scoping work accu
               Spesifikasi: "JSC270C",
               Ukuran_Barang: "1.0MM X 821MM X C",
               Harga_Satuan: "885.61",
-              Jumlah_Coil_Table: "2",
+              Jumlah_Coil_Item: "2",
               Net_Weight: "18.360",
-              No_SC: "BK089112",
-              PO_Number: "PO-001",
               Nama_Komoditi: "COLD ROLLED COIL",
               Nilai_Barang: "16,259.80",
             },
@@ -917,7 +917,7 @@ test("Stage 1 SUPPLIER TERTENTU optional rules & per-doc Table scoping work accu
               Spesifikasi: "JSC270C",
               Ukuran_Barang: "1.0MM X 821MM X C",
               Harga_Satuan: "SHOULD_NOT_BE_PULLED",
-              Jumlah_Coil_Table: "2",
+              Jumlah_Coil_Item: "2",
               Gross_Weight: "18.504",
               Net_Weight: "18.360",
               No_SC: "BK089112",
@@ -975,8 +975,8 @@ test("Stage 1 SUPPLIER TERTENTU optional rules & per-doc Table scoping work accu
   assert.equal(evalSup.stage1Kuncian?.byFieldName.Negara_Asal?.sourceDoc, null);
   assert.equal(evalSup.stage1Kuncian?.byFieldName.Section_Code?.sourceDoc, null);
 
-  // Stage 1 Table strictly scopes per doc, passes supplier-optional Net/Gross weight rules, and populates 10 canonical Table cards
-  assert.equal(evalSup.stage1TableRows?.length, 10);
+  // Stage 1 Table strictly scopes per doc, passes supplier-optional Net/Gross weight rules, and populates 8 canonical Table cards
+  assert.equal(evalSup.stage1TableRows?.length, 8);
   const supTableByField = Object.fromEntries((evalSup.stage1TableRows || []).map((r) => [r.fieldName, r]));
   assert.equal(supTableByField.Spesifikasi?.status, "MATCH");
   assert.equal(supTableByField.Gross_Weight?.status, "MATCH");
@@ -1000,8 +1000,6 @@ test("Stage 1 SUPPLIER TERTENTU optional rules & per-doc Table scoping work accu
   assert.equal(item0.pl.values.nilaiBarang, undefined);
   assert.equal(item0.bl.values.spesifikasi, "-");
   assert.equal(item0.bl.values.ukuranBarang, "-");
-  assert.equal(item0.bl.values.noSc, undefined);
-  assert.equal(item0.bl.values.poNumber, undefined);
   assert.equal(item0.bl.values.hargaSatuan, undefined);
   assert.equal(item0.bl.values.nilaiBarang, undefined);
 
@@ -1045,14 +1043,14 @@ test("Stage 1 SUPPLIER TERTENTU optional rules & per-doc Table scoping work accu
 
 test("Stage 1 B/L summary & commodity-grouped table comparison aggregates multiple Invoice/PL rows accurately", () => {
   const invRows = [
-    { Spesifikasi: "JSC270C", Ukuran_Barang: "1.0x821", Jumlah_Coil_Table: "2", Net_Weight: "18.360", No_SC: "SC-1", PO_Number: "PO-1", Nama_Komoditi: "COLD ROLLED COIL" },
-    { Spesifikasi: "JSC270D", Ukuran_Barang: "0.7x1455", Jumlah_Coil_Table: "3", Net_Weight: "21.730", No_SC: "SC-1", PO_Number: "PO-2", Nama_Komoditi: "COLD ROLLED COIL" },
-    { Spesifikasi: "JAC270C", Ukuran_Barang: "0.8x725", Jumlah_Coil_Table: "2", Net_Weight: "19.620", No_SC: "SC-2", PO_Number: "PO-3", Nama_Komoditi: "GALVANNEALED COIL" },
+    { Spesifikasi: "JSC270C", Ukuran_Barang: "1.0x821", Jumlah_Coil_Item: "2", Net_Weight: "18.360", Nama_Komoditi: "COLD ROLLED COIL" },
+    { Spesifikasi: "JSC270D", Ukuran_Barang: "0.7x1455", Jumlah_Coil_Item: "3", Net_Weight: "21.730", Nama_Komoditi: "COLD ROLLED COIL" },
+    { Spesifikasi: "JAC270C", Ukuran_Barang: "0.8x725", Jumlah_Coil_Item: "2", Net_Weight: "19.620", Nama_Komoditi: "GALVANNEALED COIL" },
   ];
   const plRows = [
-    { Spesifikasi: "JSC270C", Ukuran_Barang: "1.0x821", Jumlah_Coil_Table: "2", Gross_Weight: "18.504", Net_Weight: "18.360", No_SC: "SC-1", PO_Number: "PO-1", Nama_Komoditi: "COLD ROLLED COIL" },
-    { Spesifikasi: "JSC270D", Ukuran_Barang: "0.7x1455", Jumlah_Coil_Table: "3", Gross_Weight: "21.961", Net_Weight: "21.730", No_SC: "SC-1", PO_Number: "PO-2", Nama_Komoditi: "COLD ROLLED COIL" },
-    { Spesifikasi: "JAC270C", Ukuran_Barang: "0.8x725", Jumlah_Coil_Table: "2", Gross_Weight: "19.772", Net_Weight: "19.620", No_SC: "SC-2", PO_Number: "PO-3", Nama_Komoditi: "GALVANNEALED COIL" },
+    { Spesifikasi: "JSC270C", Ukuran_Barang: "1.0x821", Jumlah_Coil_Item: "2", Gross_Weight: "18.504", Net_Weight: "18.360", Nama_Komoditi: "COLD ROLLED COIL" },
+    { Spesifikasi: "JSC270D", Ukuran_Barang: "0.7x1455", Jumlah_Coil_Item: "3", Gross_Weight: "21.961", Net_Weight: "21.730", Nama_Komoditi: "COLD ROLLED COIL" },
+    { Spesifikasi: "JAC270C", Ukuran_Barang: "0.8x725", Jumlah_Coil_Item: "2", Gross_Weight: "19.772", Net_Weight: "19.620", Nama_Komoditi: "GALVANNEALED COIL" },
   ];
 
   // 1. TOTAL summary (3 Inv/PL rows vs 1 B/L summary row, Invoice omits Gross_Weight, B/L omits Net_Weight)
@@ -1083,7 +1081,7 @@ test("Stage 1 B/L summary & commodity-grouped table comparison aggregates multip
   const evalTotal = evaluateBatchComparison(batchBlTotal);
   assert.equal(evalTotal.status, "Matching");
   assert.equal(evalTotal.stage1Rows?.length, 29);
-  assert.equal(evalTotal.stage1TableRows?.length, 10);
+  assert.equal(evalTotal.stage1TableRows?.length, 8);
   const totalTableByField = Object.fromEntries((evalTotal.stage1TableRows || []).map((r) => [r.fieldName, r]));
   assert.equal(totalTableByField.Spesifikasi?.status, "MATCH");
   assert.equal(totalTableByField.Spesifikasi?.cells.Invoice.value, "JSC270C\nJSC270D\nJAC270C");
@@ -1157,7 +1155,7 @@ test("Stage 1 B/L summary & commodity-grouped table comparison aggregates multip
   assert.equal(isoTblGw?.isManualConfirmed, true);
   assert.equal(evalIso.stage1Kuncian?.byFieldName.Gross_Weight?.sourceDoc, null);
   assert.equal(evalIso.stage1Kuncian?.byFieldName.Table_Gross_Weight?.sourceDoc, null);
-  assert.equal(evalIso.stage1Kuncian?.fields.length, 39);
+  assert.equal(evalIso.stage1Kuncian?.fields.length, 37);
 });
 
 test("Stage 1 Field sub-card status highlights 2 matching green + 1 differing red, all 3 red, all 3 green on manual match, and neutral on Info", () => {
@@ -1506,11 +1504,11 @@ test("Nanonets filter and detailAdapter infer multi-page table coordinates when 
   // 4. Explicit page_no metadata in result/prediction is preserved untouched
   const explicitPayload = {
     result: [
-      { page_no: 2, prediction: [{ label: "No_SC", type: "field", ocr_text: "SC-9", xmin: 100, xmax: 300, ymin: 400, ymax: 440 }] },
+      { page_no: 2, prediction: [{ label: "No_SC_Order_No", type: "field", ocr_text: "SC-9", xmin: 100, xmax: 300, ymin: 400, ymax: 440 }] },
     ],
   };
   const explicitRes = filterCategoryData(explicitPayload, "Invoice");
-  assert.equal(explicitRes.coordinates?.No_SC?.page, 2);
+  assert.equal(explicitRes.coordinates?.No_SC_Order_No?.page, 2);
 });
 
 test("filterCategoryData extracts multi-table Nanonets blocks and cells in strict reading order", () => {

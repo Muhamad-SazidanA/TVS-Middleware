@@ -179,8 +179,6 @@ export interface Stage1ItemCellValues {
   jumlahCoil: string;
   netWeight: string;
   grossWeight: string;
-  noSc?: string;
-  poNumber?: string;
   hargaSatuan?: string;
   nilaiBarang?: string;
 }

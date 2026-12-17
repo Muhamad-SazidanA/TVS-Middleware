@@ -123,7 +123,12 @@ export const STAGE1_FIELD_DEFS: readonly Stage1FieldDef[] = [
     fieldName: "Deskripsi_Barang",
     label: "Deskripsi Barang",
     docs: ["Invoice", "PL", "BL"],
-    aliases: ["Deskripsi_Barang", "Nama_Komoditi"],
+    aliases: ["Nama_Komoditi"],
+    docAliases: {
+      Invoice: ["Nama_Komoditi"],
+      PL: ["Nama_Komoditi"],
+      BL: ["Nama_Komoditi"],
+    },
   },
   {
     fieldName: "Marks_Number",
@@ -304,6 +309,8 @@ export interface Stage1TableColDef {
   lockFieldName: string;
   label: string;
   docs: Stage1DocCode[];
+  /** Per-document exact OCR key when different from fieldName (e.g. Inv/PL `Jumlah_Coil_Item` vs BL `Jumlah_Coil_Table`). */
+  docKeys?: Partial<Record<Stage1DocCode, string>>;
   /** Documents where this table column only exists for `SUPPLIER TERTENTU`. */
   optionalDocs?: Stage1DocCode[];
 }
@@ -312,7 +319,17 @@ export const STAGE1_TABLE_DEFS: readonly Stage1TableColDef[] = [
   { fieldName: "Spesifikasi", lockFieldName: "Table_Spesifikasi", label: "Spesifikasi", docs: ["Invoice", "PL"] },
   { fieldName: "Ukuran_Barang", lockFieldName: "Table_Ukuran_Barang", label: "Ukuran Barang", docs: ["Invoice", "PL"] },
   { fieldName: "Harga_Satuan", lockFieldName: "Table_Harga_Satuan", label: "Harga Satuan", docs: ["Invoice"] },
-  { fieldName: "Jumlah_Coil_Table", lockFieldName: "Table_Jumlah_Coil_Table", label: "Jumlah Coil", docs: ["Invoice", "PL", "BL"] },
+  {
+    fieldName: "Jumlah_Coil_Table",
+    lockFieldName: "Table_Jumlah_Coil_Table",
+    label: "Jumlah Coil",
+    docs: ["Invoice", "PL", "BL"],
+    docKeys: {
+      Invoice: "Jumlah_Coil_Item",
+      PL: "Jumlah_Coil_Item",
+      BL: "Jumlah_Coil_Table",
+    },
+  },
   {
     fieldName: "Gross_Weight",
     lockFieldName: "Table_Gross_Weight",
@@ -327,8 +344,6 @@ export const STAGE1_TABLE_DEFS: readonly Stage1TableColDef[] = [
     docs: ["Invoice", "PL", "BL"],
     optionalDocs: ["BL"],
   },
-  { fieldName: "No_SC", lockFieldName: "Table_No_SC", label: "No SC", docs: ["Invoice", "PL"] },
-  { fieldName: "PO_Number", lockFieldName: "Table_PO_Number", label: "PO Number", docs: ["Invoice", "PL"] },
   { fieldName: "Nama_Komoditi", lockFieldName: "Table_Nama_Komoditi", label: "Nama Komoditi", docs: ["Invoice", "PL", "BL"] },
   { fieldName: "Nilai_Barang", lockFieldName: "Table_Nilai_Barang", label: "Nilai Barang", docs: ["Invoice"] },
 ];
@@ -344,4 +359,105 @@ export function isStage1DocOptional(
 
 export function getStage1TableColsForDoc(docCode: Stage1DocCode): string[] {
   return STAGE1_TABLE_DEFS.filter((c) => c.docs.includes(docCode)).map((c) => c.fieldName);
+}
+
+export function getStage1TableRawKeyForDoc(
+  colDef: Pick<Stage1TableColDef, "fieldName" | "docKeys">,
+  docCode: Stage1DocCode
+): string {
+  return colDef.docKeys?.[docCode] || colDef.fieldName;
+}
+
+function normWhitelistToken(key: string): string {
+  return key.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+/**
+ * Exact whitelist of OCR Header keys (`fields`) allowed for a Stage 1 document.
+ */
+export function getStage1AllowedFieldKeysForDoc(docCode: Stage1DocCode): string[] {
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  for (const def of STAGE1_FIELD_DEFS) {
+    if (!def.docs.includes(docCode)) continue;
+    for (const k of getStage1AliasesForDoc(def, docCode)) {
+      if (!seen.has(k)) {
+        seen.add(k);
+        keys.push(k);
+      }
+    }
+  }
+  return keys;
+}
+
+/**
+ * Exact whitelist of OCR Table column keys (`table[]`) allowed for a Stage 1 document.
+ */
+export function getStage1AllowedTableKeysForDoc(docCode: Stage1DocCode): string[] {
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  for (const colDef of STAGE1_TABLE_DEFS) {
+    if (!colDef.docs.includes(docCode)) continue;
+    const rawKey = getStage1TableRawKeyForDoc(colDef, docCode);
+    if (!seen.has(rawKey)) {
+      seen.add(rawKey);
+      keys.push(rawKey);
+    }
+  }
+  return keys;
+}
+
+/**
+ * Resolves a raw OCR label against a canonical Stage 1 per-doc whitelist.
+ * Returns the canonical key when allowed, or null when stripped.
+ */
+export function resolveWhitelistedStage1Key(
+  rawKey: string,
+  allowedKeys: readonly string[]
+): string | null {
+  if (allowedKeys.includes(rawKey)) return rawKey;
+  const target = normWhitelistToken(rawKey);
+  if (!target) return null;
+  for (const allowed of allowedKeys) {
+    if (normWhitelistToken(allowed) === target) {
+      return allowed;
+    }
+  }
+  return null;
+}
+
+/**
+ * Filters a Stage 1 key-value object (`fields`, `coordinates`, or `table` row) so only
+ * canonical keys in `allowedKeys` (and optionally `_action`/`_manual` keys matching `allowedDerivedKeys`) survive.
+ */
+export function filterStage1ObjectByWhitelist<T>(
+  record: Record<string, T> | undefined | null,
+  allowedKeys: readonly string[],
+  options?: { extraDerivedKeys?: readonly string[] }
+): Record<string, T> {
+  if (!record || typeof record !== "object") return {};
+  const allowedDerived = options?.extraDerivedKeys
+    ? [...allowedKeys, ...options.extraDerivedKeys]
+    : allowedKeys;
+  const out: Record<string, T> = {};
+
+  for (const [rawKey, val] of Object.entries(record)) {
+    const isAction = /(_action| action)$/i.test(rawKey);
+    const isManual = /(_manual| manual)$/i.test(rawKey);
+    if (isAction || isManual) {
+      const base = rawKey.replace(/(_action| action|_manual| manual)$/i, "");
+      const canonical = resolveWhitelistedStage1Key(base, allowedDerived);
+      if (canonical) {
+        const suffix = isManual ? "_manual" : "_action";
+        out[`${canonical}${suffix}`] = val;
+      }
+      continue;
+    }
+
+    const canonical = resolveWhitelistedStage1Key(rawKey, allowedKeys);
+    if (canonical) {
+      out[canonical] = val;
+    }
+  }
+  return out;
 }
