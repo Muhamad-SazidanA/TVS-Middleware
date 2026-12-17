@@ -348,24 +348,15 @@ function createMockDb(options: {
   };
 }
 
-test("endpoint integration: rejects no contact for docCode without fallback", async () => {
+test("endpoint integration: rejects when vendor has no contact email and follows Invoice contact for Stage 1 PL/BL", async () => {
   const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), "docmatch-nocontact-"));
   try {
-    // Doc is PL, vendor only has INVOICE contact
+    // 1. Vendor has no contacts at all -> 422 no_contact_for_doc_type
     const { db, createBatchLogFn } = createMockDb({
       tmpBase,
       batchId: "0042",
       detailDocType: "Packing List",
-      vendorContacts: [
-        {
-          id: "vc_inv",
-          vendorId: "v_marubeni",
-          docCode: "INVOICE",
-          email: "inv@marubeni.test",
-          ccEmails: [],
-          picName: null,
-        },
-      ],
+      vendorContacts: [],
     });
 
     let mailCalled = false;
@@ -396,6 +387,49 @@ test("endpoint integration: rejects no contact for docCode without fallback", as
     assert.equal(mailCalled, false);
     assert.equal(res.status, 422);
     assert.equal(res.body.code, "no_contact_for_doc_type");
+
+    // 2. When vendor has INVOICE contact, PL inherits it cleanly (1 Stage unified email)
+    const { db: dbWithInvContact, createBatchLogFn: logFn2 } = createMockDb({
+      tmpBase,
+      batchId: "0043",
+      detailDocType: "Packing List",
+      vendorContacts: [
+        {
+          id: "vc_inv",
+          vendorId: "v_marubeni",
+          docCode: "INVOICE",
+          email: "dummy.vendor@uti.co.id",
+          ccEmails: [],
+          picName: "PIC Invoice",
+        },
+      ],
+    });
+    const sentTo: Array<unknown> = [];
+    const plInheritedRes = await handleSubmitVendorReport({
+      db: dbWithInvContact,
+      actor: { id: "user_a", name: "User A", role: "STAFF" },
+      batchId: "0043",
+      body: {
+        detailId: 101,
+        reportedItems: [{ field: "Gross_Weight", written: "100", expected: "105" }],
+        userNote: "Tolong perbaiki PL",
+        lang: "id",
+      },
+      baseDir: tmpBase,
+      envSource: {
+        SMTP_HOST: "smtp.example.com",
+        MAIL_FROM: "noreply@docmatch.id",
+      },
+      transporter: {
+        async sendMail(opts) {
+          sentTo.push(opts.to);
+          return { messageId: "ok-pl-inv" };
+        },
+      },
+      createBatchLogFn: logFn2,
+    });
+    assert.equal(plInheritedRes.status, 200);
+    assert.deepEqual(sentTo, [["dummy.vendor@uti.co.id"]]);
   } finally {
     fs.rmSync(tmpBase, { recursive: true, force: true });
   }
@@ -771,7 +805,8 @@ test("Stage 1 bundle endpoint sends 1 email with 3 PDF attachments and retries f
           isi: JSON.stringify({
             fileUrl: `/uploads/${batchId}/BL.pdf`,
             originalFileName: "BL.pdf",
-            fields: { Shipper: { value: "MARUBENI-ITOCHU STEEL KOREA" } },
+            // Even when B/L Shipper is a shipping line/forwarder, Stage 1 follows Invoice's Vendor & Email
+            fields: { Shipper: { value: "WOOHYUN SHIPPING CO., LTD." } },
           }),
         },
       ],
@@ -786,6 +821,9 @@ test("Stage 1 bundle endpoint sends 1 email with 3 PDF attachments and retries f
         async findUnique({ where }: { where: { id: number } }) {
           return detailsMap.get(where.id) || null;
         },
+        async findMany({ where }: { where: { batchId: string } }) {
+          return Array.from(detailsMap.values()).filter((d) => d.batchId === where.batchId);
+        },
       },
       vendor: {
         async findMany() {
@@ -798,11 +836,13 @@ test("Stage 1 bundle endpoint sends 1 email with 3 PDF attachments and retries f
       vendorContact: {
         async findUnique({ where }: { where: { vendorId_docCode: { vendorId: string; docCode: string } } }) {
           if (where.vendorId_docCode.vendorId !== "v_marubeni") return null;
+          // Only INVOICE contact is defined (simulating unified Stage 1 email setup)
+          if (where.vendorId_docCode.docCode !== "INVOICE") return null;
           return {
-            id: `vc_${where.vendorId_docCode.docCode}`,
+            id: "vc_inv_stage1",
             vendorId: "v_marubeni",
-            docCode: where.vendorId_docCode.docCode,
-            email: "vendor-same@marubeni.test",
+            docCode: "INVOICE",
+            email: "dummy.vendor@uti.co.id",
             ccEmails: ["ops@marubeni.test"],
             picName: "Tanaka",
           };
@@ -844,7 +884,35 @@ test("Stage 1 bundle endpoint sends 1 email with 3 PDF attachments and retries f
       MAIL_FROM: "docmatch@example.com",
     };
 
-    const sentPayloads: Array<{ attachments?: Array<{ filename: string; path?: string }> }> = [];
+    const sentPayloads: Array<{ to?: string[]; attachments?: Array<{ filename: string; path?: string }> }> = [];
+    // Single-file report on B/L (203) also follows Invoice's Vendor & Email
+    const singleBlRes = await handleSubmitVendorReport({
+      db,
+      actor: { id: "user_1", name: "Operator", role: "STAFF" },
+      batchId,
+      body: {
+        detailId: 203,
+        reportedItems: [{ field: "Jumlah Coil", written: "117", expected: "118" }],
+        userNote: "Cek B/L ikut vendor Invoice",
+        lang: "id",
+      },
+      baseDir: tmpBase,
+      envSource: smtpEnv,
+      transporter: {
+        async sendMail(mailOptions) {
+          sentPayloads.push(mailOptions);
+          return { messageId: "bl-follow-inv" };
+        },
+      },
+    });
+    assert.equal(singleBlRes.status, 200);
+    assert.deepEqual(sentPayloads[0]?.to, ["dummy.vendor@uti.co.id"]);
+    assert.deepEqual(
+      sentPayloads[0]?.attachments?.map((a) => a.filename),
+      ["BL.pdf"]
+    );
+
+    sentPayloads.length = 0;
     const okRes = await handleSubmitVendorReport({
       db,
       actor: { id: "user_1", name: "Operator", role: "STAFF" },

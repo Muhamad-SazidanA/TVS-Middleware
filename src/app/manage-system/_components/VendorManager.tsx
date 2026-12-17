@@ -20,7 +20,6 @@ import ConfirmDialog from "@/app/_components/ui/ConfirmDialog";
 import { VendorListSkeleton } from "@/app/_components/ui/AppSkeletons";
 import {
   DOC_CODES,
-  DOC_CODE_LABELS,
   canManageVendors,
   isValidEmail,
   normalizeEmail,
@@ -46,20 +45,28 @@ export interface VendorDto {
   updatedAt?: string;
 }
 
-interface ContactFormRow {
-  docCode: DocCode;
+interface UnifiedContactForm {
   email: string;
   ccRaw: string;
   picName: string;
 }
 
-function buildEmptyContactRows(): ContactFormRow[] {
-  return DOC_CODES.map((docCode) => ({
-    docCode,
+function buildEmptyStage1Contact(): UnifiedContactForm {
+  return {
     email: "",
     ccRaw: "",
     picName: "",
-  }));
+  };
+}
+
+function pickPrimaryStage1Contact(contacts: VendorContactDto[]): VendorContactDto | null {
+  return (
+    contacts.find((c) => c.docCode === "INVOICE") ||
+    contacts.find((c) => c.docCode === "PL") ||
+    contacts.find((c) => c.docCode === "BL") ||
+    contacts[0] ||
+    null
+  );
 }
 
 export default function VendorManager() {
@@ -77,7 +84,7 @@ export default function VendorManager() {
   const [formAliases, setFormAliases] = useState<string[]>([]);
   const [aliasInput, setAliasInput] = useState("");
   const [formIsActive, setFormIsActive] = useState(true);
-  const [formContacts, setFormContacts] = useState<ContactFormRow[]>(buildEmptyContactRows());
+  const [formContacts, setFormContacts] = useState<UnifiedContactForm>(buildEmptyStage1Contact());
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -133,7 +140,7 @@ export default function VendorManager() {
     setFormAliases([]);
     setAliasInput("");
     setFormIsActive(true);
-    setFormContacts(buildEmptyContactRows());
+    setFormContacts(buildEmptyStage1Contact());
     setFormError(null);
     setIsModalOpen(true);
   };
@@ -144,17 +151,12 @@ export default function VendorManager() {
     setFormAliases(Array.isArray(vendor.aliases) ? [...vendor.aliases] : []);
     setAliasInput("");
     setFormIsActive(Boolean(vendor.isActive));
-    setFormContacts(
-      DOC_CODES.map((docCode) => {
-        const existing = vendor.contacts.find((c) => c.docCode === docCode);
-        return {
-          docCode,
-          email: existing?.email || "",
-          ccRaw: existing?.ccEmails?.join(", ") || "",
-          picName: existing?.picName || "",
-        };
-      })
-    );
+    const primary = pickPrimaryStage1Contact(vendor.contacts);
+    setFormContacts({
+      email: primary?.email || "",
+      ccRaw: primary?.ccEmails?.join(", ") || "",
+      picName: primary?.picName || "",
+    });
     setFormError(null);
     setIsModalOpen(true);
   };
@@ -187,12 +189,6 @@ export default function VendorManager() {
     setFormAliases((prev) => prev.filter((_, idx) => idx !== index));
   };
 
-  const updateContactRow = (docCode: DocCode, patch: Partial<ContactFormRow>) => {
-    setFormContacts((prev) =>
-      prev.map((row) => (row.docCode === docCode ? { ...row, ...patch } : row))
-    );
-  };
-
   const handleSaveVendor = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
@@ -216,26 +212,26 @@ export default function VendorManager() {
     }
 
     const contactsPayload: VendorContactDto[] = [];
-    for (const row of formContacts) {
-      const email = normalizeEmail(row.email);
-      if (!email) continue;
+    const email = normalizeEmail(formContacts.email);
+    if (email) {
       if (!isValidEmail(email)) {
-        setFormError(`Format email untuk ${DOC_CODE_LABELS[row.docCode]} tidak valid.`);
+        setFormError("Format Email Tujuan Stage 1 tidak valid.");
         return;
       }
-      const parsedCc = parseEmailList(row.ccRaw);
+      const parsedCc = parseEmailList(formContacts.ccRaw);
       if (parsedCc.invalid.length > 0) {
-        setFormError(
-          `Format CC untuk ${DOC_CODE_LABELS[row.docCode]} tidak valid: ${parsedCc.invalid.join(", ")}`
-        );
+        setFormError(`Format CC tidak valid: ${parsedCc.invalid.join(", ")}`);
         return;
       }
-      contactsPayload.push({
-        docCode: row.docCode,
-        email,
-        ccEmails: parsedCc.emails,
-        picName: row.picName.trim() || null,
-      });
+      const picName = formContacts.picName.trim() || null;
+      for (const docCode of DOC_CODES) {
+        contactsPayload.push({
+          docCode,
+          email,
+          ccEmails: parsedCc.emails,
+          picName,
+        });
+      }
     }
 
     setSaving(true);
@@ -317,7 +313,7 @@ export default function VendorManager() {
         <div>
           <h2 className="text-sm font-semibold text-slate-900">Vendor Master &amp; Routing Email</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Mapping alias OCR vendor (Identitas Penjual / Shipper) ke email tujuan berdasarkan jenis dokumen (Invoice, PL, B/L)
+            Mapping alias OCR vendor (mengikuti Identitas Penjual pada Invoice) ke 1 email tujuan untuk seluruh dokumen Stage 1 (Invoice, PL, B/L)
           </p>
         </div>
 
@@ -450,53 +446,54 @@ export default function VendorManager() {
                   )}
                 </div>
 
-                {/* Contact Grid per docCode */}
-                <div className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-1 md:grid-cols-3 gap-2.5">
-                  {DOC_CODES.map((docCode) => {
-                    const contact = vendor.contacts.find((c) => c.docCode === docCode);
-                    return (
+                {/* Unified Stage 1 Contact Card */}
+                {(() => {
+                  const stageContact = pickPrimaryStage1Contact(vendor.contacts);
+                  return (
+                    <div className="mt-3 pt-3 border-t border-slate-100">
                       <div
-                        key={docCode}
-                        className={`rounded-lg border px-3 py-2 text-xs ${
-                          contact
+                        className={`rounded-lg border px-3.5 py-2.5 text-xs ${
+                          stageContact
                             ? "border-slate-200 bg-slate-50/70"
                             : "border-dashed border-slate-200 bg-slate-50/30"
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2 mb-1">
                           <span className="text-[11px] font-semibold text-slate-700">
-                            {DOC_CODE_LABELS[docCode]}
+                            Email Tujuan Stage 1 (Invoice, Packing List &amp; B/L)
                           </span>
-                          {contact ? (
+                          {stageContact ? (
                             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                           ) : (
-                            <span className="text-[10px] text-slate-400">Belum diisi</span>
+                            <span className="text-[10px] text-amber-600 font-medium">
+                              Belum diisi
+                            </span>
                           )}
                         </div>
-                        {contact ? (
+                        {stageContact ? (
                           <div className="space-y-0.5 text-[11px]">
-                            <div className="flex items-center gap-1 text-slate-800 font-medium break-all">
+                            <div className="flex items-center gap-1.5 text-slate-800 font-medium break-all">
                               <Mail className="w-3 h-3 text-slate-400 shrink-0" />
-                              {contact.email}
+                              {stageContact.email}
                             </div>
-                            {contact.ccEmails.length > 0 && (
+                            {stageContact.ccEmails.length > 0 && (
                               <div className="text-slate-500 break-all">
-                                CC: {contact.ccEmails.join(", ")}
+                                CC: {stageContact.ccEmails.join(", ")}
                               </div>
                             )}
-                            {contact.picName && (
-                              <div className="text-slate-500">PIC: {contact.picName}</div>
+                            {stageContact.picName && (
+                              <div className="text-slate-500">PIC: {stageContact.picName}</div>
                             )}
                           </div>
                         ) : (
                           <p className="text-[11px] text-slate-400">
-                            Report untuk {docCode} akan diblokir jika kontak kosong
+                            Report Stage 1 akan diblokir jika email vendor belum diisi
                           </p>
                         )}
                       </div>
-                    );
-                  })}
-                </div>
+                    </div>
+                  );
+                })()}
               </div>
             ))}
           </div>
@@ -513,7 +510,7 @@ export default function VendorManager() {
                   {editingVendor ? `Edit Vendor: ${editingVendor.name}` : "Tambah Vendor Baru"}
                 </h3>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Isi nama vendor, alias keyword OCR, dan kontak email per jenis dokumen
+                  Isi nama vendor, alias keyword OCR, dan email tujuan Stage 1 (berlaku untuk Invoice, Packing List &amp; B/L)
                 </p>
               </div>
               <button
@@ -605,71 +602,65 @@ export default function VendorManager() {
                 )}
               </div>
 
-              {/* Contacts per docCode */}
-              <div className="space-y-2.5 pt-1">
-                <div className="text-xs font-semibold text-slate-700">
-                  Kontak Email per Jenis Dokumen (Opsional per tipe)
-                </div>
-                {formContacts.map((row) => (
-                  <div
-                    key={row.docCode}
-                    className="rounded-xl border border-slate-200 p-3 bg-slate-50/60 space-y-2"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-slate-800">
-                        {DOC_CODE_LABELS[row.docCode]}{" "}
-                        <span className="font-mono text-[10px] text-slate-500">({row.docCode})</span>
-                      </span>
+              {/* Unified Stage 1 Contact */}
+              <div className="space-y-2 pt-1">
+                <div className="rounded-xl border border-slate-200 p-3.5 bg-slate-50/60 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-800">
+                      Kontak Email Stage 1 (Invoice, Packing List &amp; B/L)
+                    </span>
+                    <span className="text-[10.5px] text-slate-500">
+                      Semua file dalam 1 stage memakai email ini
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-slate-600">
+                        Email Tujuan (To)
+                      </label>
+                      <input
+                        type="email"
+                        value={formContacts.email}
+                        onChange={(e) =>
+                          setFormContacts((prev) => ({ ...prev, email: e.target.value }))
+                        }
+                        placeholder="dummy.vendor@uti.co.id"
+                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-blue-600"
+                      />
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <div className="space-y-1">
-                        <label className="text-[11px] font-medium text-slate-600">
-                          Email Tujuan (To)
-                        </label>
-                        <input
-                          type="email"
-                          value={row.email}
-                          onChange={(e) =>
-                            updateContactRow(row.docCode, { email: e.target.value })
-                          }
-                          placeholder={`pic-${row.docCode.toLowerCase()}@vendor.com`}
-                          className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-blue-600"
-                        />
-                      </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-slate-600">
+                        Nama PIC (Opsional)
+                      </label>
+                      <input
+                        type="text"
+                        value={formContacts.picName}
+                        onChange={(e) =>
+                          setFormContacts((prev) => ({ ...prev, picName: e.target.value }))
+                        }
+                        placeholder="cth: Tanaka San"
+                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-blue-600"
+                      />
+                    </div>
 
-                      <div className="space-y-1">
-                        <label className="text-[11px] font-medium text-slate-600">
-                          Nama PIC (Opsional)
-                        </label>
-                        <input
-                          type="text"
-                          value={row.picName}
-                          onChange={(e) =>
-                            updateContactRow(row.docCode, { picName: e.target.value })
-                          }
-                          placeholder="cth: Tanaka San"
-                          className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-blue-600"
-                        />
-                      </div>
-
-                      <div className="sm:col-span-2 space-y-1">
-                        <label className="text-[11px] font-medium text-slate-600">
-                          CC Emails (pisahkan dengan koma, opsional)
-                        </label>
-                        <input
-                          type="text"
-                          value={row.ccRaw}
-                          onChange={(e) =>
-                            updateContactRow(row.docCode, { ccRaw: e.target.value })
-                          }
-                          placeholder="ops@vendor.com, cs@vendor.com"
-                          className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-blue-600"
-                        />
-                      </div>
+                    <div className="sm:col-span-2 space-y-1">
+                      <label className="text-[11px] font-medium text-slate-600">
+                        CC Emails (pisahkan dengan koma, opsional)
+                      </label>
+                      <input
+                        type="text"
+                        value={formContacts.ccRaw}
+                        onChange={(e) =>
+                          setFormContacts((prev) => ({ ...prev, ccRaw: e.target.value }))
+                        }
+                        placeholder="ops@vendor.com, cs@vendor.com"
+                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-blue-600"
+                      />
                     </div>
                   </div>
-                ))}
+                </div>
               </div>
 
               <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2">

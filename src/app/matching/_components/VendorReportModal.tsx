@@ -48,6 +48,7 @@ interface ResolutionData {
   attachmentFileName?: string;
   ocrFieldName?: string;
   ocrFieldValue?: string;
+  inheritedFromDocCode?: DocCode | null;
   vendor?: {
     id: string;
     name: string;
@@ -992,7 +993,11 @@ export default function VendorReportModal({
                             <span className="font-semibold text-slate-900">
                               {primaryRes.vendor.name}{" "}
                               <span className="text-[11px] font-normal text-slate-500">
-                                ({primaryRes.ocrFieldName})
+                                ({primaryRes.ocrFieldName}
+                                {primaryRes.inheritedFromDocCode === "INVOICE"
+                                  ? " pada Invoice"
+                                  : ""}
+                                )
                               </span>
                             </span>
                           ) : primaryRes?.vendor?.matchedBy === "manual" ? (
@@ -1024,11 +1029,16 @@ export default function VendorReportModal({
                             className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-blue-600"
                           >
                             <option value="">-- Pilih vendor aktif --</option>
-                            {activeVendors.map((v) => (
-                              <option key={v.id} value={v.id}>
-                                {v.name} ({v.contacts.map((c) => c.docCode).join("/") || "tanpa kontak"})
-                              </option>
-                            ))}
+                            {activeVendors.map((v) => {
+                              const primaryEmail =
+                                v.contacts.find((c) => c.docCode === "INVOICE")?.email ||
+                                v.contacts[0]?.email;
+                              return (
+                                <option key={v.id} value={v.id}>
+                                  {v.name} ({primaryEmail || "tanpa kontak"})
+                                </option>
+                              );
+                            })}
                           </select>
                         </div>
                       )}

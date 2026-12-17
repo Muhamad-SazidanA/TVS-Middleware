@@ -60,6 +60,8 @@ export interface VendorReportDbClient {
   detailBatch: {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     findUnique(args: any): Promise<any>;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    findMany?(args: any): Promise<any[]>;
   };
   vendor: {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -181,6 +183,7 @@ export async function resolveReportTarget(params: {
       attachment: { absolutePath: string; fileName: string };
       ocrFieldName: "Identitas_Penjual" | "Shipper";
       ocrFieldValue: string;
+      inheritedFromDocCode?: DocCode | null;
       vendor: { id: string; name: string; matchedBy: "ocr" | "manual"; matchedAlias?: string };
       contact: { id: string; docCode: DocCode; email: string; ccEmails: string[]; picName: string | null };
     }
@@ -236,8 +239,38 @@ export async function resolveReportTarget(params: {
     orderBy: { name: "asc" },
   })) as VendorCandidate[];
 
-  const ocrFieldValue = extractVendorOcrSourceText(detail.isi, docCode);
-  const ocrMatch = matchVendorByOcrText(ocrFieldValue, activeVendors, docCode);
+  // In Stage 1, PL & B/L follow the Invoice's vendor (Identitas_Penjual on the batch's Invoice)
+  // so all 3 files in the batch share the exact same Vendor and recipient email.
+  let vendorSourceDocCode: DocCode = docCode;
+  let vendorSourceIsi: unknown = detail.isi;
+  let inheritedFromDocCode: DocCode | null = null;
+
+  if (docCode !== "INVOICE" && typeof db.detailBatch.findMany === "function") {
+    const batchDetails = await db.detailBatch.findMany({
+      where: { batchId },
+    });
+    const invoiceDetail = Array.isArray(batchDetails)
+      ? batchDetails.find((d) => normalizeDocCode(d?.fileType) === "INVOICE")
+      : null;
+    if (invoiceDetail) {
+      vendorSourceDocCode = "INVOICE";
+      vendorSourceIsi = invoiceDetail.isi;
+      inheritedFromDocCode = "INVOICE";
+    }
+  }
+
+  let ocrFieldValue = extractVendorOcrSourceText(vendorSourceIsi, vendorSourceDocCode);
+  let ocrMatch = matchVendorByOcrText(ocrFieldValue, activeVendors, vendorSourceDocCode);
+
+  if (inheritedFromDocCode && ocrMatch.status !== "matched") {
+    const ownOcrValue = extractVendorOcrSourceText(detail.isi, docCode);
+    const ownOcrMatch = matchVendorByOcrText(ownOcrValue, activeVendors, docCode);
+    if (ownOcrMatch.status === "matched") {
+      ocrFieldValue = ownOcrValue;
+      ocrMatch = ownOcrMatch;
+      inheritedFromDocCode = null;
+    }
+  }
 
   let selectedVendor: {
     id: string;
@@ -263,12 +296,13 @@ export async function resolveReportTarget(params: {
         error:
           ocrMatch.reason === "multiple_matches"
             ? "Lebih dari satu vendor cocok dengan hasil OCR dokumen ini. Pilih vendor secara manual."
-            : "Vendor tidak terdeteksi otomatis dari dokumen ini. Pilih vendor secara manual.",
+            : "Vendor tidak terdeteksi otomatis dari dokumen Invoice/ini. Pilih vendor secara manual.",
         extra: {
           reason: ocrMatch.reason,
           docCode,
           ocrFieldName: ocrMatch.ocrFieldName,
           ocrFieldValue: ocrMatch.ocrFieldValue,
+          inheritedFromDocCode,
           candidates: ocrMatch.candidates.map((c) => ({ id: c.id, name: c.name })),
         },
       };
@@ -290,21 +324,34 @@ export async function resolveReportTarget(params: {
     };
   }
 
-  const contact = await db.vendorContact.findUnique({
+  // Always follow the Vendor's Invoice (Stage 1) email contact first, with fallback to own docCode if legacy.
+  const invoiceContact = await db.vendorContact.findUnique({
     where: {
       vendorId_docCode: {
         vendorId: selectedVendor.id,
-        docCode,
+        docCode: "INVOICE",
       },
     },
   });
+  const ownContact =
+    !invoiceContact?.email && docCode !== "INVOICE"
+      ? await db.vendorContact.findUnique({
+          where: {
+            vendorId_docCode: {
+              vendorId: selectedVendor.id,
+              docCode,
+            },
+          },
+        })
+      : null;
+  const contact = invoiceContact?.email ? invoiceContact : ownContact;
 
   if (!contact || !contact.email) {
     return {
       ok: false,
       status: 422,
       code: "no_contact_for_doc_type",
-      error: `Vendor "${selectedVendor.name}" belum memiliki kontak email untuk dokumen ${DOC_CODE_LABELS[docCode]} (${docCode}).`,
+      error: `Vendor "${selectedVendor.name}" belum memiliki kontak email Stage 1 (Invoice).`,
       extra: {
         docCode,
         vendorId: selectedVendor.id,
@@ -326,10 +373,11 @@ export async function resolveReportTarget(params: {
     },
     ocrFieldName: ocrMatch.ocrFieldName,
     ocrFieldValue,
+    inheritedFromDocCode,
     vendor: selectedVendor,
     contact: {
       id: contact.id,
-      docCode,
+      docCode: (normalizeDocCode(contact.docCode) || docCode) as DocCode,
       email: contact.email,
       ccEmails: Array.isArray(contact.ccEmails) ? contact.ccEmails : [],
       picName: contact.picName || null,
@@ -345,6 +393,7 @@ export type ResolvedReportTargetSuccess = {
   attachment: { absolutePath: string; fileName: string };
   ocrFieldName: "Identitas_Penjual" | "Shipper";
   ocrFieldValue: string;
+  inheritedFromDocCode?: DocCode | null;
   vendor: { id: string; name: string; matchedBy: "ocr" | "manual"; matchedAlias?: string };
   contact: { id: string; docCode: DocCode; email: string; ccEmails: string[]; picName: string | null };
 };
@@ -382,6 +431,7 @@ export async function resolveStageVendorTargetSummary(params: {
       attachmentFileName: target.attachment.fileName,
       ocrFieldName: target.ocrFieldName,
       ocrFieldValue: target.ocrFieldValue,
+      inheritedFromDocCode: target.inheritedFromDocCode || null,
       vendor: target.vendor,
       contact: target.contact,
     };
