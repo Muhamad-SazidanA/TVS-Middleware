@@ -1255,12 +1255,23 @@ export default function ComparisonPanel({
       row.rowType !== "TABLE" &&
       Boolean(kuncianSourceDoc && kuncianSourceDoc === cell.docCode) &&
       !isMutedVal;
+    const isAutoKuncian =
+      isKuncianChosen &&
+      Boolean(kuncianField && !kuncianField.isOverride);
+    const isOverrideKuncian =
+      isKuncianChosen &&
+      Boolean(kuncianField?.isOverride);
+    const allowKamusOverrideOnMatch =
+      row.status === "MATCH" && Boolean(row.kamusReason) && row.isComparable;
     const canChooseAsKuncian =
       row.rowType !== "TABLE" &&
       !isReadOnly &&
       cell.docPresent &&
       !isMutedVal &&
-      Boolean(onSelectKuncianSource);
+      Boolean(onSelectKuncianSource) &&
+      (row.status === "MISMATCH" ||
+        allowKamusOverrideOnMatch ||
+        Boolean(kuncianField?.isOverride));
     const cellBusyKey = `${lockKey}:${cell.docCode}`;
     const isUpdatingThisKuncian =
       updatingKuncianKey === cellBusyKey ||
@@ -1355,8 +1366,12 @@ export default function ComparisonPanel({
               {cell.value}
               {isKuncianChosen && (
                 <span
-                  className="inline-flex items-center align-middle ml-1 text-slate-400"
-                  title="Patokan Data Kuncian Stage 1"
+                  className="inline-flex items-center align-middle ml-1 text-emerald-600"
+                  title={
+                    isAutoKuncian
+                      ? kuncianField?.resolutionLabel || "Kuncian Otomatis Stage 1"
+                      : "Patokan Data Kuncian Stage 1"
+                  }
                 >
                   <KeyRound className="w-3 h-3" />
                 </span>
@@ -1383,8 +1398,19 @@ export default function ComparisonPanel({
             )}
           </div>
 
-          {(canChooseAsKuncian || (!isReadOnly && cell.docPresent && cell.detailId > 0)) && (
+          {(isAutoKuncian ||
+            canChooseAsKuncian ||
+            (!isReadOnly && cell.docPresent && cell.detailId > 0)) && (
             <div className="flex items-center gap-2 mt-1.5 pt-0.5 text-[11px] flex-wrap">
+              {isAutoKuncian && (
+                <span
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium"
+                  title={`${kuncianField?.resolutionLabel || "Kuncian Otomatis"} — otomatis dijadikan Data Kuncian Stage 1`}
+                >
+                  <KeyRound className="w-2.5 h-2.5" />
+                  <span>{kuncianField?.resolutionLabel || "Kuncian Otomatis"}</span>
+                </span>
+              )}
               {canChooseAsKuncian && !isKuncianChosen && (
                 <button
                   type="button"
@@ -1404,7 +1430,7 @@ export default function ComparisonPanel({
                   <span>Patokan</span>
                 </button>
               )}
-              {canChooseAsKuncian && isKuncianChosen && (
+              {canChooseAsKuncian && isOverrideKuncian && (
                 <button
                   type="button"
                   disabled={Boolean(updatingKuncianKey)}

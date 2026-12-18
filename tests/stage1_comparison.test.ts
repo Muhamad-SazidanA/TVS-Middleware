@@ -396,6 +396,7 @@ test("Stage 1 Data Kuncian respects Edit Manual > Invoice > PL > BL priority, su
             Net_Weight: "1045.140",
             Gross_Weight: "1053.689",
             No_Invoice: "INV-2026",
+            Vessel_Name: "ASL TRINITY",
           },
         }),
       },
@@ -408,6 +409,7 @@ test("Stage 1 Data Kuncian respects Edit Manual > Invoice > PL > BL priority, su
             Net_Weight: "1045.140",
             Gross_Weight: "1055.000",
             No_Invoice: "INV-2026",
+            Vessel_Name: "ASL TRINITY",
           },
           manualEdits: {
             Gross_Weight: { oldValue: "1055.000", newValue: "1054.200" },
@@ -423,20 +425,33 @@ test("Stage 1 Data Kuncian respects Edit Manual > Invoice > PL > BL priority, su
             Net_Weight: "1046.000",
             Gross_Weight: "1053.689",
             No_BL: "BL-2026",
+            Vessel_Name: "ASL TRINITY",
           },
         }),
       },
     ],
   };
 
-  // 1. Default state: no automatic Invoice priority; fields start unselected until operator chooses Kuncian
+  // 1. Default state: MATCH fields (3/3 same Vessel_Name, Inv/PL No_Invoice, 1-doc No_BL) auto-lock automatically;
+  //    MISMATCH fields (Net_Weight, Gross_Weight) stay unselected until operator chooses Patokan
   const evalDefault = evaluateBatchComparison(rawBatch);
   assert.equal(evalDefault.stage1Kuncian?.byFieldName.Net_Weight?.sourceDoc, null);
   assert.equal(evalDefault.stage1Kuncian?.byFieldName.Net_Weight?.value, "-");
   assert.equal(evalDefault.stage1Kuncian?.byFieldName.Net_Weight?.resolutionMode, "EMPTY");
   assert.equal(evalDefault.stage1Kuncian?.byFieldName.Gross_Weight?.sourceDoc, null);
   assert.equal(evalDefault.stage1Kuncian?.byFieldName.Gross_Weight?.resolutionMode, "EMPTY");
-  assert.equal(evalDefault.stage1Kuncian?.summary.filledFields, 0);
+  assert.equal(evalDefault.stage1Kuncian?.byFieldName.Vessel_Name?.sourceDoc, "Invoice");
+  assert.equal(evalDefault.stage1Kuncian?.byFieldName.Vessel_Name?.value, "ASL TRINITY");
+  assert.equal(evalDefault.stage1Kuncian?.byFieldName.Vessel_Name?.resolutionMode, "AUTO_MATCHED");
+  assert.equal(evalDefault.stage1Kuncian?.byFieldName.Vessel_Name?.isOverride, false);
+  assert.equal(evalDefault.stage1Kuncian?.byFieldName.No_Invoice?.sourceDoc, "Invoice");
+  assert.equal(evalDefault.stage1Kuncian?.byFieldName.No_Invoice?.value, "INV-2026");
+  assert.equal(evalDefault.stage1Kuncian?.byFieldName.No_Invoice?.resolutionMode, "AUTO_MATCHED");
+  assert.equal(evalDefault.stage1Kuncian?.byFieldName.No_BL?.sourceDoc, "BL");
+  assert.equal(evalDefault.stage1Kuncian?.byFieldName.No_BL?.value, "BL-2026");
+  assert.equal(evalDefault.stage1Kuncian?.byFieldName.No_BL?.resolutionMode, "AUTO_SINGLE_DOC");
+  assert.equal(evalDefault.stage1Kuncian?.byFieldName.No_BL?.isOverride, false);
+  assert.equal(evalDefault.stage1Kuncian?.summary.filledFields, 3);
 
   // 2. User explicitly selects B/L for Net_Weight & PL for Gross_Weight -> persists cleanly into LOCKED StageSnapshot
   const overridePayload = buildPersistedStage1LockPayload(evalDefault.stage1Rows || [], {
@@ -1101,6 +1116,14 @@ test("Stage 1 SUPPLIER TERTENTU optional rules & per-doc Table scoping work accu
   assert.equal(getStage1CellComparisonStatus(rows.Shipper!, rows.Shipper!.cells.Invoice), "NEUTRAL");
   assert.equal(evalSup.stage1Kuncian?.byFieldName.Negara_Asal?.sourceDoc, null);
   assert.equal(evalSup.stage1Kuncian?.byFieldName.Section_Code?.sourceDoc, null);
+  // Populated single-doc & matched header fields auto-lock cleanly
+  assert.equal(evalSup.stage1Kuncian?.byFieldName.Shipper?.sourceDoc, "BL");
+  assert.equal(evalSup.stage1Kuncian?.byFieldName.Shipper?.resolutionMode, "AUTO_SINGLE_DOC");
+  assert.equal(evalSup.stage1Kuncian?.byFieldName.Vessel_Name?.sourceDoc, "Invoice");
+  assert.equal(evalSup.stage1Kuncian?.byFieldName.Vessel_Name?.resolutionMode, "AUTO_MATCHED");
+  // Empty optional B/L fields stay EMPTY ("-") even though their row status is MATCH
+  assert.equal(evalSup.stage1Kuncian?.byFieldName.Container_Number?.sourceDoc, null);
+  assert.equal(evalSup.stage1Kuncian?.byFieldName.Container_Number?.resolutionMode, "EMPTY");
 
   // Stage 1 Table strictly scopes per doc, passes supplier-optional Net/Gross weight rules, and single-doc Invoice columns auto-MATCH
   assert.equal(evalSup.stage1TableRows?.length, 8);
@@ -1115,8 +1138,10 @@ test("Stage 1 SUPPLIER TERTENTU optional rules & per-doc Table scoping work accu
   assert.equal(supTableByField.Nilai_Barang?.status, "MATCH");
   assert.equal(supTableByField.Nilai_Barang?.cells.PL.applicable, false);
   assert.equal(supTableByField.Spesifikasi?.cells.BL.applicable, false);
-  assert.equal(evalSup.stage1Kuncian?.byFieldName.Table_Gross_Weight?.sourceDoc, null);
-  assert.equal(evalSup.stage1Kuncian?.byFieldName.Table_Net_Weight?.sourceDoc, null);
+  assert.equal(evalSup.stage1Kuncian?.byFieldName.Table_Gross_Weight?.sourceDoc, "PL");
+  assert.equal(evalSup.stage1Kuncian?.byFieldName.Table_Gross_Weight?.resolutionMode, "AUTO_MATCHED");
+  assert.equal(evalSup.stage1Kuncian?.byFieldName.Table_Net_Weight?.sourceDoc, "Invoice");
+  assert.equal(evalSup.stage1Kuncian?.byFieldName.Table_Net_Weight?.resolutionMode, "AUTO_MATCHED");
 
   const item0 = evalSup.stage1ItemRows?.[0];
   assert.ok(item0);
@@ -1329,7 +1354,7 @@ test("Stage 1 B/L summary & commodity-grouped table comparison aggregates multip
   assert.equal(isoTblGw?.status, "MATCH");
   assert.equal(isoTblGw?.isManualConfirmed, true);
   assert.equal(evalIso.stage1Kuncian?.byFieldName.Gross_Weight?.sourceDoc, null);
-  assert.equal(evalIso.stage1Kuncian?.byFieldName.Table_Gross_Weight?.sourceDoc, null);
+  assert.equal(evalIso.stage1Kuncian?.byFieldName.Table_Gross_Weight?.sourceDoc, "PL");
   assert.equal(evalIso.stage1Kuncian?.fields.length, 37);
 });
 

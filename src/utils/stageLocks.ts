@@ -149,9 +149,13 @@ export function parseStage1SnapshotRecord(
 }
 
 /**
- * Resolves Stage 1 "Data Kuncian" strictly from user selection (`sourceOverrides[fieldName]`).
- * No automatic default from Invoice/PL/BL is assumed: until the operator selects a source document
- * ("Patokan"), unlocked fields remain `EMPTY` ("Belum Dipilih").
+ * Resolves Stage 1 "Data Kuncian":
+ * - Explicit user selection (`sourceOverrides[fieldName]`) always wins (`USER_OVERRIDE`).
+ * - Fields whose status is `MATCH` (whether 3/3 matching, 2/2 matching, or single-doc populated)
+ *   automatically resolve to the first populated applicable document in Invoice → PL → BL order
+ *   (`AUTO_MATCHED` or `AUTO_SINGLE_DOC`).
+ * - Optional/unpopulated fields remain `EMPTY` ("-"), and `MISMATCH` fields remain `EMPTY` until
+ *   the operator explicitly picks a "Patokan" document.
  *
  * When a LOCKED StageSnapshot exists and field was captured in it, preserves locked metadata.
  */
@@ -187,12 +191,24 @@ export function resolveStage1Kuncian(
       }
     }
 
+    if (!chosenCell && row.status === "MATCH") {
+      for (const docCode of STAGE1_DOC_ORDER) {
+        const cell = row.cells[docCode];
+        if (cell?.applicable && cell.docPresent && isRealValue(cell.value)) {
+          chosenCell = cell;
+          resolutionMode =
+            row.applicableDocs.length <= 1 ? "AUTO_SINGLE_DOC" : "AUTO_MATCHED";
+          break;
+        }
+      }
+    }
+
     const resolutionLabelMap: Record<KuncianResolutionMode, string> = {
       USER_OVERRIDE: "Patokan Dipilih",
       AUTO_MANUAL_EDIT: "Edit Manual",
-      AUTO_MATCHED: "Cocok Otomatis",
+      AUTO_MATCHED: "Kuncian Otomatis",
       AUTO_PRIORITY: "Prioritas Default",
-      AUTO_SINGLE_DOC: "Info 1 Dokumen",
+      AUTO_SINGLE_DOC: "Otomatis (1 Dokumen)",
       EMPTY: "Belum Dipilih",
     };
 

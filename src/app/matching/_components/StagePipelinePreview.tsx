@@ -612,7 +612,7 @@ export function Stage1KuncianSummaryModal({
 
         <div className="px-5 py-3 border-t border-slate-100 flex items-center justify-between gap-2 bg-slate-50/70 rounded-b-2xl">
           <span className="text-[11px] text-slate-500">
-            Prioritas otomatis: Edit Manual → Invoice → Packing List → B/L (dapat diubah via &ldquo;Jadikan Kuncian&rdquo;).
+            Kuncian otomatis aktif untuk field Match &amp; 1-Dokumen (Invoice → PL → B/L); field Mismatch dipilih manual via Patokan.
           </span>
           <div className="flex items-center gap-2 shrink-0">
             {onOpenStage3Preview && (
